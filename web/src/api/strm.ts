@@ -79,6 +79,7 @@ export interface StrmSettings {
   conflict_policy: string;
   task_concurrency: number;
   metadata_extensions: string;
+  metadata_subdirectories: string;
   metadata_max_size_mb: number;
   metadata_parent_enabled: boolean;
   metadata_sync_mode: "cloud_primary" | "local_primary" | "bidirectional";
@@ -275,6 +276,7 @@ export function saveStrmSettings(body: Partial<Record<keyof StrmSettings, string
     ["conflict_policy", (v) => String(v)],
     ["task_concurrency", (v) => String(v)],
     ["metadata_extensions", (v) => String(v)],
+    ["metadata_subdirectories", (v) => String(v)],
     ["metadata_max_size_mb", (v) => String(v)],
     ["metadata_parent_enabled", (v) => (v ? "true" : "false")],
     ["metadata_sync_mode", (v) => String(v)],

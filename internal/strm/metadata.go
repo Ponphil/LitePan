@@ -465,31 +465,35 @@ func newMetadataItem(fileID, fileName, outputFolder string, relDirs []string) me
 	}
 }
 
-func alignMetadataItems(outputFolder string, media []mediaCandidate, items []metadataItem, isoFilenameEnabled bool) []metadataItem {
+func alignMetadataItems(outputFolder string, media []mediaCandidate, items []metadataItem, isoFilenameEnabled bool, subdirs map[string]struct{}) []metadataItem {
 	if len(items) == 0 || !isoFilenameEnabled {
 		return items
 	}
-	isoStems := make(map[string][]string)
+	isoNamesByDir := make(map[string][]string)
 	for _, item := range media {
 		if !isISOFileName(item.fileName) {
 			continue
 		}
 		key := dirKey(item.relDirs)
-		isoStems[key] = append(isoStems[key], MediaStem(item.fileName))
+		isoNamesByDir[key] = append(isoNamesByDir[key], item.fileName)
 	}
-	if len(isoStems) == 0 {
+	if len(isoNamesByDir) == 0 {
 		return items
 	}
 	out := make([]metadataItem, len(items))
-	for key := range isoStems {
-		sort.SliceStable(isoStems[key], func(i, j int) bool {
-			return len(isoStems[key][i]) > len(isoStems[key][j])
+	for key := range isoNamesByDir {
+		sort.SliceStable(isoNamesByDir[key], func(i, j int) bool {
+			return len(isoNamesByDir[key][i]) > len(isoNamesByDir[key][j])
 		})
 	}
 	for i, item := range items {
 		out[i] = item
-		for _, stem := range isoStems[dirKey(item.relDirs)] {
-			alignedName, changed := alignISOMetadataName(item.fileName, stem)
+		isoNames := isoNamesByDir[dirKey(item.relDirs)]
+		if len(isoNames) == 0 && isMetadataSubdirectory(item.relDirs, subdirs) {
+			isoNames = isoNamesByDir[dirKey(item.relDirs[:len(item.relDirs)-1])]
+		}
+		for _, isoName := range isoNames {
+			alignedName, changed := alignISOMetadataName(item.fileName, MediaStem(isoName), filepath.Ext(isoName))
 			if !changed {
 				continue
 			}
@@ -502,7 +506,7 @@ func alignMetadataItems(outputFolder string, media []mediaCandidate, items []met
 	return out
 }
 
-func alignISOMetadataName(name, stem string) (string, bool) {
+func alignISOMetadataName(name, stem, isoExtension string) (string, bool) {
 	if len(name) <= len(stem) || !strings.EqualFold(name[:len(stem)], stem) {
 		return name, false
 	}
@@ -512,7 +516,7 @@ func alignISOMetadataName(name, stem string) (string, bool) {
 		return name, false
 	}
 	if strings.HasPrefix(suffix, ".") {
-		return name[:len(stem)] + ".iso" + suffix, true
+		return stem + isoExtension + suffix, true
 	}
 	for _, prefix := range []string{
 		"-poster.", "-cover.", "-default.", "-movie.",
@@ -520,7 +524,7 @@ func alignISOMetadataName(name, stem string) (string, bool) {
 		"-clearlogo.", "-logo.", "-thumb.", "-landscape.",
 	} {
 		if strings.HasPrefix(lowerSuffix, prefix) {
-			return name[:len(stem)] + ".iso" + suffix, true
+			return stem + isoExtension + suffix, true
 		}
 	}
 	return name, false

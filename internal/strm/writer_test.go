@@ -79,7 +79,7 @@ func TestAlignMetadataItemsForISO(t *testing.T) {
 	}
 	media := []mediaCandidate{{fileID: "iso", fileName: "电影.iso", relDirs: []string{"电影"}}}
 
-	got := alignMetadataItems("影音库", media, items, true)
+	got := alignMetadataItems("影音库", media, items, true, nil)
 	want := []string{
 		"影音库/电影/电影.iso.nfo",
 		"影音库/电影/电影.iso.zh-CN.srt",
@@ -110,12 +110,48 @@ func TestAlignMetadataItemsKeepsCompleteDottedISOStem(t *testing.T) {
 	}
 	media := []mediaCandidate{{fileID: "iso", fileName: "电影.2024.iso", relDirs: []string{"电影"}}}
 
-	got := alignMetadataItems("影音库", media, items, true)
+	got := alignMetadataItems("影音库", media, items, true, nil)
 	if got[0].relPath != "影音库/电影/电影.2024.iso.nfo" {
 		t.Fatalf("dotted ISO metadata = %q", got[0].relPath)
 	}
 	if got[1].relPath != "影音库/电影/电影.2025.nfo" {
 		t.Fatalf("different metadata = %q", got[1].relPath)
+	}
+}
+
+func TestAlignISOMetadataInSubdirectory(t *testing.T) {
+	media := []mediaCandidate{{fileName: "剧集.S01E01.ISO", relDirs: []string{"Season 01"}}}
+	items := []metadataItem{
+		newMetadataItem("sub", "剧集.S01E01.ass", "任务", []string{"Season 01", "Subs"}),
+		newMetadataItem("other", "剧集.S01E02.ass", "任务", []string{"Season 01", "Subs"}),
+		newMetadataItem("deep", "剧集.S01E01.ass", "任务", []string{"Season 01", "Subs", "Subs"}),
+	}
+	for _, enabled := range []bool{false, true} {
+		got := alignMetadataItems("任务", media, items, enabled, parseMetadataSubdirectories("Subs"))
+		want := items[0].relPath
+		if enabled {
+			want = "任务/Season 01/Subs/剧集.S01E01.ISO.ass"
+		}
+		if got[0].relPath != want || got[1].relPath != items[1].relPath || got[2].relPath != items[2].relPath {
+			t.Fatalf("ISO启用=%v，结果=%v", enabled, metadataPaths(got))
+		}
+		if enabled {
+			root := t.TempDir()
+			oldPath := filepath.Join(root, items[0].relPath)
+			if err := os.MkdirAll(filepath.Dir(oldPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(oldPath, []byte("本地字幕"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			migrated, err := migrateLegacyMetadata(root, got[0])
+			if err != nil || !migrated {
+				t.Fatalf("本地旧名迁移失败：%v，%v", migrated, err)
+			}
+			if data, err := os.ReadFile(filepath.Join(root, want)); err != nil || string(data) != "本地字幕" {
+				t.Fatalf("迁移后=%q，%v", data, err)
+			}
+		}
 	}
 }
 

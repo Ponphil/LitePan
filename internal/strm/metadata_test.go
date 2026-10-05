@@ -520,6 +520,45 @@ func TestCloudPrimarySkipsCleanupWhenCloudDownloadIsIncomplete(t *testing.T) {
 	}
 }
 
+func TestMetadataSubdirectorySyncPolicies(t *testing.T) {
+	root := t.TempDir()
+	dirs := make(map[string]metadataDirectory)
+	for _, name := range []string{"Subs", "Other"} {
+		relDirs := []string{"Season 01", name}
+		recordMetadataDirectory(dirs, "remote-"+name, relDirs)
+		localDir := localTaskDir(root, "任务", relDirs)
+		if err := os.MkdirAll(localDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(localDir, "local.ass"), []byte("subtitle"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dirs = filterMetadataDirectories(dirs, map[string]bool{dirKey([]string{"Season 01"}): true}, nil, false, parseMetadataSubdirectories("Subs"))
+	for _, mode := range []string{MetadataSyncLocalPrimary, MetadataSyncCloudPrimary, MetadataSyncBidirectional} {
+		plan, err := buildMetadataSyncPlan(t.Context(), metadataSyncRequest{Root: root, OutputFolder: "任务", Mode: mode, Extensions: parseExtensions("ass"), Directories: dirs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantUploads, wantDeletes := 0, 0
+		if mode == MetadataSyncCloudPrimary {
+			wantDeletes = 1
+		}
+		if mode == MetadataSyncBidirectional {
+			wantUploads = 1
+		}
+		if len(plan.uploads) != wantUploads || len(plan.deletes) != wantDeletes {
+			t.Fatalf("模式=%s，计划=%+v", mode, plan)
+		}
+		if len(plan.uploads) > 0 && plan.uploads[0].parentID != "remote-Subs" {
+			t.Fatal("字幕应上传到原字幕子目录")
+		}
+		if len(plan.deletes) > 0 && plan.deletes[0].relPath != "任务/Season 01/Subs/local.ass" {
+			t.Fatal("不应清理未选中子目录")
+		}
+	}
+}
+
 func TestMetadataUploadMutationDoesNotWakeScanner(t *testing.T) {
 	svc := NewService(ServiceOptions{})
 	svc.OnFileMutated(withMetadataSyncMutation(t.Context()), eventbus.FileMutated{

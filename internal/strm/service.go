@@ -511,7 +511,8 @@ func (s *Service) GetRuntimeSettings(ctx context.Context, requestBase string) (m
 		"min_file_size_mb":        s.settings.Int(settings.KeyStrmMinFileSizeMB),
 		"conflict_policy":         s.settings.String(settings.KeyStrmConflictPolicy),
 		"task_concurrency":        s.settings.Int(settings.KeyStrmTaskConcurrency),
-		"metadata_extensions":     s.settings.String(settings.KeyStrmMetadataExtensions),
+		"metadata_extensions":     s.settings.StringAllowEmpty(settings.KeyStrmMetadataExtensions),
+		"metadata_subdirectories": s.settings.StringAllowEmpty(settings.KeyStrmMetadataSubdirectories),
 		"metadata_max_size_mb":    s.settings.Int(settings.KeyStrmMetadataMaxSizeMB),
 		"metadata_parent_enabled": s.settings.Bool(settings.KeyStrmMetadataParentEnabled),
 		"metadata_sync_mode":      normalizeMetadataSyncMode(s.settings.String(settings.KeyStrmMetadataSyncMode)),
@@ -683,15 +684,16 @@ func (s *Service) scanSettings() ScanSettings {
 	}
 	policy := normalizeConflictPolicy(s.settings.String(settings.KeyStrmConflictPolicy))
 	return ScanSettings{
-		DefaultExtensions:     s.settings.String(settings.KeyStrmDefaultExtensions),
-		ISOFilenameEnabled:    s.settings.Bool(settings.KeyStrmISOFilenameEnabled),
-		MinFileSizeMB:         s.settings.Int(settings.KeyStrmMinFileSizeMB),
-		ConflictPolicy:        policy,
-		MetadataExtensions:    s.settings.String(settings.KeyStrmMetadataExtensions),
-		MetadataMaxSizeMB:     s.settings.Int(settings.KeyStrmMetadataMaxSizeMB),
-		MetadataParentEnabled: s.settings.Bool(settings.KeyStrmMetadataParentEnabled),
-		MetadataSyncMode:      normalizeMetadataSyncMode(s.settings.String(settings.KeyStrmMetadataSyncMode)),
-		Tool115TreeEnabled:    s.settings.Bool(settings.KeyStrmTool115TreeEnabled),
+		DefaultExtensions:      s.settings.String(settings.KeyStrmDefaultExtensions),
+		ISOFilenameEnabled:     s.settings.Bool(settings.KeyStrmISOFilenameEnabled),
+		MinFileSizeMB:          s.settings.Int(settings.KeyStrmMinFileSizeMB),
+		ConflictPolicy:         policy,
+		MetadataExtensions:     s.settings.StringAllowEmpty(settings.KeyStrmMetadataExtensions),
+		MetadataSubdirectories: s.settings.StringAllowEmpty(settings.KeyStrmMetadataSubdirectories),
+		MetadataMaxSizeMB:      s.settings.Int(settings.KeyStrmMetadataMaxSizeMB),
+		MetadataParentEnabled:  s.settings.Bool(settings.KeyStrmMetadataParentEnabled),
+		MetadataSyncMode:       normalizeMetadataSyncMode(s.settings.String(settings.KeyStrmMetadataSyncMode)),
+		Tool115TreeEnabled:     s.settings.Bool(settings.KeyStrmTool115TreeEnabled),
 	}
 }
 

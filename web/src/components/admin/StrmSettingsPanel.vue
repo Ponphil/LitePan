@@ -41,6 +41,7 @@ type StrmSettingsForm = Pick<
   | "conflict_policy"
   | "task_concurrency"
   | "metadata_extensions"
+  | "metadata_subdirectories"
   | "metadata_max_size_mb"
   | "metadata_parent_enabled"
   | "metadata_sync_mode"
@@ -75,6 +76,7 @@ const {
     conflict_policy: "size_desc",
     task_concurrency: 3,
     metadata_extensions: "",
+    metadata_subdirectories: "Subs;Subtitles",
     metadata_max_size_mb: 10,
     metadata_parent_enabled: true,
     metadata_sync_mode: "local_primary",
@@ -120,6 +122,7 @@ function applySettings(data: Awaited<ReturnType<typeof fetchStrmSettings>>) {
     conflict_policy: data.conflict_policy || "size_desc",
     task_concurrency: parseSettingNumber(data.task_concurrency) || 3,
     metadata_extensions: data.metadata_extensions ?? "",
+    metadata_subdirectories: data.metadata_subdirectories ?? "Subs;Subtitles",
     metadata_max_size_mb: parseSettingNumber(data.metadata_max_size_mb) || 10,
     metadata_parent_enabled: !!data.metadata_parent_enabled,
     metadata_sync_mode: data.metadata_sync_mode || "local_primary",
@@ -158,6 +161,7 @@ async function saveSettings() {
       conflict_policy: settings.conflict_policy,
       task_concurrency: settings.task_concurrency,
       metadata_extensions: settings.metadata_extensions,
+      metadata_subdirectories: settings.metadata_subdirectories,
       metadata_max_size_mb: settings.metadata_max_size_mb,
       metadata_parent_enabled: settings.metadata_parent_enabled,
       metadata_sync_mode: settings.metadata_sync_mode,
@@ -417,12 +421,27 @@ defineExpose(
             <div class="settings-row__label">
               <span>元数据扩展名</span>
               <SettingsHelpTooltip title="元数据扩展名说明">
-                <p>任务开启同步元数据后，会按这里的扩展名同步同目录文件，用英文分号分隔。</p>
+                <p>任务开启同步元数据后，会按这里的扩展名同步元数据文件，用英文分号分隔。</p>
               </SettingsHelpTooltip>
             </div>
           </template>
           <template #control>
             <AppInput v-model="settings.metadata_extensions" placeholder="srt;ass;ssa;sub;sup;idx;vtt;nfo;jpg;png;bmp;gif" />
+          </template>
+        </SettingsRow>
+
+        <SettingsRow :show-changed-badge="true" :changed="isSettingChanged('metadata_subdirectories')">
+          <template #info>
+            <div class="settings-row__label">
+              <span>元数据子目录</span>
+              <SettingsHelpTooltip title="元数据子目录说明">
+                <p>同步媒体所在目录下指定直接子目录中的元数据，保留原目录结构，沿用扩展名、大小上限及同步策略。</p>
+                <p>目录名称用分号分隔，不区分大小写；留空关闭。不支持路径或多层子目录。</p>
+              </SettingsHelpTooltip>
+            </div>
+          </template>
+          <template #control>
+            <AppInput v-model="settings.metadata_subdirectories" placeholder="Subs;Subtitles（留空关闭）" />
           </template>
         </SettingsRow>
 

@@ -575,6 +575,7 @@ func mapStrmSettingAliases(in map[string]string) {
 		"conflict_policy":         settings.KeyStrmConflictPolicy,
 		"task_concurrency":        settings.KeyStrmTaskConcurrency,
 		"metadata_extensions":     settings.KeyStrmMetadataExtensions,
+		"metadata_subdirectories": settings.KeyStrmMetadataSubdirectories,
 		"metadata_max_size_mb":    settings.KeyStrmMetadataMaxSizeMB,
 		"metadata_parent_enabled": settings.KeyStrmMetadataParentEnabled,
 		"metadata_sync_mode":      settings.KeyStrmMetadataSyncMode,

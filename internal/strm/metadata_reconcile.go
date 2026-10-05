@@ -101,17 +101,46 @@ func filterMetadataDirectories(
 	dirs map[string]metadataDirectory,
 	dirHasMedia, subtreeHasMedia map[string]bool,
 	parentEnabled bool,
+	subdirs map[string]struct{},
 ) map[string]metadataDirectory {
 	if len(dirs) == 0 {
 		return nil
 	}
 	out := make(map[string]metadataDirectory)
 	for key, dir := range dirs {
-		if dirHasMedia[key] || (parentEnabled && subtreeHasMedia[key]) {
+		if includeMetadataDirectory(dir.relDirs, dirHasMedia, subtreeHasMedia, parentEnabled, subdirs) {
 			out[key] = dir
 		}
 	}
 	return out
+}
+
+func parseMetadataSubdirectories(raw string) map[string]struct{} {
+	out := make(map[string]struct{})
+	for _, part := range strings.Split(strings.ReplaceAll(raw, "；", ";"), ";") {
+		name := strings.ToLower(strings.TrimSpace(part))
+		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
+			continue
+		}
+		out[name] = struct{}{}
+	}
+	return out
+}
+
+func isMetadataSubdirectory(relDirs []string, subdirs map[string]struct{}) bool {
+	if len(relDirs) == 0 {
+		return false
+	}
+	_, ok := subdirs[strings.ToLower(strings.TrimSpace(relDirs[len(relDirs)-1]))]
+	return ok
+}
+
+func includeMetadataDirectory(relDirs []string, dirHasMedia, subtreeHasMedia map[string]bool, parentEnabled bool, subdirs map[string]struct{}) bool {
+	key := dirKey(relDirs)
+	if dirHasMedia[key] || (parentEnabled && subtreeHasMedia[key]) {
+		return true
+	}
+	return isMetadataSubdirectory(relDirs, subdirs) && dirHasMedia[dirKey(relDirs[:len(relDirs)-1])]
 }
 
 func syncMetadata(ctx context.Context, req metadataSyncRequest) (metadataSyncResult, error) {

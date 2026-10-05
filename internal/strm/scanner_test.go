@@ -7,6 +7,7 @@ import (
 	"litepan/internal/domain"
 	"litepan/internal/driver"
 	"litepan/internal/file"
+	"litepan/internal/playback"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,8 +15,27 @@ import (
 )
 
 type metadataTestDriver struct {
-	items     map[string][]domain.FileItem
-	listCalls map[string]int
+	items        map[string][]domain.FileItem
+	listCalls    map[string]int
+	downloadPath string
+}
+
+func (d *metadataTestDriver) ResolveDownload(_ context.Context, req driver.DownloadRequest) (*domain.DownloadInfo, error) {
+	return &domain.DownloadInfo{LocalPath: d.downloadPath, FileName: req.FileID + ".ass", Size: 8}, nil
+}
+
+type metadataFullListTestDriver struct {
+	*metadataTestDriver
+	entries []driver.FullListEntry
+	paths   map[string]string
+}
+
+func (d *metadataFullListTestDriver) ListAllFiles(context.Context, string) ([]driver.FullListEntry, error) {
+	return d.entries, nil
+}
+
+func (d *metadataFullListTestDriver) ResolveDirPath(_ context.Context, id string) (string, error) {
+	return d.paths[id], nil
 }
 
 func (d *metadataTestDriver) Config() driver.Config      { return driver.Config{Name: "metadata-test"} }
@@ -78,7 +98,7 @@ func TestFilterMetadataItemsMatchesParentMetadataSetting(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := filterMetadataItems(items, dirHasMedia, subtreeHasMedia, tt.parentEnabled)
+			got := filterMetadataItems(items, dirHasMedia, subtreeHasMedia, tt.parentEnabled, nil)
 			if len(got) != len(tt.want) {
 				t.Fatalf("过滤结果数量=%d，期望=%d，结果=%v", len(got), len(tt.want), metadataPaths(got))
 			}
@@ -101,7 +121,7 @@ func TestFilterMetadataItemsPrefersDirectItemAfterEligibilityCheck(t *testing.T)
 	}
 	dirHasMedia := map[string]bool{dirKey([]string{"电影"}): true}
 
-	got := filterMetadataItems(items, dirHasMedia, nil, false)
+	got := filterMetadataItems(items, dirHasMedia, nil, false, nil)
 	if len(got) != 1 {
 		t.Fatalf("去重后数量=%d，期望=1", len(got))
 	}
@@ -153,7 +173,7 @@ func TestWalkBaseBranchEntryTreatsSkippedLocalSTRMAsSubtreeMedia(t *testing.T) {
 		t.Fatal("本地已有STRM的子树应记录为跳过目录")
 	}
 
-	got := filterMetadataItems(harvest.metadataItems, harvest.dirHasMedia, harvest.subtreeHasMedia, true)
+	got := filterMetadataItems(harvest.metadataItems, harvest.dirHasMedia, harvest.subtreeHasMedia, true, nil)
 	if len(got) != 1 || got[0].relPath != filepath.Join("任务", "电视剧", "poster.jpg") {
 		t.Fatalf("开启父目录元数据后应保留海报，结果=%v", metadataPaths(got))
 	}
@@ -205,6 +225,131 @@ func metadataPaths(items []metadataItem) []string {
 		paths = append(paths, item.relPath)
 	}
 	return paths
+}
+
+func TestMetadataSubdirectorySelection(t *testing.T) {
+	dirHasMedia := map[string]bool{dirKey([]string{"Season 01"}): true}
+	subtree := make(map[string]bool)
+	markSubtreeMedia(subtree, []string{"Season 01"})
+	subdirs := parseMetadataSubdirectories(" Subs； SUBTITLES;subs;;../Subs;/tmp;.;..;a\\b")
+	if len(subdirs) != 2 || len(parseMetadataSubdirectories("")) != 0 {
+		t.Fatalf("目录名称解析不正确：%v", subdirs)
+	}
+	for _, tc := range []struct {
+		dirs   []string
+		parent bool
+		want   bool
+	}{
+		{[]string{"Season 01"}, false, true},
+		{[]string{"Season 01", "sUbS"}, false, true},
+		{[]string{"Season 01", "Subtitles"}, true, true},
+		{[]string{"Season 01", "Subs", "Subs"}, true, false},
+		{[]string{"Season 01", "Subs", "extra"}, true, false},
+		{[]string{"Season 01", "SubsBackup"}, true, false},
+		{[]string{"NoMedia", "Subs"}, true, false},
+		{[]string{"Subs"}, true, false},
+		{nil, false, false},
+		{nil, true, true},
+	} {
+		item := newMetadataItem("sub", "S01E01.ass", "任务", tc.dirs)
+		dirs := make(map[string]metadataDirectory)
+		recordMetadataDirectory(dirs, "parent", tc.dirs)
+		gotItems := filterMetadataItems([]metadataItem{item}, dirHasMedia, subtree, tc.parent, subdirs)
+		gotDirs := filterMetadataDirectories(dirs, dirHasMedia, subtree, tc.parent, subdirs)
+		if (len(gotItems) > 0) != tc.want || (len(gotDirs) > 0) != tc.want {
+			t.Fatalf("目录=%v，父目录同步=%v，files=%v，dirs=%v，want=%v", tc.dirs, tc.parent, gotItems, gotDirs, tc.want)
+		}
+	}
+	if includeMetadataDirectory([]string{"Season 01", "Subs"}, dirHasMedia, subtree, true, nil) {
+		t.Fatal("留空后不应同步子目录")
+	}
+}
+
+func newMetadataSubdirectoryDriver(t *testing.T) *metadataFullListTestDriver {
+	t.Helper()
+	source := filepath.Join(t.TempDir(), "source.ass")
+	if err := os.WriteFile(source, []byte("subtitle"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	drv := &metadataFullListTestDriver{
+		metadataTestDriver: &metadataTestDriver{
+			downloadPath: source,
+			listCalls:    make(map[string]int),
+			items: map[string][]domain.FileItem{
+				"library": {
+					{ID: "iso", Name: "剧集.S01E01.ISO", Size: 100},
+					{ID: "mkv", Name: "剧集.S01E02.mkv", Size: 100},
+					{ID: "subs", Name: "sUbS", IsDir: true},
+					{ID: "subtitles", Name: "Subtitles", IsDir: true},
+					{ID: "other", Name: "Other", IsDir: true},
+				},
+				"subs": {
+					{ID: "iso-sub", Name: "剧集.S01E01.zh-CN.ass", Size: 8},
+					{ID: "mkv-sub", Name: "剧集.S01E02.ass", Size: 8},
+					{ID: "excluded", Name: "exclude.ass", Size: 8},
+					{ID: "large", Name: "large.ass", Size: 2 << 20},
+					{ID: "extension", Name: "notes.txt", Size: 8},
+					{ID: "nested", Name: "extra", IsDir: true},
+				},
+				"subtitles": {{ID: "another", Name: "剧集.S01E01.en.ass", Size: 8}},
+				"other":     {{ID: "unrelated", Name: "剧集.S01E01.ass", Size: 8}},
+				"nested":    {{ID: "deep", Name: "剧集.S01E01.ass", Size: 8}},
+			},
+		},
+		paths: map[string]string{"library": "/库", "subs": "/库/sUbS", "subtitles": "/库/Subtitles", "other": "/库/Other", "nested": "/库/sUbS/extra"},
+	}
+	for pid, items := range drv.items {
+		for _, item := range items {
+			if !item.IsDir {
+				drv.entries = append(drv.entries, driver.FullListEntry{FileID: item.ID, ParentID: pid, Name: item.Name, Size: item.Size})
+			}
+		}
+	}
+	return drv
+}
+
+func TestScanMetadataSubdirectories(t *testing.T) {
+	for _, scan := range []string{"普通递归", "普通非递归", "增强清单"} {
+		for _, subdirs := range []string{"Subs;Subtitles", ""} {
+			t.Run(scan+"/"+subdirs, func(t *testing.T) {
+				drv := newMetadataSubdirectoryDriver(t)
+				exec := driverexec.New(metadataTestProvider{drv: drv}, nil)
+				root := t.TempDir()
+				task := &domain.StrmTask{ID: 1, AccountID: 1, ParentID: "library", Path: "/库", OutputFolder: "任务", Recursive: scan != "普通非递归", Extensions: "iso;mkv", SyncMetadata: true, ExcludeFileKeywords: "exclude", ScanMode: domain.StrmScanModeIncrementalMissing}
+				deps := ScanDeps{Files: file.NewService(exec, nil, nil, nil, nil, nil), Playback: playback.NewService(exec, nil), DirCache: newMemDirCache(), StrmDir: root, Settings: ScanSettings{MetadataExtensions: "ass", MetadataSubdirectories: subdirs, MetadataMaxSizeMB: 1, ISOFilenameEnabled: true, Tool115TreeEnabled: scan == "增强清单"}}
+				got, err := ScanTask(context.Background(), task, deps, domain.StrmRunModeFull)
+				want := int64(2)
+				if subdirs != "" {
+					want += 3
+				}
+				if err != nil || got.GeneratedCount != want || len(got.Failures) > 0 {
+					t.Fatalf("扫描结果=%+v，err=%v，want生成=%d", got, err, want)
+				}
+				for _, rel := range []string{"任务/sUbS/剧集.S01E01.ISO.zh-CN.ass", "任务/sUbS/剧集.S01E02.ass", "任务/Subtitles/剧集.S01E01.ISO.en.ass"} {
+					data, err := os.ReadFile(filepath.Join(root, rel))
+					if subdirs == "" {
+						if !os.IsNotExist(err) {
+							t.Fatalf("关闭后不应生成 %s", rel)
+						}
+					} else if err != nil || string(data) != "subtitle" {
+						t.Fatalf("字幕=%s，data=%q，err=%v", rel, data, err)
+					}
+				}
+				for _, rel := range []string{"任务/sUbS/exclude.ass", "任务/sUbS/large.ass", "任务/sUbS/notes.txt", "任务/sUbS/extra/剧集.S01E01.ass", "任务/Other/剧集.S01E01.ass"} {
+					if _, err := os.Stat(filepath.Join(root, rel)); !os.IsNotExist(err) {
+						t.Fatalf("不应同步 %s", rel)
+					}
+				}
+				if _, err := os.Stat(filepath.Join(root, "任务/剧集.S01E01.ISO.strm")); err != nil {
+					t.Fatal(err)
+				}
+				got, err = ScanTask(context.Background(), task, deps, domain.StrmRunModeFull)
+				if err != nil || got.GeneratedCount != 0 {
+					t.Fatalf("再次同步应幂等：%+v，%v", got, err)
+				}
+			})
+		}
+	}
 }
 
 func TestScanTaskSkipsOversizedDirectoryWithoutFailingTask(t *testing.T) {

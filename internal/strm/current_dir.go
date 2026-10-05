@@ -47,6 +47,7 @@ type currentDirWork struct {
 	rules           scanRules
 	selected        []mediaCandidate
 	metadataItems   []metadataItem
+	metadataDirs    map[string]metadataDirectory
 	remoteDirNames  map[string]struct{}
 	skippedConflict int64
 }
@@ -79,7 +80,7 @@ func (s *Service) CheckCurrentDirectoryStatus(ctx context.Context, accountID int
 		}
 	}
 	if work.task.SyncMetadata {
-		filtered := filterMetadataItems(work.metadataItems, nil, nil, false)
+		filtered := filterMetadataItems(work.metadataItems, nil, nil, false, nil)
 		plan, planErr := buildMetadataSyncPlan(ctx, metadataSyncRequest{
 			Root:         work.root,
 			OutputFolder: work.outputFolder,
@@ -87,9 +88,7 @@ func (s *Service) CheckCurrentDirectoryStatus(ctx context.Context, accountID int
 			Extensions:   work.rules.metadataExts,
 			MaxSizeBytes: work.rules.maxMetadataBytes,
 			RemoteItems:  filtered,
-			Directories: map[string]metadataDirectory{
-				dirKey(work.relDirs): {parentID: work.parentID, relDirs: work.relDirs},
-			},
+			Directories:  work.metadataDirs,
 		})
 		if planErr != nil {
 			return status, planErr
@@ -177,7 +176,7 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 	}
 
 	if work.task.SyncMetadata {
-		filtered := filterMetadataItems(work.metadataItems, nil, nil, false)
+		filtered := filterMetadataItems(work.metadataItems, nil, nil, false, nil)
 		syncResult, syncErr := syncMetadata(ctx, metadataSyncRequest{
 			AccountID:    work.task.AccountID,
 			Root:         work.root,
@@ -186,11 +185,9 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 			Extensions:   work.rules.metadataExts,
 			MaxSizeBytes: work.rules.maxMetadataBytes,
 			RemoteItems:  filtered,
-			Directories: map[string]metadataDirectory{
-				dirKey(work.relDirs): {parentID: work.parentID, relDirs: work.relDirs},
-			},
-			Files:    s.files,
-			Playback: s.playback,
+			Directories:  work.metadataDirs,
+			Files:        s.files,
+			Playback:     s.playback,
 		})
 		if syncErr != nil {
 			return out, syncErr
@@ -225,7 +222,32 @@ func (s *Service) prepareCurrentDirectoryWork(ctx context.Context, accountID int
 	candidates, metadataItems, remoteDirNames := classifyCurrentDirectoryEntries(items, relDirs, rules)
 
 	selected, skippedConflict := selectConflictWinners(candidates, scanCfg.ConflictPolicy)
-	metadataItems = alignMetadataItems(outputFolder, selected, metadataItems, scanCfg.ISOFilenameEnabled)
+	metadataDirs := make(map[string]metadataDirectory)
+	recordMetadataDirectory(metadataDirs, parentID, relDirs)
+	if task.SyncMetadata && len(selected) > 0 && len(rules.metadataExts) > 0 && len(rules.metadataSubdirs) > 0 && s.files != nil {
+		ctx = driver.WithExtraAPIDelay(ctx, task.ApiInterval)
+		for _, item := range items {
+			childDirs := append(append([]string{}, relDirs...), item.Name)
+			if !item.IsDir || strings.TrimSpace(item.ID) == "" || !isMetadataSubdirectory(childDirs, rules.metadataSubdirs) || matchesKeywordRules(item.Name, rules.excludeDirs) {
+				continue
+			}
+			children, listErr := s.files.List(ctx, accountID, item.ID, false)
+			if listErr != nil {
+				return nil, listErr
+			}
+			recordMetadataDirectory(metadataDirs, item.ID, childDirs)
+			for _, child := range children {
+				if child.IsDir || strings.TrimSpace(child.ID) == "" || matchesKeywordRules(child.Name, rules.excludeFiles) {
+					continue
+				}
+				classified := rules.classify(child.ID, child.Name, child.Size, childDirs)
+				if classified.hasMetadata {
+					metadataItems = append(metadataItems, classified.metadata)
+				}
+			}
+		}
+	}
+	metadataItems = alignMetadataItems(outputFolder, selected, metadataItems, scanCfg.ISOFilenameEnabled, rules.metadataSubdirs)
 
 	return &currentDirWork{
 		task:            task,
@@ -237,6 +259,7 @@ func (s *Service) prepareCurrentDirectoryWork(ctx context.Context, accountID int
 		rules:           rules,
 		selected:        selected,
 		metadataItems:   metadataItems,
+		metadataDirs:    metadataDirs,
 		remoteDirNames:  remoteDirNames,
 		skippedConflict: skippedConflict,
 	}, nil

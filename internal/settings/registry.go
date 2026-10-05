@@ -49,6 +49,7 @@ const (
 	KeyStrmConflictPolicy          = "strm_conflict_policy"
 	KeyStrmTaskConcurrency         = "strm_task_concurrency"
 	KeyStrmMetadataExtensions      = "strm_metadata_extensions"
+	KeyStrmMetadataSubdirectories  = "strm_metadata_subdirectories"
 	KeyStrmMetadataMaxSizeMB       = "strm_metadata_max_size_mb"
 	KeyStrmMetadataParentEnabled   = "strm_metadata_parent_enabled"
 	KeyStrmMetadataSyncMode        = "strm_metadata_sync_mode"
@@ -208,6 +209,7 @@ func defaultSpecs() []Spec {
 		stringSpec(KeyStrmConflictPolicy, "strm", "同名冲突策略", "同目录同名不同后缀时保留哪一个：size_desc / size_asc / name_asc。", "size_desc"),
 		intSpec(KeyStrmTaskConcurrency, "strm", "STRM 任务并发", "同时运行的 STRM 扫描任务上限。", "3", "", 1, 10),
 		stringSpec(KeyStrmMetadataExtensions, "strm", "元数据扩展名", "任务开启同步元数据时使用的扩展名，英文分号分隔。", "srt;ass;ssa;sub;sup;idx;vtt;nfo;jpg;jpeg;png;webp;bmp;gif"),
+		stringSpec(KeyStrmMetadataSubdirectories, "strm", "元数据子目录", "同步媒体所在目录的直接子目录，名称用分号分隔，不区分大小写；留空关闭，不支持路径。", "Subs;Subtitles"),
 		intSpec(KeyStrmMetadataMaxSizeMB, "strm", "元数据大小上限", "同步元数据时忽略超过该大小的文件。", "10", "MB", 1, 1024),
 		boolSpec(KeyStrmMetadataParentEnabled, "strm", "父目录元数据同步", "子目录有影片时，也同步父目录下的海报、nfo 等元数据。", "true"),
 		boolSpec(KeyStrmTool115TreeEnabled, "strm", "115 网盘 STRM 增强（目录树清单模式）", "开启后 115Open 账号的 STRM 任务改用全量清单 + 增量对账方式执行，减少逐目录递归请求；配了分支的任务维持原逻辑。", "false"),

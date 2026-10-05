@@ -27,15 +27,16 @@ var episodeNamePattern = regexp.MustCompile(`(?i)(` +
 const defaultExtensions = "mp4;mkv;avi;mov;wmv;flv;ts;m2ts;mpg;mpeg;webm;mp3;flac;aac;wav;m4a;iso"
 
 type ScanSettings struct {
-	DefaultExtensions     string
-	MinFileSizeMB         int
-	ConflictPolicy        string
-	MetadataExtensions    string
-	MetadataMaxSizeMB     int
-	MetadataParentEnabled bool
-	MetadataSyncMode      string
-	ISOFilenameEnabled    bool
-	Tool115TreeEnabled    bool
+	DefaultExtensions      string
+	MinFileSizeMB          int
+	ConflictPolicy         string
+	MetadataExtensions     string
+	MetadataSubdirectories string
+	MetadataMaxSizeMB      int
+	MetadataParentEnabled  bool
+	MetadataSyncMode       string
+	ISOFilenameEnabled     bool
+	Tool115TreeEnabled     bool
 }
 
 type ScanDeps struct {
@@ -82,6 +83,7 @@ type cleanupScope struct {
 type scanRules struct {
 	mediaExts        map[string]struct{}
 	metadataExts     map[string]struct{}
+	metadataSubdirs  map[string]struct{}
 	excludeDirs      []string
 	excludeFiles     []string
 	minMediaBytes    int64
@@ -208,6 +210,7 @@ func newScanRules(task *domain.StrmTask, settings ScanSettings) scanRules {
 	return scanRules{
 		mediaExts:        mediaExts,
 		metadataExts:     parseExtensions(settings.MetadataExtensions),
+		metadataSubdirs:  parseMetadataSubdirectories(settings.MetadataSubdirectories),
 		excludeDirs:      parseKeywordRules(task.ExcludeDirKeywords),
 		excludeFiles:     parseKeywordRules(task.ExcludeFileKeywords),
 		minMediaBytes:    int64(settings.MinFileSizeMB) * 1024 * 1024,
@@ -313,8 +316,8 @@ func (f scanFinalizer) syncAndCleanup(result *ScanResult, harvest scanHarvest, c
 			Mode:         f.deps.Settings.MetadataSyncMode,
 			Extensions:   f.rules.metadataExts,
 			MaxSizeBytes: f.rules.maxMetadataBytes,
-			RemoteItems:  filterMetadataItems(harvest.metadataItems, harvest.dirHasMedia, harvest.subtreeHasMedia, f.deps.Settings.MetadataParentEnabled),
-			Directories:  filterMetadataDirectories(state.metadataDirs, harvest.dirHasMedia, harvest.subtreeHasMedia, f.deps.Settings.MetadataParentEnabled),
+			RemoteItems:  filterMetadataItems(harvest.metadataItems, harvest.dirHasMedia, harvest.subtreeHasMedia, f.deps.Settings.MetadataParentEnabled, f.rules.metadataSubdirs),
+			Directories:  filterMetadataDirectories(state.metadataDirs, harvest.dirHasMedia, harvest.subtreeHasMedia, f.deps.Settings.MetadataParentEnabled, f.rules.metadataSubdirs),
 			Files:        f.deps.Files,
 			Playback:     f.deps.Playback,
 			Failures:     f.failures,
@@ -360,7 +363,7 @@ func finalizeScan(
 	state := harvest.state
 	finalizer := scanFinalizer{ctx: ctx, task: task, deps: deps, rules: rules, root: root, failures: failures, log: log}
 	selected, _ := selectConflictWinners(harvest.candidates, deps.Settings.ConflictPolicy)
-	harvest.metadataItems = alignMetadataItems(rules.outputRelDir, selected, harvest.metadataItems, deps.Settings.ISOFilenameEnabled)
+	harvest.metadataItems = alignMetadataItems(rules.outputRelDir, selected, harvest.metadataItems, deps.Settings.ISOFilenameEnabled, rules.metadataSubdirs)
 	result, seen := finalizer.writeStrm(selected)
 
 	cleanupEnabled := task.ScanMode == domain.StrmScanModeIncrementalUpdate || task.ScanMode == domain.StrmScanModeFullSync
@@ -740,8 +743,9 @@ func walkScope(
 ) error {
 	state := harvest.state
 	type node struct {
-		parentID string
-		relDirs  []string
+		parentID     string
+		relDirs      []string
+		metadataOnly bool
 	}
 	stack := []node{{parentID: scope.parentID, relDirs: append([]string{}, scope.relDirs...)}}
 	for len(stack) > 0 {
@@ -764,6 +768,7 @@ func walkScope(
 		dirKey := dirKey(n.relDirs)
 		localHasMedia := false
 		var dirMeta []metadataItem
+		var metadataChildren []node
 		for i := range items {
 			item := items[i]
 			name := item.Name
@@ -772,9 +777,14 @@ func walkScope(
 				if matchesKeywordRules(name, rules.excludeDirs) {
 					continue
 				}
-				if scope.recursive {
+				if scope.recursive && !n.metadataOnly {
 					childDirs := append(append([]string{}, n.relDirs...), name)
 					stack = append(stack, node{parentID: item.ID, relDirs: childDirs})
+				} else if !n.metadataOnly && rules.syncMetadata && len(rules.metadataExts) > 0 {
+					childDirs := append(append([]string{}, n.relDirs...), name)
+					if isMetadataSubdirectory(childDirs, rules.metadataSubdirs) {
+						metadataChildren = append(metadataChildren, node{parentID: item.ID, relDirs: childDirs, metadataOnly: true})
+					}
 				}
 				continue
 			}
@@ -782,7 +792,7 @@ func walkScope(
 				continue
 			}
 			classified := rules.classify(item.ID, name, item.Size, n.relDirs)
-			if classified.hasMedia {
+			if classified.hasMedia && !n.metadataOnly {
 				harvest.candidates = append(harvest.candidates, classified.media)
 				if deps.OnProgress != nil {
 					reportScanProgress(deps.OnProgress, ScanPhaseScan, 0, 1, dirProgressLabel(n.relDirs))
@@ -794,8 +804,11 @@ func walkScope(
 				dirMeta = append(dirMeta, classified.metadata)
 			}
 		}
-		recordRemoteChildren(state.remoteChildren, n.relDirs, childNames)
+		if !n.metadataOnly {
+			recordRemoteChildren(state.remoteChildren, n.relDirs, childNames)
+		}
 		if localHasMedia {
+			stack = append(stack, metadataChildren...)
 			harvest.dirHasMedia[dirKey] = true
 			markSubtreeMedia(harvest.subtreeHasMedia, n.relDirs)
 		}
@@ -815,16 +828,14 @@ func markSubtreeMedia(m map[string]bool, relDirs []string) {
 	}
 }
 
-func filterMetadataItems(items []metadataItem, dirHasMedia, subtreeHasMedia map[string]bool, parentEnabled bool) []metadataItem {
+func filterMetadataItems(items []metadataItem, dirHasMedia, subtreeHasMedia map[string]bool, parentEnabled bool, subdirs map[string]struct{}) []metadataItem {
 	if len(items) == 0 {
 		return nil
 	}
 	out := make([]metadataItem, 0, len(items))
 	seen := make(map[string]int)
 	for _, item := range items {
-		key := dirKey(item.relDirs)
-		includedByParent := parentEnabled && subtreeHasMedia[key]
-		if dirHasMedia != nil && !dirHasMedia[key] && !includedByParent {
+		if dirHasMedia != nil && !includeMetadataDirectory(item.relDirs, dirHasMedia, subtreeHasMedia, parentEnabled, subdirs) {
 			continue
 		}
 		if index, ok := seen[item.relPath]; ok {

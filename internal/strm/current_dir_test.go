@@ -2,6 +2,11 @@ package strm
 
 import (
 	"context"
+	"litepan/internal/core/driverexec"
+	"litepan/internal/file"
+	"litepan/internal/playback"
+	"litepan/internal/settings"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -119,4 +124,85 @@ func joinForTest(parts []string) string {
 		out += p
 	}
 	return out
+}
+
+func TestCurrentDirectorySyncsMetadataSubdirectories(t *testing.T) {
+	for _, excludedDir := range []string{"", "Subtitles"} {
+		t.Run(excludedDir, func(t *testing.T) {
+			svc, st := testService(t)
+			svc.strmDir = t.TempDir()
+			ctx := context.Background()
+			drv := newMetadataSubdirectoryDriver(t)
+			exec := driverexec.New(metadataTestProvider{drv: drv}, nil)
+			svc.files = file.NewService(exec, nil, nil, nil, nil, nil)
+			svc.playback = playback.NewService(exec, nil)
+			runtimeSettings, err := svc.GetRuntimeSettings(ctx, "http://localhost:5211")
+			if err != nil || runtimeSettings["metadata_subdirectories"] != "Subs;Subtitles" {
+				t.Fatal("已有用户未设置时应默认 Subs;Subtitles")
+			}
+			if err := svc.settings.Update(ctx, map[string]string{settings.KeyStrmISOFilenameEnabled: "true", settings.KeyStrmMetadataExtensions: "ass", settings.KeyStrmMetadataMaxSizeMB: "1"}); err != nil {
+				t.Fatal(err)
+			}
+			aid, err := st.Accounts.Create(ctx, &domain.Account{Name: "测试账号", DriverType: "mock", IsActive: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = st.StrmTasks.Create(ctx, &domain.StrmTask{Name: "任务", AccountID: aid, ParentID: "library", Path: "/库", OutputFolder: "任务", Extensions: "iso;mkv", SyncMetadata: true, ExcludeDirKeywords: excludedDir, ExcludeFileKeywords: "exclude", ScanMode: domain.StrmScanModeIncrementalMissing, Status: domain.StrmStatusActive})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var items []CurrentDirectoryEntry
+			for _, item := range drv.items["library"] {
+				items = append(items, CurrentDirectoryEntry{ID: item.ID, Name: item.Name, Size: item.Size, IsDir: item.IsDir})
+			}
+			want := int64(3)
+			if excludedDir != "" {
+				want = 2
+			}
+			status, err := svc.CheckCurrentDirectoryStatus(ctx, aid, "library", "/库", []string{"库"}, items)
+			if err != nil || status.PendingStrm != 2 || status.PendingMetadata != want {
+				t.Fatalf("待同步=%+v，err=%v", status, err)
+			}
+			got, err := svc.GenerateCurrentDirectory(ctx, aid, "library", "/库", []string{"库"}, items)
+			if err != nil || got.Created != 2 || got.MetadataCreated != want {
+				t.Fatalf("生成=%+v，err=%v", got, err)
+			}
+			data, err := os.ReadFile(filepath.Join(svc.strmDir, "任务/sUbS/剧集.S01E01.ISO.zh-CN.ass"))
+			if err != nil || string(data) != "subtitle" {
+				t.Fatalf("ISO 字幕=%q，err=%v", data, err)
+			}
+			if drv.listCalls["nested"] != 0 || drv.listCalls["other"] != 0 {
+				t.Fatal("按需生成不应扫描深层及未配置目录")
+			}
+			if excludedDir != "" && drv.listCalls["subtitles"] != 0 {
+				t.Fatal("不应扫描排除目录")
+			}
+			status, err = svc.CheckCurrentDirectoryStatus(ctx, aid, "library", "/库", []string{"库"}, items)
+			if err != nil || status.PendingStrm != 0 || status.PendingMetadata != 0 {
+				t.Fatalf("完成后状态=%+v，err=%v", status, err)
+			}
+			if err := svc.settings.Update(ctx, map[string]string{settings.KeyStrmMetadataSubdirectories: ""}); err != nil {
+				t.Fatal(err)
+			}
+			runtimeSettings, err = svc.GetRuntimeSettings(ctx, "http://localhost:5211")
+			if err != nil || runtimeSettings["metadata_subdirectories"] != "" || svc.scanSettings().MetadataSubdirectories != "" {
+				t.Fatal("显式留空不能恢复为默认值")
+			}
+			reloaded, err := settings.New(ctx, st.Configs)
+			if err != nil || reloaded.StringAllowEmpty(settings.KeyStrmMetadataSubdirectories) != "" {
+				t.Fatal("重启后应保留关闭状态")
+			}
+			calls := drv.listCalls["subs"]
+			work, err := svc.prepareCurrentDirectoryWork(ctx, aid, "library", "/库", []string{"库"}, items)
+			if err != nil || len(work.metadataItems) != 0 || drv.listCalls["subs"] != calls {
+				t.Fatalf("关闭后仍扫描子目录：%+v，err=%v", work, err)
+			}
+			if err := svc.settings.Update(ctx, map[string]string{settings.KeyStrmMetadataExtensions: ""}); err != nil {
+				t.Fatal(err)
+			}
+			if svc.scanSettings().MetadataExtensions != "" {
+				t.Fatal("元数据扩展名也应保留显式空值")
+			}
+		})
+	}
 }
