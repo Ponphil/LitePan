@@ -110,7 +110,7 @@ func TestPrepareCurrentDirectoryWorkKeepsSingleLocalFolder(t *testing.T) {
 	if len(work.relDirs) != 1 || work.relDirs[0] != "abc/def/ghi" {
 		t.Fatalf("相对目录=%v，期望 [abc/def/ghi]", work.relDirs)
 	}
-	got := filepath.ToSlash(localTaskDir(work.root, work.outputFolder, work.relDirs))
+	got := filepath.ToSlash(localTaskDir(work.root, work.rules.outputRelDir, work.relDirs))
 	if filepath.Base(got) != "abc_def_ghi" {
 		t.Fatalf("本地目录=%q，期望最后一层是 abc_def_ghi", got)
 	}

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"litepan/internal/domain"
 )
 
 var strmSafeNameRepl = strings.NewReplacer(
@@ -178,4 +180,30 @@ func WriteStrmFile(rootDir, relPath, content string) error {
 		return err
 	}
 	return os.WriteFile(full, []byte(content+"\n"), 0o644)
+}
+
+func writeStrmFile(root, relPath, url, scanMode string) (created, updated bool, err error) {
+	fullPath := filepath.Join(root, relPath)
+	_, statErr := os.Lstat(fullPath)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return false, false, statErr
+	}
+	exists := statErr == nil
+	if exists {
+		switch scanMode {
+		case domain.StrmScanModeIncrementalMissing:
+			return false, false, nil
+		case domain.StrmScanModeFullSync:
+			// 全量同步会重写已有文件。
+		default:
+			old, readErr := os.ReadFile(fullPath)
+			if readErr == nil && strings.TrimSpace(string(old)) == strings.TrimSpace(url) {
+				return false, false, nil
+			}
+		}
+	}
+	if err := WriteStrmFile(root, relPath, url); err != nil {
+		return false, false, err
+	}
+	return !exists, exists, nil
 }

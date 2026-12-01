@@ -36,9 +36,7 @@ func (s *Service) ClearDirCache(ctx context.Context, accountID int64) (int64, er
 	return s.dirCache.DeleteByAccount(ctx, accountID)
 }
 
-// ReconcileDirCache 由前台文件列表浏览触发：只修正“已存在且路径不一致”的
-// pid→路径 记录（改名/移动自愈），未命中的新目录不写入（交给增强扫描发现）。
-// 仅在增强开关开启时维护，避免无用写入。
+// ReconcileDirCache 在浏览时修正增强扫描已缓存的目录路径。
 func (s *Service) ReconcileDirCache(ctx context.Context, accountID int64, parentID, path string, children []domain.FileItem) {
 	if s.dirCache == nil || s.settings == nil {
 		return
@@ -67,10 +65,7 @@ func (s *Service) ReconcileDirCache(ctx context.Context, accountID int64, parent
 		if !ok {
 			continue
 		}
-		// 浏览路径是前台用「目录名 + "/"」拼出来的字符串，目录名自带斜杠时
-		// 它和多层目录长得一模一样。库里已有的通常是驱动产出的规范写法，
-		// 两种写法等价时必须保留库里那条，否则会把规范路径覆盖回歧义写法，
-		// 增强扫描又会把 strm 建到错误的多层目录下。
+		// 目录名内的斜杠在浏览路径中有歧义，等价时保留驱动的规范路径。
 		if pathMatchesIgnoringSeparators(old.DirPath, c.DirPath) {
 			continue
 		}

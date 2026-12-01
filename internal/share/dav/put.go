@@ -18,13 +18,11 @@ type uploadPlan struct {
 	accountID int64
 	parentID  string
 	fileName  string
-	existed   bool
 	current   *domain.FileItem
 	noop      bool
 }
 
-func (fs *FileSystem) planUpload(ctx context.Context, webPath string, exclusive, fresh bool) (*uploadPlan, error) {
-	parsed := ParseWebDAVPath(webPath)
+func (fs *FileSystem) planUpload(ctx context.Context, parsed ParsedPath, exclusive, fresh bool) (*uploadPlan, error) {
 	if parsed.AccountName == "" || len(parsed.RelParts) == 0 {
 		return nil, os.ErrPermission
 	}
@@ -76,7 +74,6 @@ func (fs *FileSystem) planUpload(ctx context.Context, webPath string, exclusive,
 		accountID: acc.ID,
 		parentID:  parentID,
 		fileName:  fileName,
-		existed:   cur != nil,
 		current:   cur,
 	}, nil
 }
@@ -96,7 +93,7 @@ func (s *Server) servePut(w http.ResponseWriter, r *http.Request) {
 	lock.Lock()
 	defer lock.Unlock()
 
-	plan, err := s.fs.planUpload(ctx, webPath, false, conditional)
+	plan, err := s.fs.planUpload(ctx, parts, false, conditional)
 	if err != nil {
 		writeUploadErr(w, err)
 		return
@@ -110,7 +107,7 @@ func (s *Server) servePut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tmp, tmpPath, release, err := createWebDAVTempFile(s.fs.dataDir, plan.fileName, s.fs.tempRegistry)
+	tmp, tmpPath, release, err := s.fs.createWebDAVTempFile(plan.fileName)
 	if err != nil {
 		s.log.Warn("WebDAV 上传创建临时文件失败", "path", webPath, "err", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -135,17 +132,16 @@ func (s *Server) servePut(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
-	parsed := parts
+	status := http.StatusCreated
+	if plan.current != nil {
+		status = http.StatusNoContent
+	}
 	if _, staging := stripWebDAVStagingSuffix(plan.fileName); staging && info.Size() == 0 {
-		s.fs.resolver.rememberFile(ctx, plan.accountID, parsed.RelParts, plan.parentID, domain.FileItem{
+		s.fs.resolver.rememberFile(ctx, plan.accountID, parts.RelParts, plan.parentID, domain.FileItem{
 			Name: plan.fileName,
 			Size: 0,
 		})
-		if plan.existed {
-			w.WriteHeader(http.StatusNoContent)
-		} else {
-			w.WriteHeader(http.StatusCreated)
-		}
+		w.WriteHeader(status)
 		return
 	}
 
@@ -177,12 +173,8 @@ func (s *Server) servePut(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("ETag", stableFileETag(item))
 		}
 	}
-	s.fs.resolver.rememberFile(ctx, plan.accountID, parsed.RelParts, plan.parentID, item)
-	if plan.existed {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	w.WriteHeader(http.StatusCreated)
+	s.fs.resolver.rememberFile(ctx, plan.accountID, parts.RelParts, plan.parentID, item)
+	w.WriteHeader(status)
 }
 
 func putPreconditionsMet(h http.Header, current *domain.FileItem) bool {

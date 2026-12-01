@@ -10,8 +10,8 @@ import (
 	"litepan/internal/upload"
 )
 
-func createWebDAVTempFile(dataDir, fileName string, registry *upload.TempRegistry) (*os.File, string, func(), error) {
-	dir := upload.TempDir(dataDir)
+func (fs *FileSystem) createWebDAVTempFile(fileName string) (*os.File, string, func(), error) {
+	dir := upload.TempDir(fs.dataDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, "", nil, err
 	}
@@ -29,8 +29,8 @@ func createWebDAVTempFile(dataDir, fileName string, registry *upload.TempRegistr
 		return nil, "", nil, err
 	}
 	untrack := func() {}
-	if registry != nil {
-		untrack = registry.Track(path)
+	if fs.tempRegistry != nil {
+		untrack = fs.tempRegistry.Track(path)
 	}
 	release := func() {
 		untrack()

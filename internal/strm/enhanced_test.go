@@ -176,9 +176,9 @@ func (c *memDirCache) CountByAccount(_ context.Context, _ int64) (int64, error) 
 }
 
 func TestEnhancedScanConflictingPathSafety(t *testing.T) {
-	for _, manual := range []bool{false, true} {
+	for _, runMode := range []string{domain.StrmRunModeAuto, domain.StrmRunModeFull} {
 		for _, corrected := range []bool{false, true} {
-			t.Run(fmt.Sprintf("manual=%t/corrected=%t", manual, corrected), func(t *testing.T) {
+			t.Run(fmt.Sprintf("mode=%s/corrected=%t", runMode, corrected), func(t *testing.T) {
 				ctx := context.Background()
 				root := t.TempDir()
 				cache := newMemDirCache()
@@ -198,7 +198,7 @@ func TestEnhancedScanConflictingPathSafety(t *testing.T) {
 					t.Fatal(err)
 				}
 				task := &domain.StrmTask{ID: 1, AccountID: 1, ParentID: "lib", Path: "/库", Recursive: true, ScanMode: domain.StrmScanModeIncrementalUpdate, Extensions: "mkv", OutputFolder: "任务"}
-				result, err := ScanTask(ctx, task, ScanDeps{Files: files, DirCache: cache, StrmDir: root, Settings: ScanSettings{Tool115TreeEnabled: true}, ManualCleanupConfirm: manual}, domain.StrmRunModeFull)
+				result, err := ScanTask(ctx, task, ScanDeps{Files: files, DirCache: cache, StrmDir: root, Settings: ScanSettings{Tool115TreeEnabled: true}}, runMode)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -249,7 +249,7 @@ func TestEnhancedScanRejectsCollidingPathWithWrongAncestor(t *testing.T) {
 	}
 	result, err := ScanTask(t.Context(), task, ScanDeps{
 		Files:    file.NewService(driverexec.New(enhancedTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil),
-		DirCache: cache, StrmDir: root, ManualCleanupConfirm: true,
+		DirCache: cache, StrmDir: root,
 		Settings: ScanSettings{Tool115TreeEnabled: true},
 	}, domain.StrmRunModeFull)
 	if err != nil || !result.Protected || result.GeneratedCount != 0 || drv.resolveCnt != 1 {
@@ -663,12 +663,11 @@ func TestEnhancedScanSkipsMissingDirectoryAndBlocksCleanup(t *testing.T) {
 	}
 	failures := NewFailureCollector()
 	result, err := ScanTask(context.Background(), task, ScanDeps{
-		Files:                files,
-		DirCache:             cache,
-		StrmDir:              root,
-		Settings:             ScanSettings{Tool115TreeEnabled: true},
-		ManualCleanupConfirm: true,
-		Failures:             failures,
+		Files:    files,
+		DirCache: cache,
+		StrmDir:  root,
+		Settings: ScanSettings{Tool115TreeEnabled: true},
+		Failures: failures,
 	}, domain.StrmRunModeFull)
 	if err != nil {
 		t.Fatalf("单个失效目录不应中断整个任务: %v", err)

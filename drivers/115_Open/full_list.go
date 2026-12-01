@@ -17,9 +17,7 @@ const (
 	fullListEmptyRetryWait = 250 * time.Millisecond
 )
 
-// ListAllFiles 使用 cur=0 让服务端递归展开 rootID 下全部文件，分页拉取。
-// 该模式不返回文件夹，条目自带 pid，由上层结合 pid→路径 缓存还原目录结构。
-// 分页以复查后的空页结束。总数变化或条目异常时保留可用结果，并标记清单不完整。
+// ListAllFiles 通过 cur=0 递归列出文件。分页或条目异常时标记清单不完整。
 func (d *Driver) ListAllFiles(ctx context.Context, rootID string) (driver.FullListResult, error) {
 	root := d.normalizeParent(rootID)
 	return collectFullListPages(ctx, func(ctx context.Context, offset, limit int) (fullListPage, error) {
@@ -115,9 +113,6 @@ func collectFullListPages(ctx context.Context, fetch fullListPageFetcher) (drive
 				ParentID: parentID,
 				Name:     name,
 				Size:     f.entrySize(),
-				Sha1:     strings.TrimSpace(f.Sha1),
-				PickCode: f.pickCode(),
-				MTime:    f.entryMTime(),
 			})
 		}
 		if len(seen) == before {
@@ -188,17 +183,9 @@ func buildDirPath(paths []dirPathEntry, dirID, selfName, rootID string) (domain.
 	return domain.RemoteDirPath{Path: strings.Join(append(segs, name), "/"), AncestorIDs: append(ids, dirID)}, true
 }
 
-// pathSegmentName 把目录名里会被误当成层级的分隔符替换掉。
-//
-// 网盘目录名允许包含 "/"。直接把名字拼进以 "/" 分隔的路径里，上层（STRM 扫描）
-// 就再也分不清「一个名字带斜杠的目录」和「多层目录」，会把本地 strm 建到错误的多层
-// 目录下，并把正确位置的文件当成过期清理掉。段内去掉分隔符即可杜绝伪造层级。
+// pathSegmentName 替换目录名自带的斜杠，避免扫描时被当作目录层级。
 func pathSegmentName(name string) string {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return ""
-	}
-	name = strings.ReplaceAll(name, "/", "_")
+	name = strings.ReplaceAll(strings.TrimSpace(name), "/", "_")
 	return strings.ReplaceAll(name, "\\", "_")
 }
 

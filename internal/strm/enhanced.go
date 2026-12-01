@@ -54,8 +54,7 @@ func useEnhancedScan(ctx context.Context, task *domain.StrmTask, deps ScanDeps, 
 	return deps.Files.SupportsFullList(ctx, task.AccountID)
 }
 
-// scanEnhancedTask 以 cur=0 全量清单替代逐目录递归：
-// 拉清单 → pid→路径 翻译（缓存 + get_info 补漏）→ 构建候选 → 复用 finalizeScan 生成/同步/清理。
+// scanEnhancedTask 从递归清单还原文件路径，复用普通扫描的生成和清理。
 func scanEnhancedTask(
 	ctx context.Context,
 	task *domain.StrmTask,
@@ -63,6 +62,7 @@ func scanEnhancedTask(
 	root string,
 	rules scanRules,
 	failures *FailureCollector,
+	runMode string,
 ) (ScanResult, error) {
 	var result ScanResult
 	log := deps.Log
@@ -80,13 +80,13 @@ func scanEnhancedTask(
 	if err != nil {
 		return result, err
 	}
-	pathConflict := inventory.IncompleteReason
-	if len(entries) == 0 && pathConflict == "" {
-		pathConflict = "115 全量清单为空，无法确认远端目录是否真实为空，本次已停止本地清理"
+	protectReason := inventory.IncompleteReason
+	if len(entries) == 0 && protectReason == "" {
+		protectReason = "115 全量清单为空，无法确认远端目录是否真实为空，本次已停止本地清理"
 		log.Warn("115 STRM 增强返回空清单，本次不清理本地文件",
 			"task_id", task.ID, "task_name", task.Name, "account_id", task.AccountID, "parent_id", task.ParentID)
 	}
-	if len(unresolved) == 0 && pathConflict == "" {
+	if len(unresolved) == 0 && protectReason == "" {
 		if derr := pruneDirCache(ctx, deps, task, entries); derr != nil {
 			log.Warn("STRM 目录缓存清理失败", "account_id", task.AccountID, "err", derr.Error())
 		}
@@ -115,9 +115,8 @@ func scanEnhancedTask(
 
 	harvest := newScanHarvest()
 	state := harvest.state
-	state.cleanupBlockedReason = pathConflict
+	state.cleanupBlockedReason = protectReason
 	state.cleanupScopes = []cleanupScope{{recursive: true}}
-	state.remoteChildren = nil // 清单不含空目录，禁用目录级清理避免误删
 	if len(unresolved) > 0 {
 		totalFiles := 0
 		for _, detail := range unresolved {
@@ -163,7 +162,7 @@ func scanEnhancedTask(
 		"account_id", task.AccountID, "remote_files", len(entries),
 		"candidates", len(harvest.candidates), "mode", "full-list")
 
-	return finalizeScan(ctx, task, deps, harvest, rules, root, failures)
+	return finalizeScan(ctx, task, deps, harvest, rules, root, failures, runMode)
 }
 
 func matchesDirKeywordRules(dirs, rules []string) bool {
@@ -175,10 +174,7 @@ func matchesDirKeywordRules(dirs, rules []string) bool {
 	return false
 }
 
-// pruneDirCache 清理“任务根范围内、本次清单未出现”的 pid→路径 记录：
-// 目录被删除（含其所有子路径）后，下次增强扫描即被清除，不需要定时任务。
-// 清单为空、任务根为网盘根、或本次清单覆盖的目录数相对缓存明显缩水时跳过：
-// 空清单与缩水清单都可能来自 115 分页异常/限流导致的拉取不完整，误清映射只会放大路径漂移。
+// pruneDirCache 清理任务根内未出现在本次清单中的目录映射。
 func pruneDirCache(ctx context.Context, deps ScanDeps, task *domain.StrmTask, entries []driver.FullListEntry) error {
 	if deps.DirCache == nil || len(entries) == 0 {
 		return nil
@@ -200,8 +196,7 @@ func pruneDirCache(ctx context.Context, deps ScanDeps, task *domain.StrmTask, en
 			seen[pid] = struct{}{}
 		}
 	}
-	// 规模保护：本次清单实际覆盖的目录数不足已有缓存的一半时，判定为拉取不完整，
-	// 跳过清理，避免把未扫到的目录误判为“已删除”而清掉映射。
+	// 覆盖目录数不足缓存的一半时，保留旧映射以防漏扫。
 	if len(seen) > 0 && len(seen)*2 < len(existing) {
 		return nil
 	}

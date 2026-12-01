@@ -507,7 +507,8 @@ func TestCleanupMissingRemoteChildDirsPreservesUnmanagedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	removed, err := applyTestCleanup(t, root, "任务", nil, nil, nil, map[string]map[string]struct{}{
+	scopes := []cleanupScope{{relDirs: []string{"电视剧", "Season 1"}}}
+	removed, err := applyTestCleanup(t, root, "任务", scopes, nil, nil, map[string]map[string]struct{}{
 		dirKey([]string{"电视剧"}): {},
 	}, nil)
 	if err != nil {

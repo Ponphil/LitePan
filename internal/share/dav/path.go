@@ -45,14 +45,9 @@ func isMacOSMetadataPath(parts []string) bool {
 	if name == ".DS_Store" || strings.HasPrefix(name, "._") {
 		return true
 	}
-	ignored := map[string]struct{}{
-		".TemporaryItems": {},
-		".Trashes":        {},
-		".Spotlight-V100": {},
-		".fseventsd":      {},
-	}
 	for _, p := range parts {
-		if _, ok := ignored[p]; ok {
+		switch p {
+		case ".TemporaryItems", ".Trashes", ".Spotlight-V100", ".fseventsd":
 			return true
 		}
 	}

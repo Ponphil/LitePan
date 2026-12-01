@@ -52,8 +52,6 @@ type ScanDeps struct {
 	Log            *slog.Logger
 	OnProgress     ScanProgressReporter
 	Failures       *FailureCollector
-	// ManualCleanupConfirm 允许手动执行超过数量阈值的清理。
-	ManualCleanupConfirm bool
 }
 
 type ScanResult struct {
@@ -101,8 +99,6 @@ type branchScanState struct {
 }
 
 func ScanTask(ctx context.Context, task *domain.StrmTask, deps ScanDeps, runMode string) (ScanResult, error) {
-	// 手动执行（全部/分支）视为用户已确认网盘状态，放行"远端识别 0"范围的清理
-	deps.ManualCleanupConfirm = runMode == domain.StrmRunModeFull || runMode == domain.StrmRunModeBranch
 	var result ScanResult
 	failures := deps.Failures
 	if failures == nil {
@@ -123,7 +119,7 @@ func ScanTask(ctx context.Context, task *domain.StrmTask, deps ScanDeps, runMode
 		return result, err
 	}
 	if enhanced {
-		return scanEnhancedTask(ctx, task, deps, root, rules, failures)
+		return scanEnhancedTask(ctx, task, deps, root, rules, failures, runMode)
 	}
 	useBranch := useBranchScan(runMode, task)
 	var allBranches []*domain.StrmBranch
@@ -191,7 +187,7 @@ func ScanTask(ctx context.Context, task *domain.StrmTask, deps ScanDeps, runMode
 		}
 	}
 
-	return finalizeScan(ctx, task, deps, harvest, rules, root, failures)
+	return finalizeScan(ctx, task, deps, harvest, rules, root, failures, runMode)
 }
 
 func newScanRules(task *domain.StrmTask, settings ScanSettings) scanRules {
@@ -343,6 +339,7 @@ func finalizeScan(
 	rules scanRules,
 	root string,
 	failures *FailureCollector,
+	runMode string,
 ) (ScanResult, error) {
 	log := deps.Log
 	if log == nil {
@@ -364,7 +361,8 @@ func finalizeScan(
 		if err != nil {
 			return result, err
 		}
-		if !deps.ManualCleanupConfirm {
+		// 只有自动任务受清理数量阈值限制。
+		if runMode != domain.StrmRunModeFull && runMode != domain.StrmRunModeBranch {
 			protectReason = plan.protectReason()
 		}
 	}
@@ -835,51 +833,6 @@ func filterMetadataItems(items []metadataItem, dirHasMedia, subtreeHasMedia map[
 		out = append(out, item)
 	}
 	return out
-}
-
-func writeStrmFile(root, relPath, url, scanMode string) (created, updated bool, err error) {
-	fullPath := filepath.Join(root, relPath)
-	_, statErr := os.Lstat(fullPath)
-	if statErr != nil && !os.IsNotExist(statErr) {
-		return false, false, statErr
-	}
-	exists := statErr == nil
-
-	switch scanMode {
-	case domain.StrmScanModeIncrementalMissing:
-		if exists {
-			return false, false, nil
-		}
-		if err := WriteStrmFile(root, relPath, url); err != nil {
-			return false, false, err
-		}
-		return true, false, nil
-
-	case domain.StrmScanModeFullSync:
-		if err := WriteStrmFile(root, relPath, url); err != nil {
-			return false, false, err
-		}
-		if exists {
-			return false, true, nil
-		}
-		return true, false, nil
-
-	default:
-		if exists {
-			old, readErr := os.ReadFile(fullPath)
-			if readErr == nil && strings.TrimSpace(string(old)) == strings.TrimSpace(url) {
-				return false, false, nil
-			}
-			if err := WriteStrmFile(root, relPath, url); err != nil {
-				return false, false, err
-			}
-			return false, true, nil
-		}
-		if err := WriteStrmFile(root, relPath, url); err != nil {
-			return false, false, err
-		}
-		return true, false, nil
-	}
 }
 
 func parseExtensions(raw string) map[string]struct{} {

@@ -11,7 +11,7 @@ import (
 
 func (fs *FileSystem) openUpload(ctx context.Context, name string, flag int) (webdav.File, error) {
 	exclusive := flag&os.O_EXCL != 0
-	plan, err := fs.planUpload(ctx, name, exclusive, false)
+	plan, err := fs.planUpload(ctx, ParseWebDAVPath(name), exclusive, false)
 	if err != nil {
 		return nil, err
 	}
@@ -32,10 +32,6 @@ func (fs *FileSystem) openUpload(ctx context.Context, name string, flag int) (we
 		file:      tmp,
 		release:   release,
 	}, nil
-}
-
-func (fs *FileSystem) createWebDAVTempFile(fileName string) (*os.File, string, func(), error) {
-	return createWebDAVTempFile(fs.dataDir, fileName, fs.tempRegistry)
 }
 
 func (u *uploadHandle) Close() error {

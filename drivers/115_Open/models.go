@@ -119,16 +119,6 @@ func (e fileEntry) parentID() string {
 	return ""
 }
 
-func (e fileEntry) entryMTime() int64 {
-	if v := e.Uppt.int64(); v > 0 {
-		return v
-	}
-	if v := e.Upt.int64(); v > 0 {
-		return v
-	}
-	return 0
-}
-
 func (e *fileEntry) UnmarshalJSON(data []byte) error {
 	data = bytes.TrimSpace(data)
 	if len(data) > 0 && data[0] == '[' {

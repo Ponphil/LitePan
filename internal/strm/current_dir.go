@@ -39,9 +39,7 @@ type CurrentDirectoryStatus struct {
 
 type currentDirWork struct {
 	task            *domain.StrmTask
-	parentID        string
 	relDirs         []string
-	outputFolder    string
 	root            string
 	scanCfg         ScanSettings
 	rules           scanRules
@@ -69,7 +67,7 @@ func (s *Service) CheckCurrentDirectoryStatus(ctx context.Context, accountID int
 	}
 	baseURL := s.scanBaseURL()
 	for _, item := range work.selected {
-		relPath := LocalRelPath(work.outputFolder, item.relDirs, item.fileName, work.scanCfg.ISOFilenameEnabled)
+		relPath := LocalRelPath(work.rules.outputRelDir, item.relDirs, item.fileName, work.scanCfg.ISOFilenameEnabled)
 		localAbs := filepath.Join(work.root, relPath)
 		if pathHasOversizedComponent(localAbs) {
 			continue
@@ -80,14 +78,13 @@ func (s *Service) CheckCurrentDirectoryStatus(ctx context.Context, accountID int
 		}
 	}
 	if work.task.SyncMetadata {
-		filtered := filterMetadataItems(work.metadataItems, nil, nil, false, nil)
 		plan, planErr := buildMetadataSyncPlan(ctx, metadataSyncRequest{
 			Root:         work.root,
-			OutputFolder: work.outputFolder,
+			OutputFolder: work.rules.outputRelDir,
 			Mode:         work.scanCfg.MetadataSyncMode,
 			Extensions:   work.rules.metadataExts,
 			MaxSizeBytes: work.rules.maxMetadataBytes,
-			RemoteItems:  filtered,
+			RemoteItems:  work.metadataItems,
 			Directories:  work.metadataDirs,
 		})
 		if planErr != nil {
@@ -100,9 +97,6 @@ func (s *Service) CheckCurrentDirectoryStatus(ctx context.Context, accountID int
 
 func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64, parentID, currentPath string, currentDirs []string, items []CurrentDirectoryEntry) (CurrentDirectoryResult, error) {
 	var out CurrentDirectoryResult
-	if s == nil || s.repo == nil {
-		return out, domain.Errf(domain.CodeNotImplement)
-	}
 	work, err := s.prepareCurrentDirectoryWork(ctx, accountID, parentID, currentPath, currentDirs, items)
 	if err != nil {
 		return out, err
@@ -129,7 +123,7 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 
 	seen := make(map[string]struct{}, len(work.selected))
 	for _, item := range work.selected {
-		relPath := LocalRelPath(work.outputFolder, item.relDirs, item.fileName, work.scanCfg.ISOFilenameEnabled)
+		relPath := LocalRelPath(work.rules.outputRelDir, item.relDirs, item.fileName, work.scanCfg.ISOFilenameEnabled)
 		relSlash := filepath.ToSlash(relPath)
 		localAbs := filepath.Join(work.root, relPath)
 		if pathHasOversizedComponent(localAbs) {
@@ -142,7 +136,7 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 			out.SkippedConflict++
 			continue
 		}
-		if _, migrateErr := MigrateLegacyISOStrmFile(work.root, work.outputFolder, item.relDirs, item.fileName, item.fileID, work.scanCfg.ISOFilenameEnabled, canReplace); migrateErr != nil {
+		if _, migrateErr := MigrateLegacyISOStrmFile(work.root, work.rules.outputRelDir, item.relDirs, item.fileName, item.fileID, work.scanCfg.ISOFilenameEnabled, canReplace); migrateErr != nil {
 			if s.log != nil {
 				s.log.Warn("STRM 当前目录旧版 ISO 迁移失败", "path", relSlash, "err", migrateErr)
 			}
@@ -170,10 +164,10 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 	var plan scanCleanupPlan
 	if work.task.ScanMode == domain.StrmScanModeIncrementalUpdate || work.task.ScanMode == domain.StrmScanModeFullSync {
 		var remoteChildren map[string]map[string]struct{}
-		if work.task.Recursive && work.remoteDirNames != nil {
+		if work.task.Recursive {
 			remoteChildren = map[string]map[string]struct{}{dirKey(work.relDirs): work.remoteDirNames}
 		}
-		plan, err = scanCleanup(ctx, work.root, work.outputFolder, []cleanupScope{{relDirs: work.relDirs}}, seen, nil,
+		plan, err = scanCleanup(ctx, work.root, work.rules.outputRelDir, []cleanupScope{{relDirs: work.relDirs}}, seen, nil,
 			remoteChildren, owners.owns, NewFailureCollector())
 		if err != nil {
 			return out, err
@@ -181,15 +175,14 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 	}
 
 	if work.task.SyncMetadata {
-		filtered := filterMetadataItems(work.metadataItems, nil, nil, false, nil)
 		syncResult, syncErr := syncMetadata(ctx, metadataSyncRequest{
 			AccountID:    work.task.AccountID,
 			Root:         work.root,
-			OutputFolder: work.outputFolder,
+			OutputFolder: work.rules.outputRelDir,
 			Mode:         work.scanCfg.MetadataSyncMode,
 			Extensions:   work.rules.metadataExts,
 			MaxSizeBytes: work.rules.maxMetadataBytes,
-			RemoteItems:  filtered,
+			RemoteItems:  work.metadataItems,
 			Directories:  work.metadataDirs,
 			Subdirs:      work.rules.metadataSubdirs,
 			StaleSTRM:    plan.staleSTRM(),
@@ -220,13 +213,8 @@ func (s *Service) prepareCurrentDirectoryWork(ctx context.Context, accountID int
 	if task == nil {
 		return nil, nil
 	}
-	outputFolder := TaskRelDir(task.GroupDir, task.OutputFolder)
-	if outputFolder == "" {
-		outputFolder = task.Name
-	}
 	scanCfg := s.scanSettings()
 	rules := newScanRules(task, scanCfg)
-	rules.outputRelDir = outputFolder
 	candidates, metadataItems, remoteDirNames := classifyCurrentDirectoryEntries(items, relDirs, rules)
 
 	selected, skippedConflict := selectConflictWinners(candidates, scanCfg.ConflictPolicy)
@@ -255,18 +243,16 @@ func (s *Service) prepareCurrentDirectoryWork(ctx context.Context, accountID int
 			}
 		}
 	}
-	metadataItems = alignMetadataItems(outputFolder, selected, metadataItems, scanCfg.ISOFilenameEnabled, rules.metadataSubdirs)
+	metadataItems = alignMetadataItems(rules.outputRelDir, selected, metadataItems, scanCfg.ISOFilenameEnabled, rules.metadataSubdirs)
 
 	return &currentDirWork{
 		task:            task,
-		parentID:        parentID,
 		relDirs:         relDirs,
-		outputFolder:    outputFolder,
 		root:            s.strmDir,
 		scanCfg:         scanCfg,
 		rules:           rules,
 		selected:        selected,
-		metadataItems:   metadataItems,
+		metadataItems:   filterMetadataItems(metadataItems, nil, nil, false, nil),
 		metadataDirs:    metadataDirs,
 		remoteDirNames:  remoteDirNames,
 		skippedConflict: skippedConflict,

@@ -90,11 +90,11 @@ type scanCleanupPlan struct {
 func scanCleanup(ctx context.Context, root, folder string, scopes []cleanupScope, seen, skipped map[string]struct{}, remoteChildren map[string]map[string]struct{}, owns func(string) bool, failures *FailureCollector) (scanCleanupPlan, error) {
 	folder = localTaskDir("", folder, nil)
 	plan := scanCleanupPlan{root: root, folder: folder, owns: owns, stale: make(map[string]string)}
-	missingDirs := make(map[string]struct{})
+	missingDirs := make(map[string]bool)
 	err := forEachMissingRemoteChildDir(root, folder, remoteChildren, func(path string) error {
 		rel, err := filepath.Rel(root, path)
 		if err == nil {
-			missingDirs[rel] = struct{}{}
+			missingDirs[rel] = false
 		}
 		return err
 	})
@@ -122,6 +122,9 @@ func scanCleanup(ctx context.Context, root, folder string, scopes []cleanupScope
 			if entry.IsDir() {
 				if (path != scopeRoot && !recursive) || isStrmUnderSkipped(rel, folder, skipped) {
 					return fs.SkipDir
+				}
+				if _, missing := missingDirs[rel]; recursive && missing {
+					missingDirs[rel] = true
 				}
 				return nil
 			}
@@ -158,7 +161,11 @@ func scanCleanup(ctx context.Context, root, folder string, scopes []cleanupScope
 			return plan, err
 		}
 	}
-	for dir := range missingDirs {
+	// 非递归的分支入口可能没覆盖远端已删除的子目录。
+	for dir, visited := range missingDirs {
+		if visited {
+			continue
+		}
 		if err := visitScope(dir, true); err != nil {
 			return plan, err
 		}
