@@ -20,23 +20,69 @@ import (
 type recoveryTestDriver struct {
 	driver.Driver
 	addition struct {
-		Fail bool `json:"fail"`
+		Fail   bool `json:"fail"`
+		Rotate bool `json:"rotate"`
 	}
-	pings *atomic.Int32
+	pings   *atomic.Int32
+	persist driver.AuthPersistFunc
 }
 
 func (d *recoveryTestDriver) Config() driver.Config {
 	return driver.Config{Name: "account_recovery_test", AuthType: driver.AuthToken, TokenLifetime: time.Hour}
 }
-func (d *recoveryTestDriver) GetAddition() any           { return &d.addition }
-func (d *recoveryTestDriver) Init(context.Context) error { return nil }
-func (d *recoveryTestDriver) Drop(context.Context) error { return nil }
-func (d *recoveryTestDriver) Ping(context.Context) error {
+func (d *recoveryTestDriver) GetAddition() any                                { return &d.addition }
+func (d *recoveryTestDriver) Init(context.Context) error                      { return nil }
+func (d *recoveryTestDriver) Drop(context.Context) error                      { return nil }
+func (d *recoveryTestDriver) SetAuthPersister(persist driver.AuthPersistFunc) { d.persist = persist }
+func (d *recoveryTestDriver) Ping(ctx context.Context) error {
 	d.pings.Add(1)
 	if d.addition.Fail {
 		return domain.Errf(domain.CodeAuthExpired)
 	}
+	if d.addition.Rotate {
+		return d.persist(ctx, domain.AuthCredentials{
+			AccessToken: "rotated-access", RefreshToken: "rotated-refresh", TokenExpires: time.Now().Add(15 * time.Minute),
+		})
+	}
 	return nil
+}
+
+func TestAccountSavePreservesProviderExpiryAndValidatedRotation(t *testing.T) {
+	var pings atomic.Int32
+	driver.Register(func() driver.Driver { return &recoveryTestDriver{pings: &pings} })
+	ctx := t.Context()
+	db, err := store.Open(ctx, store.Options{Memory: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	repos := store.New(db)
+	as := auth.NewService(auth.Options{Accounts: repos.Accounts, AuthStates: repos.AuthStates})
+	s := NewService(Options{Accounts: repos.Accounts, AuthStates: repos.AuthStates, Auth: as})
+	expires := time.Now().UTC().Truncate(time.Second).Add(42 * time.Minute)
+	cfg, err := json.Marshal(map[string]string{"access_token": "from-qr", "refresh_token": "original-refresh", "token_expires": expires.Format(time.RFC3339)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := Input{Name: "模拟盘", DriverType: "account_recovery_test", Config: string(cfg), IsActive: true}
+	created, err := s.Create(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := repos.AuthStates.Get(ctx, created.Account.ID); err != nil || !state.TokenExpires.Equal(expires) {
+		t.Fatalf("扫码有效期未保存：%+v %v", state, err)
+	}
+	input.Config = `{"rotate":true}`
+	if _, err := s.Update(ctx, created.Account.ID, input); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repos.AuthStates.Get(ctx, created.Account.ID)
+	if err != nil || got.AccessToken != "rotated-access" || got.RefreshToken != "rotated-refresh" || time.Until(got.TokenExpires) < 14*time.Minute || time.Until(got.TokenExpires) > 16*time.Minute {
+		t.Fatalf("连接验证轮换的凭据或到期时间丢失：%+v %v", got, err)
+	}
 }
 
 type recoveryDropSpy struct{ dropped atomic.Bool }

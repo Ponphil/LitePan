@@ -49,7 +49,10 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, req Reques
 	}
 
 	modTime := res.File.ModTime
-	etag := stableETag(res.File.ID, size, modTime)
+	etag := intent.ETag
+	if etag == "" {
+		etag = stableETag(res.File.ID, size, modTime)
+	}
 	ctype := mime.TypeByExtension(path.Ext(name))
 	if ctype == "" {
 		ctype = "application/octet-stream"
@@ -123,7 +126,7 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, req Reques
 
 	seeker := s.newHTTPSeeker(r.Context(), req.AccountID, req.FileID, ua, res)
 	defer seeker.Close()
-	serveContent(w, r, seeker, res.File.ID, name, modTime, size)
+	serveContent(w, r, seeker, etag, name, size)
 	return nil
 }
 

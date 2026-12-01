@@ -1,6 +1,6 @@
 .PHONY: lint lint-install test build docker-build docker-up docker-down docker-save
 
-GOLANGCI_LINT_VERSION ?= v2.12.2
+GOLANGCI_LINT_VERSION ?= v2.15.0
 GOLANGCI_LINT ?= $(shell command -v golangci-lint 2>/dev/null || echo "$(shell go env GOPATH)/bin/golangci-lint")
 
 DOCKER_IMAGE ?= litepan-go:dev

@@ -123,6 +123,7 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 	if err != nil {
 		return out, err
 	}
+	owners := scanOwnership{accountID: work.task.AccountID, parentID: work.task.ParentID, token: token, secret: s.secret, isRetiredToken: s.settings.IsRetiredStrmToken}
 	baseURL := s.scanBaseURL()
 	ctx = driver.WithExtraAPIDelay(ctx, work.task.ApiInterval)
 
@@ -136,19 +137,18 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 			continue
 		}
 		seen[relSlash] = struct{}{}
-		if _, migrateErr := MigrateLegacyISOStrmFile(work.root, work.outputFolder, item.relDirs, item.fileName, item.fileID, work.scanCfg.ISOFilenameEnabled); migrateErr != nil {
+		canReplace := func(path string) bool { return owners.canReplace(path, item) }
+		if _, err := os.Lstat(localAbs); err == nil && !canReplace(localAbs) {
+			out.SkippedConflict++
+			continue
+		}
+		if _, migrateErr := MigrateLegacyISOStrmFile(work.root, work.outputFolder, item.relDirs, item.fileName, item.fileID, work.scanCfg.ISOFilenameEnabled, canReplace); migrateErr != nil {
 			if s.log != nil {
 				s.log.Warn("STRM 当前目录旧版 ISO 迁移失败", "path", relSlash, "err", migrateErr)
 			}
 			continue
 		}
 
-		if work.task.ScanMode == domain.StrmScanModeIncrementalMissing {
-			if _, statErr := os.Stat(filepath.Join(work.root, relPath)); statErr == nil {
-				out.SkippedExisting++
-				continue
-			}
-		}
 		url := BuildPlayURL(baseURL, work.task.AccountID, item.fileID, item.fileName, token, s.SignatureEnabled(), s.secret)
 		created, updated, writeErr := writeStrmFile(work.root, relPath, url, work.task.ScanMode)
 		if writeErr != nil {
@@ -167,12 +167,17 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 		}
 	}
 
+	var plan scanCleanupPlan
 	if work.task.ScanMode == domain.StrmScanModeIncrementalUpdate || work.task.ScanMode == domain.StrmScanModeFullSync {
-		removed, cleanErr := cleanupCurrentDirectoryStrm(work.root, work.outputFolder, work.relDirs, seen, work.remoteDirNames)
-		if cleanErr != nil {
-			return out, cleanErr
+		var remoteChildren map[string]map[string]struct{}
+		if work.task.Recursive && work.remoteDirNames != nil {
+			remoteChildren = map[string]map[string]struct{}{dirKey(work.relDirs): work.remoteDirNames}
 		}
-		out.Deleted = removed
+		plan, err = scanCleanup(ctx, work.root, work.outputFolder, []cleanupScope{{relDirs: work.relDirs}}, seen, nil,
+			remoteChildren, owners.owns, NewFailureCollector())
+		if err != nil {
+			return out, err
+		}
 	}
 
 	if work.task.SyncMetadata {
@@ -186,6 +191,8 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 			MaxSizeBytes: work.rules.maxMetadataBytes,
 			RemoteItems:  filtered,
 			Directories:  work.metadataDirs,
+			Subdirs:      work.rules.metadataSubdirs,
+			StaleSTRM:    plan.staleSTRM(),
 			Files:        s.files,
 			Playback:     s.playback,
 		})
@@ -197,7 +204,8 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 		out.MetadataDeleted = syncResult.Deleted
 	}
 
-	return out, nil
+	out.Deleted, err = plan.apply(ctx)
+	return out, err
 }
 
 func (s *Service) prepareCurrentDirectoryWork(ctx context.Context, accountID int64, parentID, currentPath string, currentDirs []string, items []CurrentDirectoryEntry) (*currentDirWork, error) {
@@ -390,53 +398,4 @@ func matchTaskForDisplayPath(tasks []*domain.StrmTask, currentPath string) (*dom
 		}
 	}
 	return best, bestRel
-}
-
-func cleanupCurrentDirectoryStrm(root, outputFolder string, relDirs []string, seen map[string]struct{}, remoteDirNames map[string]struct{}) (int64, error) {
-	currentLocalDir := localTaskDir(root, outputFolder, relDirs)
-	if pathHasOversizedComponent(currentLocalDir) {
-		return 0, nil
-	}
-	if _, err := os.Stat(currentLocalDir); err != nil {
-		if os.IsNotExist(err) {
-			return 0, nil
-		}
-		return 0, err
-	}
-	entries, err := os.ReadDir(currentLocalDir)
-	if err != nil {
-		return 0, err
-	}
-	var removed int64
-	for _, e := range entries {
-		if e.IsDir() {
-			if _, ok := remoteDirNames[SafeName(e.Name())]; ok {
-				continue
-			}
-			childPath := filepath.Join(currentLocalDir, e.Name())
-			n := countStrmFiles(childPath)
-			if err := os.RemoveAll(childPath); err != nil && !os.IsNotExist(err) {
-				return removed, err
-			}
-			removed += n
-			continue
-		}
-		if !strings.EqualFold(filepath.Ext(e.Name()), ".strm") {
-			continue
-		}
-		full := filepath.Join(currentLocalDir, e.Name())
-		rel, relErr := filepath.Rel(root, full)
-		if relErr != nil {
-			return removed, relErr
-		}
-		rel = filepath.ToSlash(rel)
-		if _, ok := seen[rel]; ok {
-			continue
-		}
-		if err := removeStaleStrmAndSameStemSidecars(full); err != nil {
-			return removed, err
-		}
-		removed++
-	}
-	return removed, nil
 }

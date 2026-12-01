@@ -3,13 +3,16 @@ package auth
 import "time"
 
 const (
-	activeFailedThreshold  = 5
-	passiveCooldown        = 60 * time.Second
-	failedRetryCooldown    = 24 * time.Hour
-	passiveReuseWindow     = 20 * time.Second
-	checkTolerance         = 30 * time.Second
-	betweenAccountRefresh  = 2 * time.Second
-	activeAuthStartupDelay = 5 * time.Second
+	activeFailedThreshold   = 5
+	upstreamDeniedThreshold = 3
+	passiveCooldown         = 60 * time.Second
+	rateLimitedCooldown     = 5 * time.Minute
+	upstreamDeniedCooldown  = 15 * time.Minute
+	failedRetryCooldown     = 24 * time.Hour
+	passiveReuseWindow      = 20 * time.Second
+	checkTolerance          = 30 * time.Second
+	betweenAccountRefresh   = 2 * time.Second
+	activeAuthStartupDelay  = 5 * time.Second
 )
 
 var activeCooldownSteps = []struct {

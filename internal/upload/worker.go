@@ -148,6 +148,18 @@ func (m *Manager) executeCrossTransferDownload(ctx context.Context, taskID strin
 		m.updateDownloadProgress(taskID, downloaded, totalBytes, message, speed.Sample(sessionDownloaded, now, "download").Display)
 		lastEmit = now
 	}}
+	copyFull := func() error {
+		// 整流续读只在本次请求内验证版本，任务重试时必须重新下载。
+		prefix = 0
+		if err := saveCrossTransferCheckpoint(file, 0); err != nil {
+			return err
+		}
+		size, err := m.playback.CopyOriginalFull(ctx, progress, sourceAccountID, sourceFileID, res)
+		if err == nil {
+			totalBytes = size
+		}
+		return err
+	}
 	if totalBytes > 0 {
 		if err = saveCrossTransferCheckpoint(file, prefix); err == nil {
 			checkpoint := newTransferCheckpoint(file, prefix)
@@ -165,11 +177,7 @@ func (m *Manager) executeCrossTransferDownload(ctx context.Context, taskID strin
 			err = checkpointErr
 		}
 	} else {
-		err = m.playback.CopyOriginalFull(ctx, progress, sourceAccountID, sourceFileID, res)
-		if err == nil {
-			totalBytes = downloaded
-		}
-		prefix = downloaded
+		err = copyFull()
 	}
 	if err != nil && errors.Is(err, playback.ErrInvalidRangeResponse) {
 		if closeErr := file.Close(); closeErr != nil {
@@ -187,13 +195,7 @@ func (m *Manager) executeCrossTransferDownload(ctx context.Context, taskID strin
 		speed.Reset()
 		lastEmit = time.Now()
 		progress.writer = file
-		if err = saveCrossTransferCheckpoint(file, 0); err == nil {
-			err = m.playback.CopyOriginalFull(ctx, progress, sourceAccountID, sourceFileID, res)
-		}
-		prefix = downloaded
-		if checkpointErr := saveCrossTransferCheckpoint(file, downloaded); checkpointErr != nil {
-			err = checkpointErr
-		}
+		err = copyFull()
 	}
 	if err != nil {
 		// 实际保留的连续断点可能小于乱序写入累计量。
@@ -204,9 +206,6 @@ func (m *Manager) executeCrossTransferDownload(ctx context.Context, taskID strin
 	if downloaded <= 0 {
 		m.finishCrossTransferDownloadError(ctx, taskID, "源盘下载为空文件")
 		return false
-	}
-	if totalBytes <= 0 {
-		totalBytes = downloaded
 	}
 	if downloaded != totalBytes {
 		m.finishCrossTransferDownloadError(ctx, taskID, fmt.Sprintf("源盘下载不完整：已下载 %d 字节，预期 %d 字节", downloaded, totalBytes))

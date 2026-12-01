@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -147,52 +149,31 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 
 	urls := make(map[int]string, len(parts))
 	mergeUploadURLs(urls, created.PartInfos)
-	if local.Size > 0 {
-		pending := pending139Parts(parts, resume.completedParts)
-		for start := 0; start < len(pending); start += maxPartsPerRequest {
-			end := start + maxPartsPerRequest
-			if end > len(pending) {
-				end = len(pending)
-			}
-			batch := pending[start:end]
-			if hasUploadURLs(urls, batch) {
-				continue
-			}
-			var more uploadURLsData
-			if err := d.apiRequest(ctx, pathUploadURLs, map[string]any{
-				"fileId":    created.FileID.String(),
-				"uploadId":  created.UploadID,
-				"partInfos": batch,
-				"commonAccountInfo": map[string]any{
-					"account":     d.currentAccount(),
-					"accountType": 1,
-				},
-			}, &more); err != nil {
+	uploaded := uploaded139Bytes(parts, resume.completedParts)
+	pending := pending139Parts(parts, resume.completedParts)
+	for start := 0; local.Size > 0 && start < len(pending); start += maxPartsPerRequest {
+		batch := pending[start:min(start+maxPartsPerRequest, len(pending))]
+		if !hasUploadURLs(urls, batch) {
+			if err := d.refreshUploadURLs(ctx, resume, urls, batch); err != nil {
 				return nil, err
 			}
-			mergeUploadURLs(urls, more.PartInfos)
 		}
-	}
-
-	uploaded := uploaded139Bytes(parts, resume.completedParts)
-	for _, part := range parts {
-		if _, completed := resume.completedParts[part.PartNumber]; completed {
-			continue
-		}
-		uploadURL := strings.TrimSpace(urls[part.PartNumber])
-		if uploadURL == "" {
-			if local.Size == 0 {
-				continue
+		for i, part := range batch {
+			err := d.putUploadPart(ctx, local.Path, part, urls[part.PartNumber])
+			if errors.Is(err, errUploadPartURLExpired) {
+				if err := d.refreshUploadURLs(ctx, resume, urls, batch[i:]); err != nil {
+					return nil, err
+				}
+				err = d.putUploadPart(ctx, local.Path, part, urls[part.PartNumber])
 			}
-			return nil, domain.Errorf(domain.CodeDriverError, "移动云盘第 %d 个分片未返回上传地址", part.PartNumber)
+			if err != nil {
+				return nil, err
+			}
+			resume.completedParts[part.PartNumber] = struct{}{}
+			uploaded += part.PartSize
+			persist139ResumeState(req.OnResumeState, resume, parts)
+			uploadutil.NotifyProgress(req.OnProgress, uploaded, local.Size, fmt.Sprintf("正在上传分片（%d/%d）", len(resume.completedParts), len(parts)))
 		}
-		if err := d.putUploadPart(ctx, local.Path, part, uploadURL); err != nil {
-			return nil, err
-		}
-		resume.completedParts[part.PartNumber] = struct{}{}
-		uploaded += part.PartSize
-		persist139ResumeState(req.OnResumeState, resume, parts)
-		uploadutil.NotifyProgress(req.OnProgress, uploaded, local.Size, fmt.Sprintf("正在上传分片（%d/%d）", len(resume.completedParts), len(parts)))
 	}
 
 	uploadutil.NotifyProgress(req.OnProgress, local.Size, local.Size, "正在完成上传")
@@ -396,6 +377,50 @@ func hasUploadURLs(urls map[int]string, parts []uploadPartSpec) bool {
 	return true
 }
 
+func (d *Driver) refreshUploadURLs(ctx context.Context, resume *cloud139ResumeCtx, urls map[int]string, parts []uploadPartSpec) error {
+	var data uploadURLsData
+	if err := d.apiRequest(ctx, pathUploadURLs, map[string]any{
+		"fileId":    resume.fileID,
+		"uploadId":  resume.uploadID,
+		"partInfos": parts,
+		"commonAccountInfo": map[string]any{
+			"account":     d.currentAccount(),
+			"accountType": 1,
+		},
+	}, &data); err != nil {
+		return err
+	}
+	for _, part := range parts {
+		delete(urls, part.PartNumber)
+	}
+	mergeUploadURLs(urls, data.PartInfos)
+	if !hasUploadURLs(urls, parts) {
+		return domain.Errorf(domain.CodeDriverError, "移动云盘未返回完整分片上传地址")
+	}
+	return nil
+}
+
+var errUploadPartURLExpired = errors.New("移动云盘分片上传地址已过期")
+
+func uploadPartURLExpired(status int, body []byte) bool {
+	if status != http.StatusForbidden {
+		return false
+	}
+	var failure struct {
+		Code    string `xml:"Code"`
+		Message string `xml:"Message"`
+	}
+	if xml.Unmarshal(body, &failure) == nil {
+		switch strings.ToLower(strings.TrimSpace(failure.Code)) {
+		case "expiredtoken", "requestexpired":
+			return true
+		}
+		body = []byte(failure.Message)
+	}
+	message := strings.ToLower(string(body))
+	return strings.Contains(message, "request has expired") || strings.Contains(message, "signature expired")
+}
+
 func (d *Driver) putUploadPart(ctx context.Context, localPath string, part uploadPartSpec, uploadURL string) error {
 	file, err := os.Open(localPath)
 	if err != nil {
@@ -416,6 +441,9 @@ func (d *Driver) putUploadPart(ctx context.Context, localPath string, part uploa
 		return domain.Wrap(domain.CodeDriverError, err)
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusNoContent {
+		if uploadPartURLExpired(resp.StatusCode, data) {
+			return domain.Wrap(domain.CodeDriverError, errUploadPartURLExpired)
+		}
 		return domain.Errorf(domain.CodeDriverError, "移动云盘上传分片 HTTP %d: %s", resp.StatusCode, httpx.Truncate(data, 300))
 	}
 	return nil

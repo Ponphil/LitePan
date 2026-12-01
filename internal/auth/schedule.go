@@ -19,6 +19,11 @@ func SeedInitialSchedule(st *domain.AuthState, driverType string, now time.Time)
 	cfg := drv.Config()
 	switch cfg.AuthType {
 	case driver.AuthToken:
+		if reader, ok := drv.(driver.AccessTokenExpiryReader); ok {
+			if expires := reader.AccessTokenExpiry(st.AccessToken); !expires.IsZero() {
+				st.TokenExpires = expires
+			}
+		}
 		if st.TokenExpires.IsZero() && cfg.TokenLifetime > 0 {
 			st.TokenExpires = now.Add(cfg.TokenLifetime)
 		}

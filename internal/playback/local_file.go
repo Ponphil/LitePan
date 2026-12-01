@@ -39,6 +39,10 @@ func (s *Service) serveLocalFile(w http.ResponseWriter, r *http.Request, res Res
 	inline := intent.Inline && isInlinePreviewType(ctype)
 	w.Header().Set("Content-Disposition", contentDisposition(name, inline))
 
-	serveContent(w, r, f, res.File.ID, name, modTime, size)
+	etag := intent.ETag
+	if etag == "" {
+		etag = stableETag(res.File.ID, size, modTime)
+	}
+	serveContent(w, r, f, etag, name, size)
 	return nil
 }

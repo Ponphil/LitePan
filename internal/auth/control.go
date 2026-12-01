@@ -40,6 +40,11 @@ func (s *Service) lockAccount(ctx context.Context, id int64) (context.Context, f
 	return context.WithValue(ctx, refreshScopeKey{}, &refreshScope{service: s, accountID: id}), unlock, nil
 }
 
+// LockCredentials 串行化账号保存与运行中的凭据轮换。
+func (s *Service) LockCredentials(ctx context.Context, id int64) (context.Context, func(), error) {
+	return s.lockAccount(ctx, id)
+}
+
 // 初始化也在账号锁内执行，避免冷启动时多个请求各建一个实例、各自刷新。
 func (s *Service) initializeDriver(ctx context.Context, id int64, initialize func(context.Context) error) error {
 	if s.scope(ctx, id) != nil {
@@ -134,7 +139,8 @@ func (s *Service) finishRefresh(ctx context.Context, id int64, drv driver.Driver
 	if err != nil {
 		return err
 	}
-	s.applyTokenSchedule(drv, st)
+	scope := s.scope(ctx, id)
+	s.applyTokenSchedule(drv, st, scope != nil && scope.persisted.Load())
 	return s.markSuccess(ctx, id, st, true)
 }
 

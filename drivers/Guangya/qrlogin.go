@@ -94,12 +94,7 @@ func (d *Driver) PollQRLogin(ctx context.Context, opaque string) (*driver.QRPoll
 	if strings.TrimSpace(sess.ClientID) != "" {
 		d.add.ClientID = strings.TrimSpace(sess.ClientID)
 	}
-	var result struct {
-		AccessToken      string `json:"access_token"`
-		RefreshToken     string `json:"refresh_token"`
-		Error            string `json:"error"`
-		ErrorDescription string `json:"error_description"`
-	}
+	var result accountTokenResponse
 	err = d.accountPOST(ctx, "/v1/auth/token", map[string]any{
 		"client_id":   d.clientID(),
 		"grant_type":  "urn:ietf:params:oauth:grant-type:device_code",
@@ -127,6 +122,7 @@ func (d *Driver) PollQRLogin(ctx context.Context, opaque string) (*driver.QRPoll
 		Credentials: domain.AuthCredentials{
 			AccessToken:  strings.TrimSpace(result.AccessToken),
 			RefreshToken: strings.TrimSpace(result.RefreshToken),
+			TokenExpires: result.expiresAt(),
 		},
 		Fields: map[string]string{
 			"device_id": sess.DeviceID,

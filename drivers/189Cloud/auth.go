@@ -34,7 +34,28 @@ func (d *Driver) currentToken() string {
 func (d *Driver) exchangeToken(ctx context.Context) (string, error) {
 	d.mu.Lock()
 	refresh := strings.TrimSpace(d.refreshToken)
+	pending := d.pendingSession
 	d.mu.Unlock()
+	if pending != nil && (pending.TokenExpires.IsZero() || time.Now().Before(pending.TokenExpires)) {
+		err := d.refreshSession(ctx, pending.AccessToken)
+		if err == nil {
+			if d.persist != nil {
+				creds := *pending
+				d.mu.Lock()
+				creds.RefreshToken = d.refreshToken
+				d.mu.Unlock()
+				if err := d.persist(ctx, creds); err != nil {
+					return "", domain.Wrap(domain.CodeInternal, err)
+				}
+			}
+			d.clearPendingSession()
+			return pending.AccessToken, nil
+		}
+		if !isSessionExpired(err) {
+			return "", err
+		}
+	}
+	d.clearPendingSession()
 	if refresh == "" {
 		return "", domain.Errorf(domain.CodeAuthExpired, "缺少 refresh_token，请重新扫码登录")
 	}
@@ -72,6 +93,7 @@ func (d *Driver) exchangeToken(ctx context.Context) (string, error) {
 	d.mu.Lock()
 	d.accessToken = access
 	d.refreshToken = newRefresh
+	d.pendingSession = &domain.AuthCredentials{AccessToken: access, TokenExpires: expiresAt}
 	d.mu.Unlock()
 
 	if d.persist != nil {
@@ -85,9 +107,19 @@ func (d *Driver) exchangeToken(ctx context.Context) (string, error) {
 	}
 	// 新 refresh_token 先落库，会话接口短暂不可用时仍可用新凭据继续恢复。
 	if err := d.refreshSession(ctx, access); err != nil {
+		if isSessionExpired(err) {
+			return "", domain.Errorf(domain.CodeDriverError, "天翼已更新令牌，暂未取得有效会话")
+		}
 		return "", err
 	}
+	d.clearPendingSession()
 	return access, nil
+}
+
+func (d *Driver) clearPendingSession() {
+	d.mu.Lock()
+	d.pendingSession = nil
+	d.mu.Unlock()
 }
 
 func (d *Driver) refreshSession(ctx context.Context, accessToken string) error {
@@ -99,11 +131,26 @@ func (d *Driver) refreshSession(ctx context.Context, accessToken string) error {
 		return err
 	}
 	if !successResCode(out.ResCode) {
-		msg := strings.TrimSpace(out.ResMessage)
-		if msg == "" {
-			msg = "刷新会话失败"
+		code := refreshResponseKind(refreshCodeText(out.ResCode), out.ResMessage)
+		return domain.Errorf(code, "天翼会话刷新失败：%s", refreshFailureSummary(code))
+	}
+	nextRefresh := strings.TrimSpace(out.RefreshToken)
+	d.mu.Lock()
+	rotated := nextRefresh != "" && nextRefresh != d.refreshToken
+	d.mu.Unlock()
+	if rotated && d.persist != nil {
+		if err := d.persist(ctx, domain.AuthCredentials{RefreshToken: nextRefresh}); err != nil {
+			// 本进程仍使用服务端已轮换的令牌，以便恢复后重新落库。
+			d.mu.Lock()
+			d.refreshToken = nextRefresh
+			d.mu.Unlock()
+			return domain.Wrap(domain.CodeInternal, err)
 		}
-		return domain.Errorf(domain.CodeDriverError, "%s", msg)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if rotated {
+		d.refreshToken = nextRefresh
 	}
 	if d.isFamily() {
 		if out.FamilySessionKey == "" || out.FamilySessionSecret == "" {
@@ -112,16 +159,11 @@ func (d *Driver) refreshSession(ctx context.Context, accessToken string) error {
 	} else if out.SessionKey == "" || out.SessionSecret == "" {
 		return domain.Errorf(domain.CodeDriverError, "刷新会话响应缺少个人云会话信息")
 	}
-	d.mu.Lock()
 	d.sessionKey = out.SessionKey
 	d.sessionSecret = out.SessionSecret
 	d.familyKey = out.FamilySessionKey
 	d.familySecret = out.FamilySessionSecret
 	d.loginName = out.LoginName
-	if out.RefreshToken != "" {
-		d.refreshToken = out.RefreshToken
-	}
-	d.mu.Unlock()
 	return nil
 }
 
@@ -131,7 +173,7 @@ func firstPositiveNumber(nums ...jsonNumber) int64 {
 			continue
 		}
 		v, err := strconv.ParseInt(n.String(), 10, 64)
-		if err == nil && v > 0 {
+		if err == nil && v > 0 && v <= 365*24*60*60 {
 			return v
 		}
 	}

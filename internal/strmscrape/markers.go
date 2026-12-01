@@ -7,12 +7,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"litepan/internal/strm"
 )
 
 const (
-	pendingMarkerName        = ".litepan-scrape-pending"
-	manualCompleteMarkerName = ".litepan-scrape-complete"
-
 	PendingRunning    = "running"
 	PendingUpdating   = "updating"
 	PendingIncomplete = "incomplete"
@@ -61,7 +60,7 @@ func workMarkerPath(g workGroup, name string) string {
 }
 
 func pendingMarkerPath(g workGroup) string {
-	return workMarkerPath(g, pendingMarkerName)
+	return workMarkerPath(g, strm.ScrapePendingMarkerName)
 }
 
 // syncOptionalAssetState 按本次 TMDB 结果更新可选资源结论，与 pending 共用同一文件：真实 pending 不动，
@@ -83,7 +82,7 @@ func syncOptionalAssetState(g workGroup, cfg Settings, info tmdbInfo, actorSkipp
 }
 
 func manualCompleteMarkerPath(g workGroup) string {
-	return workMarkerPath(g, manualCompleteMarkerName)
+	return workMarkerPath(g, strm.ScrapeCompleteMarkerName)
 }
 
 func clearPendingMarker(g workGroup) {

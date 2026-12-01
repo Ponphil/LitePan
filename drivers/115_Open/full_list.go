@@ -2,6 +2,7 @@ package pan115open
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,11 +19,10 @@ const (
 
 // ListAllFiles 使用 cur=0 让服务端递归展开 rootID 下全部文件，分页拉取。
 // 该模式不返回文件夹，条目自带 pid，由上层结合 pid→路径 缓存还原目录结构。
-// 分页仍只以连续空页为结束信号，不用 Count 或短页提前结束；
-// Count 仅在结束时用于拦截“明确少于服务端声明数量”的不完整清单。
-func (d *Driver) ListAllFiles(ctx context.Context, rootID string) ([]driver.FullListEntry, error) {
+// 分页以复查后的空页结束。总数变化或条目异常时保留可用结果，并标记清单不完整。
+func (d *Driver) ListAllFiles(ctx context.Context, rootID string) (driver.FullListResult, error) {
 	root := d.normalizeParent(rootID)
-	return collectFullListPages(ctx, func(ctx context.Context, offset, limit int) (listPageResp, error) {
+	return collectFullListPages(ctx, func(ctx context.Context, offset, limit int) (fullListPage, error) {
 		query := urlValues(map[string]string{
 			"cid":      root,
 			"limit":    strconv.Itoa(limit),
@@ -30,134 +30,162 @@ func (d *Driver) ListAllFiles(ctx context.Context, rootID string) ([]driver.Full
 			"show_dir": "0",
 			"cur":      "0",
 		})
-		var page listPageResp
+		var page fullListPage
 		if err := d.apiCallFull(ctx, http.MethodGet, pathList, query, nil, &page); err != nil {
-			return listPageResp{}, err
+			return fullListPage{}, err
 		}
 		return page, nil
 	})
 }
 
-type fullListPageFetcher func(context.Context, int, int) (listPageResp, error)
+type fullListPage struct {
+	Count *int64      `json:"count"`
+	Data  []fileEntry `json:"data"`
+}
 
-func collectFullListPages(ctx context.Context, fetch fullListPageFetcher) ([]driver.FullListEntry, error) {
-	var entries []driver.FullListEntry
+type fullListPageFetcher func(context.Context, int, int) (fullListPage, error)
+
+func collectFullListPages(ctx context.Context, fetch fullListPageFetcher) (driver.FullListResult, error) {
+	var result driver.FullListResult
 	offset := 0
-	expectedCount := int64(0)
-	seenIDs := make(map[string]struct{})
+	var expected *int64
+	seen := make(map[string]struct{})
+	blockCleanup := func(reason string) {
+		if result.IncompleteReason == "" {
+			result.IncompleteReason = "115 全量清单无法确认完整：" + reason
+		}
+	}
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return driver.FullListResult{}, err
 		}
 		page, err := fetch(ctx, offset, fullListPageSize)
 		if err != nil {
-			return nil, err
-		}
-		if page.Count > expectedCount {
-			expectedCount = page.Count
+			return driver.FullListResult{}, err
 		}
 		if len(page.Data) == 0 {
 			timer := time.NewTimer(fullListEmptyRetryWait)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return nil, ctx.Err()
+				return driver.FullListResult{}, ctx.Err()
 			case <-timer.C:
 			}
 			page, err = fetch(ctx, offset, fullListPageSize)
 			if err != nil {
-				return nil, err
-			}
-			if page.Count > expectedCount {
-				expectedCount = page.Count
-			}
-			if len(page.Data) == 0 {
-				if expectedCount > int64(len(seenIDs)) {
-					return nil, domain.Errorf(domain.CodeDriverError,
-						"115 全量清单不完整：应有 %d 个文件，实际只获取 %d 个，已停止扫描",
-						expectedCount, len(seenIDs))
-				}
-				break
+				return driver.FullListResult{}, err
 			}
 		}
-		newIDs := 0
-		for _, f := range page.Data {
-			fileID := strings.TrimSpace(f.entryID())
-			if fileID == "" {
-				return nil, domain.Errorf(domain.CodeDriverError, "115 全量清单返回了缺少文件 ID 的条目，已停止扫描")
+		switch {
+		case page.Count == nil || *page.Count < 0:
+			blockCleanup(fmt.Sprintf("偏移 %d 的文件总数缺失或无效", offset))
+		case expected == nil:
+			expected = page.Count
+		case *page.Count != *expected:
+			blockCleanup(fmt.Sprintf("分页期间文件总数由 %d 变为 %d（偏移 %d）", *expected, *page.Count, offset))
+		}
+		if len(page.Data) == 0 {
+			if expected != nil && *expected != int64(len(seen)) {
+				blockCleanup(fmt.Sprintf("声明 %d 个文件，实际获取 %d 个不同文件", *expected, len(seen)))
 			}
-			if _, duplicate := seenIDs[fileID]; duplicate {
+			break
+		}
+		before := len(seen)
+		for _, f := range page.Data {
+			fileID := f.entryID()
+			if fileID == "" {
+				blockCleanup(fmt.Sprintf("偏移 %d 的条目缺少文件 ID", offset))
 				continue
 			}
-			seenIDs[fileID] = struct{}{}
-			newIDs++
+			if _, duplicate := seen[fileID]; duplicate {
+				blockCleanup(fmt.Sprintf("文件 ID %s 在偏移 %d 重复出现", fileID, offset))
+				continue
+			}
+			seen[fileID] = struct{}{}
 			if isTrashed(f) {
 				continue
 			}
-			entries = append(entries, driver.FullListEntry{
+			name, parentID := f.entryName(), f.parentID()
+			if name == "" || parentID == "" || f.isDirectory() {
+				blockCleanup(fmt.Sprintf("偏移 %d 的条目 %s 缺少有效文件名或父目录，或返回了目录", offset, fileID))
+				continue
+			}
+			result.Entries = append(result.Entries, driver.FullListEntry{
 				FileID:   fileID,
-				ParentID: f.parentID(),
-				Name:     f.entryName(),
+				ParentID: parentID,
+				Name:     name,
 				Size:     f.entrySize(),
 				Sha1:     strings.TrimSpace(f.Sha1),
 				PickCode: f.pickCode(),
 				MTime:    f.entryMTime(),
 			})
 		}
-		if newIDs == 0 {
-			return nil, domain.Errorf(domain.CodeDriverError, "115 全量清单分页重复，已停止扫描以避免使用不完整结果")
+		if len(seen) == before {
+			break
 		}
 		offset += len(page.Data)
 	}
-	return entries, nil
+	return result, nil
 }
 
 // ResolveDirPath 通过 /open/folder/get_info 拼出相对于账号挂载根的目录路径。
-func (d *Driver) ResolveDirPath(ctx context.Context, dirID string) (string, error) {
+func (d *Driver) ResolveDirPath(ctx context.Context, dirID string) (domain.RemoteDirPath, error) {
 	id := strings.TrimSpace(dirID)
 	rootID := d.rootID()
-	if id == "" || id == "0" || id == rootID {
-		return "", nil
+	if id == rootID {
+		return domain.RemoteDirPath{AncestorIDs: []string{rootID}}, nil
 	}
 	query := urlValues(map[string]string{"file_id": id})
 	var info fileEntry
 	if err := d.apiCall(ctx, http.MethodGet, pathFileInfo, query, nil, &info); err != nil {
-		return "", err
+		return domain.RemoteDirPath{}, err
 	}
 	if info.entryID() == "" {
-		return "", domain.Errf(domain.CodeNotFound)
+		return domain.RemoteDirPath{}, domain.Errf(domain.CodeNotFound)
 	}
-	path, ok := buildDirPath(info.Paths, info.entryName(), rootID)
+	if info.entryID() != id {
+		return domain.RemoteDirPath{}, domain.Errorf(domain.CodeDriverError, "115 返回的目录 ID 与请求不一致")
+	}
+	path, ok := buildDirPath(info.Paths, id, info.entryName(), rootID)
 	if !ok {
-		return "", domain.Errorf(domain.CodeDriverError, "115 目录不在账号挂载根下，已停止扫描")
+		return domain.RemoteDirPath{}, domain.Errorf(domain.CodeDriverError, "115 目录祖先信息不完整或不在账号挂载根下")
 	}
 	return path, nil
 }
 
-func buildDirPath(paths []dirPathEntry, selfName, rootID string) (string, bool) {
+func buildDirPath(paths []dirPathEntry, dirID, selfName, rootID string) (domain.RemoteDirPath, bool) {
 	segs := make([]string, 0, len(paths)+1)
+	ids := []string{rootID}
+	seen := map[string]struct{}{rootID: {}, dirID: {}}
 	foundRoot := rootID == "0"
-	for _, p := range paths {
+	for i, p := range paths {
 		id := strings.TrimSpace(p.FileID.String())
 		if id == rootID {
+			if len(segs) != 0 {
+				return domain.RemoteDirPath{}, false
+			}
 			foundRoot = true
-			segs = segs[:0]
 			continue
 		}
 		if id == "0" || !foundRoot {
 			continue
 		}
-		if name := pathSegmentName(p.FileName); name != "" {
-			segs = append(segs, name)
+		if id == dirID && i == len(paths)-1 {
+			break
 		}
-	}
-	if !foundRoot {
-		return "", false
-	}
-	if name := pathSegmentName(selfName); name != "" {
+		name := pathSegmentName(p.FileName)
+		if _, duplicate := seen[id]; duplicate || id == "" || name == "" {
+			return domain.RemoteDirPath{}, false
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
 		segs = append(segs, name)
 	}
-	return strings.Join(segs, "/"), true
+	name := pathSegmentName(selfName)
+	if !foundRoot || name == "" {
+		return domain.RemoteDirPath{}, false
+	}
+	return domain.RemoteDirPath{Path: strings.Join(append(segs, name), "/"), AncestorIDs: append(ids, dirID)}, true
 }
 
 // pathSegmentName 把目录名里会被误当成层级的分隔符替换掉。

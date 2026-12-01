@@ -3,6 +3,7 @@ package strm
 import (
 	"context"
 	"litepan/internal/core/driverexec"
+	"litepan/internal/driver"
 	"litepan/internal/file"
 	"litepan/internal/playback"
 	"litepan/internal/settings"
@@ -205,4 +206,66 @@ func TestCurrentDirectorySyncsMetadataSubdirectories(t *testing.T) {
 			}
 		})
 	}
+}
+
+type currentDirectoryUploadTestDriver struct {
+	metadataTestDriver
+	uploaded []driver.LocalUploadRequest
+}
+
+func (d *currentDirectoryUploadTestDriver) UploadLocalFile(_ context.Context, req driver.LocalUploadRequest) (*driver.LocalUploadResult, error) {
+	d.uploaded = append(d.uploaded, req)
+	return &driver.LocalUploadResult{ParentID: req.ParentID, FileID: "uploaded", FileName: req.FileName}, nil
+}
+
+func TestCurrentDirectoryKeepsStaleSubtitleOffCloud(t *testing.T) {
+	svc, st := testService(t)
+	ctx := t.Context()
+	svc.strmDir = t.TempDir()
+	drv := &currentDirectoryUploadTestDriver{metadataTestDriver: metadataTestDriver{items: map[string][]domain.FileItem{
+		"library": {{ID: "2", Name: "S01E02.mkv"}, {ID: "subs", Name: "Subs", IsDir: true}}, "subs": {},
+	}}}
+	svc.files = file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
+	if err := svc.settings.Update(ctx, map[string]string{
+		settings.KeyStrmMetadataSyncMode: MetadataSyncBidirectional, settings.KeyStrmMetadataExtensions: "ass",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	aid, err := st.Accounts.Create(ctx, &domain.Account{Name: "测试账号", DriverType: "mock", IsActive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.StrmTasks.Create(ctx, &domain.StrmTask{Name: "测试任务", AccountID: aid, ParentID: "library", Path: "/库", OutputFolder: "任务", Extensions: "mkv", SyncMetadata: true, Recursive: true, ScanMode: domain.StrmScanModeFullSync, Status: domain.StrmStatusActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := svc.ensureToken(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(svc.strmDir, "任务")
+	if err = os.MkdirAll(filepath.Join(root, "Subs"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, "S01E01.strm"), []byte(BuildPlayURL("", aid, "removed", "S01E01.mkv", token, false, nil)), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, "Subs", "S01E01.ass"), []byte("mock-subtitles"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var items []CurrentDirectoryEntry
+	for _, item := range drv.items["library"] {
+		items = append(items, CurrentDirectoryEntry{ID: item.ID, Name: item.Name, IsDir: item.IsDir})
+	}
+	out, err := svc.GenerateCurrentDirectory(ctx, aid, "library", "/库", []string{"库"}, items)
+	if err != nil || out.Deleted != 1 {
+		t.Fatalf("应清理过期 STRM：%+v %v", out, err)
+	}
+	if len(drv.uploaded) > 0 {
+		t.Fatalf("向网盘传回了已删除剧集的字幕 %q", drv.uploaded[0].FileName)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Subs", "S01E01.ass")); !os.IsNotExist(err) {
+		t.Fatalf("旧字幕应和对应 STRM 一起清理：%v", err)
+	}
+
 }

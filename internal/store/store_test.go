@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -170,17 +171,41 @@ func TestAuthStateUpsert(t *testing.T) {
 
 	in.Status = domain.AuthCooldown
 	in.ActiveAttempts = 3
+	in.DeniedAttempts = 2
 	in.LastError = "rate limited"
 	if err := s.AuthStates.Upsert(ctx, in); err != nil {
 		t.Fatalf("upsert update: %v", err)
 	}
 	got2, _ := s.AuthStates.Get(ctx, accID)
-	if got2.Status != domain.AuthCooldown || got2.ActiveAttempts != 3 || got2.LastError != "rate limited" {
+	if got2.Status != domain.AuthCooldown || got2.ActiveAttempts != 3 || got2.DeniedAttempts != 2 || got2.LastError != "rate limited" {
 		t.Fatalf("update not applied: %+v", got2)
 	}
 
 	if got2.NextRetryAt.IsZero() != true {
 		t.Fatalf("zero time should round-trip as zero, got %v", got2.NextRetryAt)
+	}
+}
+
+func TestStrmDirCacheRoundTripsAncestorIDs(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	accountID, err := s.Accounts.Create(ctx, &domain.Account{Name: "目录缓存", DriverType: "localfs", IsActive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := domain.StrmDirCacheEntry{AccountID: accountID, DirID: "3", DirPath: "库/剧集"}
+	for _, chain := range [][]string{nil, {"0", "2", "3"}, nil} {
+		entry.AncestorIDs = chain
+		if err := s.StrmDirCache.UpsertBatch(ctx, []domain.StrmDirCacheEntry{entry}); err != nil {
+			t.Fatal(err)
+		}
+		cached, err := s.StrmDirCache.GetBatch(ctx, accountID, []string{"3"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cached["3"]; got.DirPath != entry.DirPath || !slices.Equal(got.AncestorIDs, chain) {
+			t.Fatalf("缓存信息不符：%+v，期望祖先链=%v", got, chain)
+		}
 	}
 }
 

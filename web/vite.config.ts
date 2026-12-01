@@ -42,8 +42,8 @@ export default defineConfig({
   build: {
     outDir: "../internal/api/web",
     emptyOutDir: true,
-    // 解码器按需分包，阈值略高于当前最大独立产物。
-    chunkSizeWarningLimit: 3200,
+    // 解码器按需分包，阈值略高于当前最大独立产物（heic-to 约 3.2 MB）。
+    chunkSizeWarningLimit: 3500,
     rollupOptions: {
       output: {
         manualChunks(id) {

@@ -3,6 +3,7 @@ package adminauth
 import (
 	"context"
 	"encoding/base32"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -110,7 +111,10 @@ func TestAdminRequestsReuseConfigSnapshot(t *testing.T) {
 func TestDefaultAdminPasswordIsInitializedAsHashAndMustChange(t *testing.T) {
 	svc, configs, ctx := newBareTestAuth(t)
 
-	username, storedPassword := svc.adminCredentials(ctx)
+	username, storedPassword, err := svc.adminCredentials(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if username != defaultAdminUsername {
 		t.Fatalf("username = %q, want %q", username, defaultAdminUsername)
 	}
@@ -128,12 +132,56 @@ func TestDefaultAdminPasswordIsInitializedAsHashAndMustChange(t *testing.T) {
 		t.Fatalf("persisted password = %q, ok=%v, want stored hash %q", persisted, ok, storedPassword)
 	}
 
-	state := svc.credentialState(ctx)
+	state, err := svc.credentialState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !state.MustChangePassword {
 		t.Fatal("default admin should still require password change")
 	}
 	if state.PasswordChangeReason != "default_credentials" {
 		t.Fatalf("reason = %q, want default_credentials", state.PasswordChangeReason)
+	}
+}
+
+type unavailableConfigRepo struct {
+	domain.ConfigRepository
+	readErr, writeErr error
+	writes            int
+}
+
+func (r *unavailableConfigRepo) All(context.Context) (map[string]string, error) {
+	return map[string]string{}, r.readErr
+}
+
+func (r *unavailableConfigRepo) Set(context.Context, string, string) error {
+	r.writes++
+	return r.writeErr
+}
+
+func TestCredentialStorageFailureStopsLogin(t *testing.T) {
+	failure := errors.New("配置库不可用")
+	for _, tc := range []struct {
+		name       string
+		repo       *unavailableConfigRepo
+		wantWrites int
+	}{
+		{"读取失败", &unavailableConfigRepo{readErr: failure}, 0},
+		{"首次初始化写入失败", &unavailableConfigRepo{writeErr: failure}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := New(tc.repo, []byte("test-secret-key-min-16b"), nil)
+			r := httptest.NewRequest(http.MethodPost, "/api/auth/login", nil)
+			w := httptest.NewRecorder()
+			result, err := svc.Login(t.Context(), r, w, defaultAdminUsername, defaultAdminPassword, false, "", "")
+			ae, ok := domain.AsAppError(err)
+			if result != nil || !ok || ae.Code != domain.CodeInternal || !errors.Is(err, failure) {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+			if got := tc.repo.writes; got != tc.wantWrites || len(w.Result().Cookies()) != 0 {
+				t.Fatalf("writes=%d，want=%d，不能签发会话", got, tc.wantWrites)
+			}
+		})
 	}
 }
 

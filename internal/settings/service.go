@@ -2,6 +2,8 @@ package settings
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
 	"sort"
 	"strconv"
@@ -17,10 +19,11 @@ type Service struct {
 	byKey map[string]*Spec
 	cats  []Category
 
-	repo domain.ConfigRepository
-	log  *slog.Logger
-	mu   sync.RWMutex
-	vals map[string]string // 仅 DB 中存在的覆盖值
+	repo        domain.ConfigRepository
+	log         *slog.Logger
+	strmTokenMu sync.Mutex
+	mu          sync.RWMutex
+	vals        map[string]string // 仅 DB 中存在的覆盖值
 }
 
 // SetLogger 装配期注入 config 模块 logger；不调用则不记录变更日志。
@@ -212,6 +215,15 @@ func (s *Service) update(ctx context.Context, in map[string]string, writeLog boo
 		}
 		normalized[k] = val
 	}
+	if next, ok := normalized[KeyStrmToken]; ok {
+		s.strmTokenMu.Lock()
+		defer s.strmTokenMu.Unlock()
+		if old := s.String(KeyStrmToken); old != "" && old != next {
+			if err := s.rememberStrmToken(ctx, old); err != nil {
+				return err
+			}
+		}
+	}
 	for k, v := range normalized {
 		if err := s.repo.Set(ctx, k, v); err != nil {
 			return err
@@ -244,6 +256,38 @@ func (s *Service) update(ctx context.Context, in map[string]string, writeLog boo
 		s.log.Info("系统设置已更新", "keys", strings.Join(keys, ", "), "count", len(keys))
 	}
 	return nil
+}
+
+// 旧 Key 只存摘要，用于判断 STRM 归属。
+const strmRetiredTokenHashes = "strm_retired_token_hashes"
+
+func (s *Service) IsRetiredStrmToken(token string) bool {
+	if s == nil || token == "" {
+		return false
+	}
+	hashes, _ := s.raw(strmRetiredTokenHashes)
+	return strings.Contains(" "+hashes+" ", " "+strmTokenDigest(token)+" ")
+}
+
+func (s *Service) rememberStrmToken(ctx context.Context, token string) error {
+	hashes, _ := s.raw(strmRetiredTokenHashes)
+	digest := strmTokenDigest(token)
+	if strings.Contains(" "+hashes+" ", " "+digest+" ") {
+		return nil
+	}
+	hashes = strings.TrimSpace(hashes + " " + digest)
+	if err := s.repo.Set(ctx, strmRetiredTokenHashes, hashes); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.vals[strmRetiredTokenHashes] = hashes
+	s.mu.Unlock()
+	return nil
+}
+
+func strmTokenDigest(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }
 
 // canonical 把存储值规范化为对外展示形式（应用 normalize / 收口范围）。

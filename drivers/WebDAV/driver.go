@@ -163,9 +163,21 @@ func (d *Driver) GetFileInfo(ctx context.Context, fileID string) (*domain.FileIt
 			IDKind: domain.IDPath,
 		}, nil
 	}
-	fi, err := c.Stat(path)
+	info, err := c.Stat(path)
+	fi, _ := info.(*gowebdav.File)
+	// 部分服务端将缺少尾斜杠的目录 PROPFIND 重定向到普通页面。
+	if gowebdav.IsErrCode(err, http.StatusOK) && !strings.HasSuffix(path, "/") {
+		retried, retryErr := c.Stat(path + "/")
+		directory, _ := retried.(*gowebdav.File)
+		if retryErr == nil && directory != nil && directory.IsDir() {
+			fi, err = directory, nil
+		}
+	}
 	if err != nil {
 		return nil, mapError(err)
+	}
+	if fi == nil {
+		return nil, domain.Errf(domain.CodeNotFound)
 	}
 	wdPath, _ := webdavPath(fi)
 	if wdPath == "" {

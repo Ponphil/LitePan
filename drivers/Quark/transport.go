@@ -107,6 +107,8 @@ func (d *Driver) apiRequestTo(ctx context.Context, apiBase, method, path string,
 		return nil, domain.Errorf(domain.CodeAuthExpired, "夸克 Cookie 认证失败，请重新获取 Cookie")
 	case resp.StatusCode == http.StatusForbidden:
 		return nil, domain.Errorf(domain.CodePermissionDenied, "夸克访问被拒绝，Cookie 权限不足")
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return nil, domain.Errorf(domain.CodeRateLimited, "夸克请求过于频繁，请稍后重试")
 	case resp.StatusCode >= 400:
 		return nil, domain.Errorf(domain.CodeDriverError, "夸克 HTTP %d: %s", resp.StatusCode, httpx.Truncate(data, 300))
 	}
@@ -136,6 +138,8 @@ func mapBusinessError(env quarkEnvelope) error {
 		return domain.Errorf(domain.CodeAuthExpired, "夸克 Cookie 认证失败：%s", msg)
 	case http.StatusForbidden:
 		return domain.Errorf(domain.CodePermissionDenied, "夸克访问被拒绝：%s", msg)
+	case http.StatusTooManyRequests:
+		return domain.Errorf(domain.CodeRateLimited, "夸克请求过于频繁，请稍后重试")
 	}
 	return domain.Errorf(domain.CodeDriverError, "夸克接口错误(%d)：%s", env.Code, msg)
 }

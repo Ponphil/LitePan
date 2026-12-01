@@ -11,7 +11,7 @@ import (
 
 func (fs *FileSystem) openUpload(ctx context.Context, name string, flag int) (webdav.File, error) {
 	exclusive := flag&os.O_EXCL != 0
-	plan, err := fs.planUpload(ctx, name, exclusive)
+	plan, err := fs.planUpload(ctx, name, exclusive, false)
 	if err != nil {
 		return nil, err
 	}

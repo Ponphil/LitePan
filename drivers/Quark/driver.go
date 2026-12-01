@@ -25,6 +25,7 @@ type Driver struct {
 
 	mu                sync.Mutex
 	cookie            string
+	cookieDirty       bool
 	lastCookieChanged bool
 }
 

@@ -1,6 +1,7 @@
 package embyproxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,10 +10,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"litepan/internal/domain"
 )
@@ -49,15 +53,35 @@ type embyMediaStream struct {
 	Type string `json:"Type"`
 }
 
-type embyMediaInfoItem struct {
+type embyMediaInfoSource struct {
 	ID           string            `json:"Id"`
 	Name         string            `json:"Name"`
 	Path         string            `json:"Path"`
 	MediaStreams []embyMediaStream `json:"MediaStreams"`
-	MediaSources []struct {
-		Path         string            `json:"Path"`
-		MediaStreams []embyMediaStream `json:"MediaStreams"`
-	} `json:"MediaSources"`
+}
+
+type embyMediaInfoItem struct {
+	ID           string                `json:"Id"`
+	Name         string                `json:"Name"`
+	Path         string                `json:"Path"`
+	MediaStreams []embyMediaStream     `json:"MediaStreams"`
+	MediaSources []embyMediaInfoSource `json:"MediaSources"`
+}
+
+type mediaInfoKey struct {
+	itemID, sourceID string
+}
+
+func (key mediaInfoKey) normalized() mediaInfoKey {
+	key.sourceID = strings.ToLower(key.sourceID)
+	return key
+}
+
+type mediaInfoTarget struct {
+	key       mediaInfoKey
+	name      string
+	complete  bool
+	supported bool
 }
 
 type embyMediaInfoPage struct {
@@ -101,68 +125,68 @@ func (s *Service) CompleteMediaInfo(ctx context.Context, req CompleteMediaInfoRe
 	}
 
 	base := strings.TrimRight(cfg.EmbyURL, "/")
-	recheckItems := make([]embyMediaInfoItem, 0)
-	timedOutIDs := make(map[string]bool)
+	var recheckItems []mediaInfoProbeResult
 	for start := 0; ; start += embyMediaInfoPageSize {
 		page, listErr := s.listMediaInfoItems(ctx, base, cfg.APIKey, result.LibraryID, start)
 		if listErr != nil {
 			return CompleteMediaInfoResult{}, listErr
 		}
-		missingItems := make([]embyMediaInfoItem, 0)
-		for _, item := range page.Items {
-			result.Scanned++
-			if mediaInfoComplete(item) {
-				continue
+		s.discoverMediaInfoSources(ctx, base, cfg.APIKey, page.Items, func(item embyMediaInfoItem) bool {
+			if len(item.MediaSources) == 0 {
+				return item.Path != "" && mediaInfoPathSupported(item.Path)
 			}
-			if !mediaInfoProbeSupported(item) {
-				continue
-			}
-			result.Missing++
-			missingItems = append(missingItems, item)
+			return len(item.MediaSources) == 1 && (item.Path != "" || item.MediaSources[0].ID != "") &&
+				mediaInfoPathSupported(item.Path) && mediaInfoPathSupported(item.MediaSources[0].Path)
+		})
+		if err := ctx.Err(); err != nil {
+			return result, err
 		}
-		for probe := range s.probeMediaInfoItems(ctx, base, cfg.APIKey, missingItems) {
-			if probe.err == nil {
-				recheckItems = append(recheckItems, probe.item)
-				continue
+		var missing []mediaInfoTarget
+		for _, item := range page.Items {
+			for _, target := range mediaInfoTargets(item) {
+				result.Scanned++
+				if target.complete || !target.supported {
+					continue
+				}
+				result.Missing++
+				missing = append(missing, target)
 			}
-			if probe.timedOut {
-				result.TimedOut++
-				timedOutIDs[probe.item.ID] = true
-				recheckItems = append(recheckItems, probe.item)
+		}
+		for probe := range s.probeMediaInfoItems(ctx, base, cfg.APIKey, missing) {
+			if probe.err == nil || probe.timedOut {
+				if probe.timedOut {
+					result.TimedOut++
+				}
+				recheckItems = append(recheckItems, probe)
 				continue
 			}
 			result.Failed++
-			result.FailedItems = append(result.FailedItems, probe.item.Name)
-			s.log.Warn("Emby/Jellyfin 补全媒体信息失败", "config_id", cfg.ID, "item_id", probe.item.ID, "item_name", probe.item.Name, "error", probe.err)
+			result.FailedItems = append(result.FailedItems, probe.target.name)
+			s.log.Warn("Emby/Jellyfin 补全媒体信息失败", "config_id", cfg.ID, "item_id", probe.target.key.itemID,
+				"media_source_id", probe.target.key.sourceID, "item_name", probe.target.name, "error", probe.err)
 		}
 		if len(page.Items) < embyMediaInfoPageSize || (page.TotalRecordCount > 0 && start+len(page.Items) >= page.TotalRecordCount) {
 			break
 		}
 	}
-	if len(recheckItems) > 0 {
+	if len(recheckItems) > 0 && ctx.Err() == nil {
 		timer := time.NewTimer(embyMediaInfoRecheckWait)
+		defer timer.Stop()
 		select {
 		case <-ctx.Done():
-			timer.Stop()
 		case <-timer.C:
-			completedIDs, recheckErr := s.recheckMediaInfoItems(ctx, base, cfg.APIKey, recheckItems)
-			if recheckErr != nil {
-				return CompleteMediaInfoResult{}, recheckErr
-			} else {
-				for _, item := range recheckItems {
-					if completedIDs[item.ID] {
-						if timedOutIDs[item.ID] {
-							result.TimedOut--
-						}
-						result.Completed++
-						continue
+			completed, err := s.recheckMediaInfoItems(ctx, base, cfg.APIKey, recheckItems)
+			if err != nil {
+				return CompleteMediaInfoResult{}, err
+			}
+			for _, probe := range recheckItems {
+				if completed[probe.target.key.normalized()] {
+					result.Completed++
+					if probe.timedOut {
+						result.TimedOut--
 					}
-					if timedOutIDs[item.ID] {
-						s.log.Info("Emby/Jellyfin 媒体信息提取仍在处理", "config_id", cfg.ID, "item_id", item.ID, "item_name", item.Name)
-					} else {
-						result.Unchanged++
-						s.log.Info("Emby/Jellyfin 未写入媒体信息", "config_id", cfg.ID, "item_id", item.ID, "item_name", item.Name)
-					}
+				} else if !probe.timedOut {
+					result.Unchanged++
 				}
 			}
 		}
@@ -171,65 +195,64 @@ func (s *Service) CompleteMediaInfo(ctx context.Context, req CompleteMediaInfoRe
 	return result, nil
 }
 
-func (s *Service) recheckMediaInfoItems(ctx context.Context, base, apiKey string, items []embyMediaInfoItem) (map[string]bool, error) {
-	ids := make([]string, 0, len(items))
-	for _, item := range items {
-		if id := strings.TrimSpace(item.ID); id != "" {
-			ids = append(ids, id)
+func (s *Service) recheckMediaInfoItems(ctx context.Context, base, apiKey string, probes []mediaInfoProbeResult) (map[mediaInfoKey]bool, error) {
+	wanted := make(map[string][]string)
+	var ids []string
+	for _, probe := range probes {
+		key := probe.target.key
+		if _, exists := wanted[key.itemID]; !exists {
+			ids = append(ids, key.itemID)
 		}
+		wanted[key.itemID] = append(wanted[key.itemID], key.sourceID)
 	}
-	completed := make(map[string]bool, len(ids))
+	completed := make(map[mediaInfoKey]bool)
 	for start := 0; start < len(ids); start += 100 {
 		end := min(start+100, len(ids))
-		batch, err := s.recheckMediaInfoBatch(ctx, base, apiKey, ids[start:end])
+		page, err := s.queryMediaInfoItems(ctx, base, apiKey, url.Values{"Ids": {strings.Join(ids[start:end], ",")}})
 		if err != nil {
 			return nil, err
 		}
-		for id, ok := range batch {
-			completed[id] = ok
+		s.discoverMediaInfoSources(ctx, base, apiKey, page.Items, func(item embyMediaInfoItem) bool {
+			for _, id := range wanted[item.ID] {
+				if id != "" && !slices.ContainsFunc(item.MediaSources, func(source embyMediaInfoSource) bool {
+					return strings.EqualFold(id, source.ID)
+				}) {
+					return true
+				}
+			}
+			return false
+		})
+		for _, item := range page.Items {
+			targets := mediaInfoTargets(item)
+			for _, target := range targets {
+				completed[target.key.normalized()] = target.complete
+			}
+			if len(targets) == 1 {
+				// 兼容首次列表未返回 MediaSources、复查时补齐单一来源的服务端。
+				completed[mediaInfoKey{itemID: item.ID}] = targets[0].complete
+			}
 		}
-	}
-	return completed, nil
-}
-
-func (s *Service) recheckMediaInfoBatch(ctx context.Context, base, apiKey string, ids []string) (map[string]bool, error) {
-	query := mediaServerQuery(apiKey)
-	query.Set("Ids", strings.Join(ids, ","))
-	query.Set("Fields", "MediaStreams,MediaSources,Path")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/Items?"+query.Encode(), nil)
-	if err != nil {
-		return nil, domain.Wrap(domain.CodeInternal, err)
-	}
-	setMediaServerAuth(req, apiKey)
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return nil, embyTestConnectError(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= http.StatusBadRequest {
-		return nil, embyTestHTTPError(resp.StatusCode)
-	}
-	var page embyMediaInfoPage
-	if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
-		return nil, domain.Wrap(domain.CodeInternal, err)
-	}
-	completed := make(map[string]bool, len(page.Items))
-	for _, item := range page.Items {
-		completed[item.ID] = mediaInfoComplete(item)
 	}
 	return completed, nil
 }
 
 func (s *Service) listMediaInfoItems(ctx context.Context, base, apiKey, libraryID string, start int) (embyMediaInfoPage, error) {
-	query := mediaServerQuery(apiKey)
+	query := make(url.Values)
 	query.Set("Recursive", "true")
 	query.Set("IncludeItemTypes", "Movie,Video,Episode")
-	query.Set("Fields", "MediaStreams,MediaSources,Path")
 	query.Set("StartIndex", strconv.Itoa(start))
 	query.Set("Limit", strconv.Itoa(embyMediaInfoPageSize))
 	if libraryID != "" {
 		query.Set("ParentId", libraryID)
 	}
+	return s.queryMediaInfoItems(ctx, base, apiKey, query)
+}
+
+func (s *Service) queryMediaInfoItems(ctx context.Context, base, apiKey string, query url.Values) (embyMediaInfoPage, error) {
+	for key, value := range mediaServerQuery(apiKey) {
+		query[key] = value
+	}
+	query.Set("Fields", "MediaStreams,MediaSources,Path")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/Items?"+query.Encode(), nil)
 	if err != nil {
 		return embyMediaInfoPage{}, domain.Wrap(domain.CodeInternal, err)
@@ -250,16 +273,47 @@ func (s *Service) listMediaInfoItems(ctx context.Context, base, apiKey, libraryI
 	return page, nil
 }
 
-func mediaInfoComplete(item embyMediaInfoItem) bool {
-	if countNonSubtitleStreams(item.MediaStreams) >= 2 {
-		return true
-	}
-	for _, source := range item.MediaSources {
-		if countNonSubtitleStreams(source.MediaStreams) >= 2 {
-			return true
+func mediaInfoTargets(item embyMediaInfoItem) []mediaInfoTarget {
+	if len(item.MediaSources) == 0 || (len(item.MediaSources) == 1 && item.MediaSources[0].ID == "") {
+		target := mediaInfoTarget{key: mediaInfoKey{itemID: item.ID}, name: item.Name,
+			complete: countNonSubtitleStreams(item.MediaStreams) >= 2, supported: mediaInfoPathSupported(item.Path)}
+		if len(item.MediaSources) > 0 {
+			source := item.MediaSources[0]
+			target.supported = target.supported && mediaInfoPathSupported(source.Path)
+			target.complete = target.complete || countNonSubtitleStreams(source.MediaStreams) >= 2
 		}
+		return []mediaInfoTarget{target}
 	}
-	return false
+
+	targets := make([]mediaInfoTarget, 0, len(item.MediaSources))
+	seen := make(map[string]struct{})
+	for _, source := range item.MediaSources {
+		sourceID := strings.TrimSpace(source.ID)
+		if sourceID == "" {
+			continue
+		}
+		key := strings.ToLower(sourceID)
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		primary := len(item.MediaSources) == 1 || strings.EqualFold(sourceID, item.ID) || (source.Path != "" && source.Path == item.Path)
+		target := mediaInfoTarget{
+			key: mediaInfoKey{item.ID, sourceID}, name: item.Name,
+			supported: mediaInfoPathSupported(source.Path) && (!primary || mediaInfoPathSupported(item.Path)),
+			complete: countNonSubtitleStreams(source.MediaStreams) >= 2 ||
+				(primary && source.MediaStreams == nil && countNonSubtitleStreams(item.MediaStreams) >= 2),
+		}
+		if len(item.MediaSources) > 1 {
+			name := strings.TrimSpace(source.Name)
+			if name == "" {
+				name = sourceID
+			}
+			target.name += " · " + name
+		}
+		targets = append(targets, target)
+	}
+	return targets
 }
 
 func countNonSubtitleStreams(streams []embyMediaStream) int {
@@ -272,37 +326,67 @@ func countNonSubtitleStreams(streams []embyMediaStream) int {
 	return nonSubtitleStreams
 }
 
-func mediaInfoProbeSupported(item embyMediaInfoItem) bool {
-	paths := []string{item.Path}
-	for _, source := range item.MediaSources {
-		paths = append(paths, source.Path)
+func mediaInfoPathSupported(rawPath string) bool {
+	path := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/"))
+	if parsed, err := url.Parse(path); err == nil && parsed.Path != "" {
+		path = parsed.Path
 	}
-	for _, rawPath := range paths {
-		pathLower := strings.ToLower(strings.TrimSpace(rawPath))
-		if parsed, err := url.Parse(pathLower); err == nil && parsed.Path != "" {
-			pathLower = parsed.Path
+	path = strings.TrimSuffix(path, ".strm")
+	return !strings.HasSuffix(path, ".iso") && !strings.Contains(path, "/bdmv/") && !strings.Contains(path, "/video_ts/")
+}
+
+func (s *Service) discoverMediaInfoSources(ctx context.Context, base, apiKey string, items []embyMediaInfoItem, needsDetails func(embyMediaInfoItem) bool) {
+	var group errgroup.Group
+	group.SetLimit(embyMediaInfoConcurrency)
+	for index, item := range items {
+		if ctx.Err() != nil {
+			break
 		}
-		pathLower = strings.TrimSuffix(pathLower, ".strm")
-		if strings.HasSuffix(pathLower, ".iso") || strings.Contains(pathLower, "/bdmv/") || strings.Contains(pathLower, "/video_ts/") {
-			return false
+		if item.ID == "" || !needsDetails(item) {
+			continue
 		}
+		group.Go(func() error {
+			resp, err := s.requestMediaInfo(ctx, base, apiKey, http.MethodGet, mediaInfoKey{itemID: item.ID})
+			if err != nil {
+				return nil
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return nil
+			}
+			var detail struct {
+				MediaSources []embyMediaInfoSource `json:"MediaSources"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&detail); err != nil {
+				return nil
+			}
+			for _, source := range detail.MediaSources {
+				if source.ID != "" && !slices.ContainsFunc(item.MediaSources, func(known embyMediaInfoSource) bool {
+					return strings.EqualFold(source.ID, known.ID)
+				}) {
+					item.MediaSources = append(item.MediaSources, source)
+				}
+			}
+			items[index] = item
+			return nil
+		})
 	}
-	return true
+	_ = group.Wait()
 }
 
 type mediaInfoProbeResult struct {
-	item     embyMediaInfoItem
+	target   mediaInfoTarget
 	timedOut bool
 	err      error
 }
 
-func (s *Service) probeMediaInfoItems(ctx context.Context, base, apiKey string, items []embyMediaInfoItem) <-chan mediaInfoProbeResult {
+func (s *Service) probeMediaInfoItems(ctx context.Context, base, apiKey string, items []mediaInfoTarget) <-chan mediaInfoProbeResult {
 	results := make(chan mediaInfoProbeResult, len(items))
 	if len(items) == 0 {
 		close(results)
 		return results
 	}
-	jobs := make(chan embyMediaInfoItem, len(items))
+	jobs := make(chan mediaInfoTarget, len(items))
 	for _, item := range items {
 		jobs <- item
 	}
@@ -324,8 +408,8 @@ func (s *Service) probeMediaInfoItems(ctx context.Context, base, apiKey string, 
 					}
 				}
 				first = false
-				timedOut, err := s.probeMediaInfo(ctx, base, apiKey, item.ID)
-				results <- mediaInfoProbeResult{item: item, timedOut: timedOut, err: err}
+				timedOut, err := s.probeMediaInfo(ctx, base, apiKey, item.key)
+				results <- mediaInfoProbeResult{target: item, timedOut: timedOut, err: err}
 			}
 		}()
 	}
@@ -336,18 +420,11 @@ func (s *Service) probeMediaInfoItems(ctx context.Context, base, apiKey string, 
 	return results
 }
 
-func (s *Service) probeMediaInfo(ctx context.Context, base, apiKey, itemID string) (bool, error) {
-	itemID = strings.TrimSpace(itemID)
-	if itemID == "" {
+func (s *Service) probeMediaInfo(ctx context.Context, base, apiKey string, key mediaInfoKey) (bool, error) {
+	if strings.TrimSpace(key.itemID) == "" {
 		return false, domain.Errorf(domain.CodeValidation, "Emby/Jellyfin 条目 ID 为空")
 	}
-	query := mediaServerQuery(apiKey).Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/Items/"+url.PathEscape(itemID)+"/PlaybackInfo?"+query, nil)
-	if err != nil {
-		return false, domain.Wrap(domain.CodeInternal, err)
-	}
-	setMediaServerAuth(req, apiKey)
-	resp, err := s.client.Do(req)
+	resp, err := s.requestMediaInfo(ctx, base, apiKey, http.MethodPost, key)
 	if err != nil {
 		var netErr net.Error
 		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
@@ -361,4 +438,28 @@ func (s *Service) probeMediaInfo(ctx context.Context, base, apiKey, itemID strin
 		return false, fmt.Errorf("媒体信息提取失败，Emby/Jellyfin 返回 HTTP %d", resp.StatusCode)
 	}
 	return false, nil
+}
+
+func (s *Service) requestMediaInfo(ctx context.Context, base, apiKey, method string, key mediaInfoKey) (*http.Response, error) {
+	var body io.Reader
+	if key.sourceID != "" {
+		data, err := json.Marshal(struct{ MediaSourceId string }{key.sourceID})
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(data)
+	}
+	query := mediaServerQuery(apiKey)
+	if key.sourceID != "" {
+		query.Set("MediaSourceId", key.sourceID)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+"/Items/"+url.PathEscape(key.itemID)+"/PlaybackInfo?"+query.Encode(), body)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	setMediaServerAuth(req, apiKey)
+	return s.client.Do(req)
 }

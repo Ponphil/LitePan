@@ -72,13 +72,18 @@ type FullListEntry struct {
 	MTime    int64  // 修改/上传时间（Unix 秒，可能为 0）
 }
 
+type FullListResult struct {
+	Entries          []FullListEntry
+	IncompleteReason string
+}
+
 // FullListLister 可选：一次拉取 rootID 下全部文件（含所有子孙目录）。
 // STRM 增强扫描用它替代逐目录递归，减少接口请求量。
 type FullListLister interface {
-	ListAllFiles(ctx context.Context, rootID string) ([]FullListEntry, error)
+	ListAllFiles(ctx context.Context, rootID string) (FullListResult, error)
 	// ResolveDirPath 返回目录的完整远端路径（以 / 分隔、不含末尾斜杠，根为 ""）。
 	// 清单条目只带 pid，需要它把 pid 翻译成路径；实现方应尽量使用自己的内存缓存。
-	ResolveDirPath(ctx context.Context, dirID string) (string, error)
+	ResolveDirPath(ctx context.Context, dirID string) (domain.RemoteDirPath, error)
 }
 
 // AccountProfileProvider 可选：返回账号昵称、会员与容量资料。

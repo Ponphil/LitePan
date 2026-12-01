@@ -167,7 +167,7 @@ func TestMigrateLegacyISOStrmFileMovesOnlyMatchingFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	migrated, err := MigrateLegacyISOStrmFile(root, "影音库", []string{"电影"}, "电影.iso", "iso-file", true)
+	migrated, err := MigrateLegacyISOStrmFile(root, "影音库", []string{"电影"}, "电影.iso", "iso-file", true, scanOwnership{accountID: 1, token: "token"}.owns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestMigrateLegacyISOStrmFileKeepsDifferentSourceFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	migrated, err := MigrateLegacyISOStrmFile(root, "影音库", nil, "电影.iso", "iso-file", true)
+	migrated, err := MigrateLegacyISOStrmFile(root, "影音库", nil, "电影.iso", "iso-file", true, scanOwnership{accountID: 1, token: "token"}.owns)
 	if err != nil {
 		t.Fatal(err)
 	}

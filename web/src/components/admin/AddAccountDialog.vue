@@ -20,6 +20,8 @@ const emit = defineEmits<{ close: []; saved: [] }>();
 const store = useAccountsStore();
 const { visibleDrivers, accounts } = storeToRefs(store);
 const { loading: oauthLoading, run: runOAuth, cancel: cancelOAuth } = useOAuthAuth();
+const credentialFields = ["access_token", "refresh_token", "cookie", "token_expires", "cookie_expires"];
+let initialConfig: Record<string, unknown> = {};
 
 const step = ref<1 | 2>(1);
 const driverType = ref("");
@@ -67,6 +69,7 @@ function resetDialog() {
   driverType.value = "";
   name.value = "";
   formValues.value = {};
+  initialConfig = {};
 }
 
 watch(
@@ -87,6 +90,7 @@ watch(
       } catch {
         preset = {};
       }
+      initialConfig = preset;
       initForm(store.driverOf(props.editing.driver_type)?.fields ?? [], preset);
       step.value = 2;
     } else {
@@ -139,6 +143,11 @@ function buildConfig(): string {
     if (schemaNames.has(key)) continue;
     const s = String(raw ?? "").trim();
     if (s) cfg[key] = s;
+  }
+  if (props.editing) {
+    for (const key of credentialFields) {
+      if (String(cfg[key] ?? "") === String(initialConfig[key] ?? "")) delete cfg[key];
+    }
   }
   return JSON.stringify(cfg);
 }

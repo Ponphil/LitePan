@@ -106,7 +106,12 @@ func (h *Handler) authResetPassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) adminSystemConfig(w http.ResponseWriter, r *http.Request) {
-	writeOK(w, h.adminAuth.SystemConfig(r.Context()))
+	cfg, err := h.adminAuth.SystemConfig(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w, cfg)
 }
 
 func (h *Handler) adminUpdateCredentials(w http.ResponseWriter, r *http.Request) {

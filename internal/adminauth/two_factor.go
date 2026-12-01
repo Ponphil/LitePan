@@ -119,7 +119,10 @@ func (s *Service) BeginTwoFactorSetup(ctx context.Context, req TwoFactorSetupReq
 	if err != nil {
 		return nil, domain.Wrap(domain.CodeInternal, err)
 	}
-	username, _ := s.adminCredentials(ctx)
+	username, _, err := s.adminCredentials(ctx)
+	if err != nil {
+		return nil, err
+	}
 	otpURL := buildOTPAuthURL(username, secret)
 	png, err := qrcode.Encode(otpURL, qrcode.Medium, 256)
 	if err != nil {
@@ -147,7 +150,10 @@ func (s *Service) ConfirmTwoFactorSetup(ctx context.Context, req TwoFactorConfir
 	if err := json.Unmarshal(raw, &setup); err != nil {
 		return nil, domain.Errorf(domain.CodeValidation, "绑定信息无效")
 	}
-	username, _ := s.adminCredentials(ctx)
+	username, _, err := s.adminCredentials(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if setup.Username != username || !validateTOTP(setup.Secret, req.Code, time.Now()) {
 		return nil, domain.Errorf(domain.CodeValidation, "动态验证码不正确")
 	}
@@ -220,7 +226,10 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, req TwoFactorVeri
 }
 
 func (s *Service) verifyCurrentPassword(ctx context.Context, password string) error {
-	_, stored := s.adminCredentials(ctx)
+	_, stored, err := s.adminCredentials(ctx)
+	if err != nil {
+		return err
+	}
 	if !security.VerifyAdminPassword(stored, password) {
 		// 使用 400，避免前端将输错密码当作登录失效。
 		return domain.Errorf(domain.CodeValidation, "当前管理员密码不正确")

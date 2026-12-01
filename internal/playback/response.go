@@ -7,12 +7,9 @@ import (
 	"net/http"
 	"path"
 	"strconv"
-	"time"
 )
 
-func serveContent(w http.ResponseWriter, r *http.Request, content io.ReadSeeker, fileID, name string, modTime time.Time, size int64) {
-	etag := stableETag(fileID, size, modTime)
-
+func serveContent(w http.ResponseWriter, r *http.Request, content io.ReadSeeker, etag, name string, size int64) {
 	if inm := r.Header.Get("If-None-Match"); inm != "" && inm == etag && r.Method != http.MethodHead {
 		w.Header().Set("ETag", etag)
 		w.WriteHeader(http.StatusNotModified)

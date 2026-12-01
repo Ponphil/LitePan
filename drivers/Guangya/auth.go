@@ -2,11 +2,27 @@ package guangya
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
+	"time"
 
 	"litepan/internal/domain"
 	"litepan/internal/driver"
 )
+
+type accountTokenResponse struct {
+	AccessToken  string      `json:"access_token"`
+	RefreshToken string      `json:"refresh_token"`
+	ExpiresIn    json.Number `json:"expires_in"`
+}
+
+func (r accountTokenResponse) expiresAt() time.Time {
+	seconds, err := r.ExpiresIn.Int64()
+	if err != nil || seconds <= 0 || seconds > 365*24*60*60 {
+		return time.Time{}
+	}
+	return time.Now().Add(time.Duration(seconds) * time.Second)
+}
 
 func (d *Driver) RefreshAuth(ctx context.Context, _ driver.RefreshCaller) (driver.RefreshOutcome, error) {
 	_, err := d.doRefresh(ctx)
@@ -34,10 +50,7 @@ func (d *Driver) exchangeToken(ctx context.Context) (string, error) {
 		return "", domain.Errorf(domain.CodeAuthExpired, "缺少 refresh_token，无法刷新访问令牌")
 	}
 
-	var result struct {
-		AccessToken  string `json:"access_token"`
-		RefreshToken string `json:"refresh_token"`
-	}
+	var result accountTokenResponse
 	if err := d.accountPOST(ctx, "/v1/auth/token", map[string]any{
 		"client_id":     d.clientID(),
 		"grant_type":    "refresh_token",
@@ -62,6 +75,7 @@ func (d *Driver) exchangeToken(ctx context.Context) (string, error) {
 		if err := d.persist(ctx, domain.AuthCredentials{
 			AccessToken:  token,
 			RefreshToken: refreshTok,
+			TokenExpires: result.expiresAt(),
 		}); err != nil {
 			return "", domain.Wrap(domain.CodeInternal, err)
 		}

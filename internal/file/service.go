@@ -191,11 +191,11 @@ func (s *Service) listFromDriver(ctx context.Context, accountID int64, parentID 
 
 // ListAllFiles 走 STRM 清单模式：驱动支持 FullListLister 时一次拉取
 // parentID 下全部文件（含子孙目录）；未实现返回 CodeNotImplement。
-func (s *Service) ListAllFiles(ctx context.Context, accountID int64, parentID string) ([]driver.FullListEntry, error) {
+func (s *Service) ListAllFiles(ctx context.Context, accountID int64, parentID string) (driver.FullListResult, error) {
 	if err := s.exec.Check(ctx, accountID); err != nil {
-		return nil, err
+		return driver.FullListResult{}, err
 	}
-	var out []driver.FullListEntry
+	var out driver.FullListResult
 	err := s.exec.Run(ctx, accountID, func(drv driver.Driver) error {
 		cap, ok := drv.(driver.FullListLister)
 		if !ok {
@@ -224,11 +224,11 @@ func (s *Service) SupportsFullList(ctx context.Context, accountID int64) (bool, 
 }
 
 // ResolveDirPath 反查目录完整远端路径（清单模式 pid→路径 补漏用）。
-func (s *Service) ResolveDirPath(ctx context.Context, accountID int64, dirID string) (string, error) {
+func (s *Service) ResolveDirPath(ctx context.Context, accountID int64, dirID string) (domain.RemoteDirPath, error) {
 	if err := s.exec.Check(ctx, accountID); err != nil {
-		return "", err
+		return domain.RemoteDirPath{}, err
 	}
-	var out string
+	var out domain.RemoteDirPath
 	err := s.exec.Run(ctx, accountID, func(drv driver.Driver) error {
 		cap, ok := drv.(driver.FullListLister)
 		if !ok {

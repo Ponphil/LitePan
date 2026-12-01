@@ -5,22 +5,29 @@ import (
 	"strings"
 	"time"
 
+	"litepan/internal/auth"
 	"litepan/internal/domain"
 	"litepan/internal/driver"
 )
 
-func (s *Service) pingDriver(ctx context.Context, driverType, configJSON string, saving bool) error {
+func (s *Service) pingDriver(ctx context.Context, driverType, staticConfig string, fields auth.Fields, saving bool) (auth.Fields, error) {
 	maxAttempts := 1
 	attemptsMade := 0
 	var firstErr, lastErr error
 	var lastDrv driver.Driver
 	for attempt := 1; attempt <= 2; attempt++ {
 		attemptsMade = attempt
-		drv, release, err := driver.OpenEphemeral(ctx, driverType, configJSON, driver.EphemeralConfig{
+		drv, release, err := driver.OpenEphemeral(ctx, driverType, auth.ComposeConfig(staticConfig, fields), driver.EphemeralConfig{
 			OAuthServerURL: s.oauthURL,
 		})
 		if err != nil {
-			return err
+			return fields, err
+		}
+		if consumer, ok := drv.(driver.AuthPersistConsumer); ok {
+			consumer.SetAuthPersister(func(_ context.Context, creds domain.AuthCredentials) error {
+				fields = fields.WithRefreshedCredentials(creds)
+				return nil
+			})
 		}
 		lastDrv = drv
 		_, oauthDriver := drv.(driver.OAuthConsumer)
@@ -34,7 +41,7 @@ func (s *Service) pingDriver(ctx context.Context, driverType, configJSON string,
 		}
 		release(ctx)
 		if err == nil {
-			return nil
+			return fields, nil
 		}
 		if firstErr == nil {
 			firstErr = err
@@ -45,11 +52,11 @@ func (s *Service) pingDriver(ctx context.Context, driverType, configJSON string,
 		}
 		select {
 		case <-ctx.Done():
-			return connectionTestError(lastDrv, driverType, ctx.Err(), saving, attempt, firstErr)
+			return fields, connectionTestError(lastDrv, driverType, ctx.Err(), saving, attempt, firstErr)
 		case <-time.After(600 * time.Millisecond):
 		}
 	}
-	return connectionTestError(lastDrv, driverType, lastErr, saving, attemptsMade, firstErr)
+	return fields, connectionTestError(lastDrv, driverType, lastErr, saving, attemptsMade, firstErr)
 }
 
 func retryableConnectionTestError(err error) bool {

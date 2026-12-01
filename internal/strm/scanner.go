@@ -2,13 +2,11 @@ package strm
 
 import (
 	"context"
-	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -40,20 +38,21 @@ type ScanSettings struct {
 }
 
 type ScanDeps struct {
-	Files       *file.Service
-	Branches    domain.StrmBranchRepository
-	DirCache    domain.StrmDirCacheRepository
-	Playback    *playback.Service
-	StrmDir     string
-	BaseURL     string
-	Token       string
-	SignEnabled bool
-	Secret      []byte
-	Settings    ScanSettings
-	Log         *slog.Logger
-	OnProgress  ScanProgressReporter
-	Failures    *FailureCollector
-	// ManualCleanupConfirm 手动执行时置位，允许"远端识别 0"的范围正常清理；定时扫描仍受空保护约束。
+	Files          *file.Service
+	Branches       domain.StrmBranchRepository
+	DirCache       domain.StrmDirCacheRepository
+	Playback       *playback.Service
+	StrmDir        string
+	BaseURL        string
+	Token          string
+	isRetiredToken func(string) bool
+	SignEnabled    bool
+	Secret         []byte
+	Settings       ScanSettings
+	Log            *slog.Logger
+	OnProgress     ScanProgressReporter
+	Failures       *FailureCollector
+	// ManualCleanupConfirm 允许手动执行超过数量阈值的清理。
 	ManualCleanupConfirm bool
 }
 
@@ -192,7 +191,7 @@ func ScanTask(ctx context.Context, task *domain.StrmTask, deps ScanDeps, runMode
 		}
 	}
 
-	return finalizeScan(ctx, task, deps, harvest, useBranch, rules, root, failures)
+	return finalizeScan(ctx, task, deps, harvest, rules, root, failures)
 }
 
 func newScanRules(task *domain.StrmTask, settings ScanSettings) scanRules {
@@ -255,8 +254,12 @@ type scanFinalizer struct {
 	log      *slog.Logger
 }
 
-func (f scanFinalizer) writeStrm(selected []mediaCandidate) (ScanResult, map[string]struct{}) {
+func (f scanFinalizer) writeStrm(selected []mediaCandidate, owners scanOwnership, onlyMissing bool) (ScanResult, map[string]struct{}) {
 	var result ScanResult
+	mode := f.task.ScanMode
+	if onlyMissing {
+		mode = domain.StrmScanModeIncrementalMissing
+	}
 	seen := make(map[string]struct{}, len(selected))
 	for _, item := range selected {
 		result.ScannedCount++
@@ -265,17 +268,22 @@ func (f scanFinalizer) writeStrm(selected []mediaCandidate) (ScanResult, map[str
 			continue
 		}
 		seen[filepath.ToSlash(relPath)] = struct{}{}
-		if _, err := MigrateLegacyISOStrmFile(f.root, f.rules.outputRelDir, item.relDirs, item.fileName, item.fileID, f.deps.Settings.ISOFilenameEnabled); err != nil {
-			f.failures.Add(ScanFailureStrm, filepath.ToSlash(relPath), err.Error())
-			continue
+		canReplace := func(path string) bool { return owners.canReplace(path, item) }
+		if mode != domain.StrmScanModeIncrementalMissing {
+			path := filepath.Join(f.root, relPath)
+			if _, err := os.Lstat(path); err == nil && !canReplace(path) {
+				f.failures.Add(ScanFailureStrm, filepath.ToSlash(relPath), "已存在无法确认归属的 STRM，已保留")
+				continue
+			}
 		}
-		if f.task.ScanMode == domain.StrmScanModeIncrementalMissing {
-			if _, err := os.Stat(filepath.Join(f.root, relPath)); err == nil {
+		if !onlyMissing {
+			if _, err := MigrateLegacyISOStrmFile(f.root, f.rules.outputRelDir, item.relDirs, item.fileName, item.fileID, f.deps.Settings.ISOFilenameEnabled, canReplace); err != nil {
+				f.failures.Add(ScanFailureStrm, filepath.ToSlash(relPath), err.Error())
 				continue
 			}
 		}
 		url := BuildPlayURL(f.deps.BaseURL, f.task.AccountID, item.fileID, item.fileName, f.deps.Token, f.deps.SignEnabled, f.deps.Secret)
-		created, updated, err := writeStrmFile(f.root, relPath, url, f.task.ScanMode)
+		created, updated, err := writeStrmFile(f.root, relPath, url, mode)
 		if err != nil {
 			f.failures.Add(ScanFailureStrm, filepath.ToSlash(relPath), err.Error())
 			continue
@@ -289,24 +297,7 @@ func (f scanFinalizer) writeStrm(selected []mediaCandidate) (ScanResult, map[str
 	return result, seen
 }
 
-func (f scanFinalizer) protectReason(cleanupEnabled bool, scopes []cleanupScope, harvest scanHarvest, seen map[string]struct{}) (string, error) {
-	if !cleanupEnabled {
-		return "", nil
-	}
-	if reason := strings.TrimSpace(harvest.state.cleanupBlockedReason); reason != "" {
-		return reason, nil
-	}
-	if f.deps.ManualCleanupConfirm {
-		return "", nil
-	}
-	impact, err := collectCleanupImpact(f.root, f.rules.outputRelDir, scopes, harvest.state.skippedDirs, seen, harvest.state.remoteChildren)
-	if err != nil {
-		return "", err
-	}
-	return cleanupProtectReason(impact), nil
-}
-
-func (f scanFinalizer) syncAndCleanup(result *ScanResult, harvest scanHarvest, cleanupEnabled bool, scopes []cleanupScope, seen map[string]struct{}) error {
+func (f scanFinalizer) syncAndCleanup(result *ScanResult, harvest scanHarvest, cleanupEnabled bool, plan scanCleanupPlan) error {
 	state := harvest.state
 	if f.task.SyncMetadata && len(state.metadataDirs) > 0 {
 		syncResult, err := syncMetadata(f.ctx, metadataSyncRequest{
@@ -318,6 +309,8 @@ func (f scanFinalizer) syncAndCleanup(result *ScanResult, harvest scanHarvest, c
 			MaxSizeBytes: f.rules.maxMetadataBytes,
 			RemoteItems:  filterMetadataItems(harvest.metadataItems, harvest.dirHasMedia, harvest.subtreeHasMedia, f.deps.Settings.MetadataParentEnabled, f.rules.metadataSubdirs),
 			Directories:  filterMetadataDirectories(state.metadataDirs, harvest.dirHasMedia, harvest.subtreeHasMedia, f.deps.Settings.MetadataParentEnabled, f.rules.metadataSubdirs),
+			Subdirs:      f.rules.metadataSubdirs,
+			StaleSTRM:    plan.staleSTRM(),
 			Files:        f.deps.Files,
 			Playback:     f.deps.Playback,
 			Failures:     f.failures,
@@ -332,15 +325,11 @@ func (f scanFinalizer) syncAndCleanup(result *ScanResult, harvest scanHarvest, c
 	if !cleanupEnabled {
 		return nil
 	}
-	removed, err := cleanupScopedStaleFiles(f.root, f.rules.outputRelDir, seen, scopes, state.skippedDirs, f.failures)
+	removed, err := plan.apply(f.ctx)
+	result.RemovedCount += removed
 	if err != nil {
 		return err
 	}
-	dirsRemoved, err := cleanupMissingRemoteChildDirs(f.root, f.rules.outputRelDir, state.remoteChildren, f.failures, f.log)
-	if err != nil {
-		return err
-	}
-	result.RemovedCount += removed + dirsRemoved
 	deleteMissingMonitorBranches(f.ctx, f.deps, state.pendingBranchDeletes, f.log)
 	return nil
 }
@@ -351,7 +340,6 @@ func finalizeScan(
 	task *domain.StrmTask,
 	deps ScanDeps,
 	harvest scanHarvest,
-	useBranch bool,
 	rules scanRules,
 	root string,
 	failures *FailureCollector,
@@ -364,22 +352,28 @@ func finalizeScan(
 	finalizer := scanFinalizer{ctx: ctx, task: task, deps: deps, rules: rules, root: root, failures: failures, log: log}
 	selected, _ := selectConflictWinners(harvest.candidates, deps.Settings.ConflictPolicy)
 	harvest.metadataItems = alignMetadataItems(rules.outputRelDir, selected, harvest.metadataItems, deps.Settings.ISOFilenameEnabled, rules.metadataSubdirs)
-	result, seen := finalizer.writeStrm(selected)
-
+	owners := scanOwnership{accountID: task.AccountID, parentID: task.ParentID, token: deps.Token, secret: deps.Secret, isRetiredToken: deps.isRetiredToken}
+	protectReason := state.cleanupBlockedReason
+	result, seen := finalizer.writeStrm(selected, owners, protectReason != "")
 	cleanupEnabled := task.ScanMode == domain.StrmScanModeIncrementalUpdate || task.ScanMode == domain.StrmScanModeFullSync
-	cleanupScopes := effectiveCleanupScopes(useBranch, state.cleanupScopes)
-	// 安全保护只在定时自动扫描时按清理规模判定：待删 STRM 或顶层目录达到阈值就拦下，小规模放行，手动执行视为已确认。
-	// 触发时本次所有删除动作停止，生成与更新照常。
-	protectReason, err := finalizer.protectReason(cleanupEnabled, cleanupScopes, harvest, seen)
-	if err != nil {
-		return result, err
+	var plan scanCleanupPlan
+	if cleanupEnabled && protectReason == "" {
+		folder := localTaskDir("", rules.outputRelDir, nil)
+		var err error
+		plan, err = scanCleanup(ctx, root, folder, state.cleanupScopes, seen, state.skippedDirs, state.remoteChildren, owners.owns, failures)
+		if err != nil {
+			return result, err
+		}
+		if !deps.ManualCleanupConfirm {
+			protectReason = plan.protectReason()
+		}
 	}
 
 	if protectReason != "" {
 		result.Protected = true
 		result.ProtectReason = protectReason
 		log.Warn("strm 扫描安全保护阻止清理", "task_id", task.ID, "task_name", task.Name, "reason", protectReason)
-	} else if err := finalizer.syncAndCleanup(&result, harvest, cleanupEnabled, cleanupScopes, seen); err != nil {
+	} else if err := finalizer.syncAndCleanup(&result, harvest, cleanupEnabled, plan); err != nil {
 		return result, err
 	}
 
@@ -455,13 +449,6 @@ func segmentsBelowRoot(segs, rootSegs []string) ([]string, bool) {
 		}
 	}
 	return nil, false
-}
-
-func effectiveCleanupScopes(useBranch bool, scopes []cleanupScope) []cleanupScope {
-	if useBranch && len(scopes) > 0 {
-		return scopes
-	}
-	return []cleanupScope{{recursive: true}}
 }
 
 func buildScanScopes(task *domain.StrmTask, branches []*domain.StrmBranch, useBranch bool) ([]scanScope, map[string]struct{}) {
@@ -804,7 +791,7 @@ func walkScope(
 				dirMeta = append(dirMeta, classified.metadata)
 			}
 		}
-		if !n.metadataOnly {
+		if scope.recursive && !n.metadataOnly {
 			recordRemoteChildren(state.remoteChildren, n.relDirs, childNames)
 		}
 		if localHasMedia {
@@ -852,7 +839,10 @@ func filterMetadataItems(items []metadataItem, dirHasMedia, subtreeHasMedia map[
 
 func writeStrmFile(root, relPath, url, scanMode string) (created, updated bool, err error) {
 	fullPath := filepath.Join(root, relPath)
-	_, statErr := os.Stat(fullPath)
+	_, statErr := os.Lstat(fullPath)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return false, false, statErr
+	}
 	exists := statErr == nil
 
 	switch scanMode {
@@ -949,9 +939,11 @@ func isMetadataExtension(name string, metaExts map[string]struct{}) bool {
 	return ok
 }
 
-// removeStaleStrmAndSameStemSidecars 删除过期 STRM 及关联文件；目录只剩通用元数据时一并清理。
-func removeStaleStrmAndSameStemSidecars(strmPath string) error {
-	if err := os.Remove(strmPath); err != nil && !os.IsNotExist(err) {
+var strmImageSidecarSuffixes = []string{"", "-poster", "-thumb", "-fanart", "-backdrop", "-banner", "-landscape", "-clearlogo", "-clearart", "-logo", "-discart", "-keyart"}
+
+// removeStaleStrmAndSameStemSidecars 删除过期 STRM 及其专属附件。
+func removeStaleStrmAndSameStemSidecars(root *os.Root, strmPath string) error {
+	if err := root.Remove(strmPath); err != nil {
 		return err
 	}
 	base := filepath.Base(strmPath)
@@ -964,13 +956,13 @@ func removeStaleStrmAndSameStemSidecars(strmPath string) error {
 		return nil
 	}
 	dir := filepath.Dir(strmPath)
-	names := []string{stem + ".nfo"}
+	names := []string{stem + ".nfo", stem + ScrapePendingMarkerName, stem + ScrapeCompleteMarkerName}
 	for _, img := range []string{".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"} {
-		for _, suffix := range []string{"", "-poster", "-thumb", "-fanart", "-backdrop", "-banner", "-landscape", "-clearlogo", "-clearart", "-logo", "-discart", "-keyart"} {
+		for _, suffix := range strmImageSidecarSuffixes {
 			names = append(names, stem+suffix+img)
 		}
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(dir))
 	if err != nil {
 		return err
 	}
@@ -1003,27 +995,15 @@ func removeStaleStrmAndSameStemSidecars(strmPath string) error {
 			continue
 		}
 		p := filepath.Join(dir, name)
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		if err := root.Remove(p); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}
-	entries, err = os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	// 任何其他文件或子目录都保留共用元数据，避免影响同目录的其他媒体。
-	for _, entry := range entries {
-		if entry.IsDir() || !isSharedMediaSidecar(entry.Name()) {
-			return nil
-		}
-	}
-	for _, entry := range entries {
-		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
+
 	return nil
 }
+
+var seasonPosterName = regexp.MustCompile(`^season(?:[0-9]+|-specials)-poster$`)
 
 func isSharedMediaSidecar(name string) bool {
 	name = strings.ToLower(name)
@@ -1033,229 +1013,20 @@ func isSharedMediaSidecar(name string) bool {
 	ext := filepath.Ext(name)
 	switch ext {
 	case ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif":
-		switch strings.TrimSuffix(name, ext) {
+		stem := strings.TrimSuffix(name, ext)
+		switch stem {
 		case "poster", "fanart", "folder", "thumb", "backdrop", "banner", "landscape", "clearlogo", "clearart", "logo", "discart", "keyart":
 			return true
 		}
+		return seasonPosterName.MatchString(stem)
 	}
 	return false
 }
 
-// cleanupScopedStaleFiles 清理过期 .strm，并顺带删除同主干旁路元数据。
-func cleanupScopedStaleFiles(root, outputFolder string, seen map[string]struct{}, scopes []cleanupScope, skipped map[string]struct{}, failures *FailureCollector) (int64, error) {
-	taskFolder := localTaskDir("", outputFolder, nil)
-	var removed int64
-	for _, sc := range scopes {
-		cleanupRoot := filepath.Join(root, taskFolder)
-		cleanupRel := taskFolder
-		for _, dir := range sc.relDirs {
-			safeDir := SafeName(dir)
-			cleanupRoot = filepath.Join(cleanupRoot, safeDir)
-			cleanupRel = filepath.Join(cleanupRel, safeDir)
-		}
-		if addOversizedPathFailure(failures, ScanFailureStrm, cleanupRel, true) {
-			continue
-		}
-		if _, err := os.Stat(cleanupRoot); err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return removed, err
-		}
-		if sc.recursive {
-			err := filepath.WalkDir(cleanupRoot, func(path string, d fs.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
-				if d.IsDir() {
-					return nil
-				}
-				name := d.Name()
-				if !strings.EqualFold(filepath.Ext(name), ".strm") {
-					return nil
-				}
-				rel, err := filepath.Rel(root, path)
-				if err != nil {
-					return err
-				}
-				rel = filepath.ToSlash(rel)
-				if _, ok := seen[rel]; ok {
-					return nil
-				}
-				if isStrmUnderSkipped(rel, taskFolder, skipped) {
-					return nil
-				}
-				if err := removeStaleStrmAndSameStemSidecars(path); err != nil {
-					return err
-				}
-				removed++
-				return nil
-			})
-			if err != nil {
-				return removed, err
-			}
-			_ = removeEmptyDirs(cleanupRoot)
-			continue
-		}
-		entries, err := os.ReadDir(cleanupRoot)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return removed, err
-		}
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			name := e.Name()
-			if !strings.EqualFold(filepath.Ext(name), ".strm") {
-				continue
-			}
-			full := filepath.Join(cleanupRoot, name)
-			rel, err := filepath.Rel(root, full)
-			if err != nil {
-				return removed, err
-			}
-			rel = filepath.ToSlash(rel)
-			if _, ok := seen[rel]; ok {
-				continue
-			}
-			if isStrmUnderSkipped(rel, taskFolder, skipped) {
-				continue
-			}
-			if err := removeStaleStrmAndSameStemSidecars(full); err != nil {
-				return removed, err
-			}
-			removed++
-		}
-		_ = removeEmptyDirs(cleanupRoot)
-	}
-	return removed, nil
-}
-
-// cleanupImpact 记录本次清理规模：待删 STRM 数（去重）与待删顶层目录数。
-type cleanupImpact struct {
-	staleStrm int64
-	staleDirs int64
-}
-
-const (
-	// 自动扫描保护阈值：待删 STRM 或顶层目录达到其一即保护，小规模误删可快速恢复所以放行。
-	strmDeleteThreshold int64 = 1000
-	dirDeleteThreshold  int64 = 20
-)
-
-// collectCleanupImpact 统计本次清理规模：过期 STRM 数（跨范围去重）与即将整体删除的顶层子目录数。
-func collectCleanupImpact(root, outputFolder string, scopes []cleanupScope, skipped map[string]struct{}, seen map[string]struct{}, remoteChildren map[string]map[string]struct{}) (cleanupImpact, error) {
-	var imp cleanupImpact
-	taskFolder := localTaskDir("", outputFolder, nil)
-	staleSet := make(map[string]struct{})
-	for _, scope := range scopes {
-		cleanupRoot := filepath.Join(root, taskFolder)
-		scopeRel := taskFolder
-		for _, dir := range scope.relDirs {
-			safeDir := SafeName(dir)
-			cleanupRoot = filepath.Join(cleanupRoot, safeDir)
-			scopeRel = filepath.Join(scopeRel, safeDir)
-		}
-		if pathHasOversizedComponent(scopeRel) {
-			continue
-		}
-		visit := func(path string) error {
-			rel, err := filepath.Rel(root, path)
-			if err != nil {
-				return err
-			}
-			rel = filepath.ToSlash(rel)
-			if isStrmUnderSkipped(rel, taskFolder, skipped) {
-				return nil
-			}
-			if _, ok := seen[rel]; !ok {
-				staleSet[rel] = struct{}{}
-			}
-			return nil
-		}
-		if scope.recursive {
-			err := filepath.WalkDir(cleanupRoot, func(path string, entry fs.DirEntry, err error) error {
-				if err != nil {
-					if os.IsNotExist(err) {
-						return nil
-					}
-					return err
-				}
-				if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".strm") {
-					return nil
-				}
-				return visit(path)
-			})
-			if err != nil && !os.IsNotExist(err) {
-				return imp, err
-			}
-			continue
-		}
-		entries, err := os.ReadDir(cleanupRoot)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return imp, err
-		}
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".strm") {
-				continue
-			}
-			if err := visit(filepath.Join(cleanupRoot, entry.Name())); err != nil {
-				return imp, err
-			}
-		}
-	}
-	imp.staleStrm = int64(len(staleSet))
-	// 待删顶层目录：与 cleanupMissingRemoteChildDirs 的删除范围一致
-	if err := forEachMissingRemoteChildDir(root, outputFolder, remoteChildren, nil, func(string) error {
-		imp.staleDirs++
-		return nil
-	}); err != nil {
-		return imp, err
-	}
-	return imp, nil
-}
-
-// cleanupProtectReason 按清理规模判定是否保护，返回空串表示不阻止清理。
-func cleanupProtectReason(imp cleanupImpact) string {
-	if imp.staleStrm >= strmDeleteThreshold || imp.staleDirs >= dirDeleteThreshold {
-		return fmt.Sprintf("本次将删除本地 %d 个 STRM / %d 个目录，超出保护阈值，已停止清理。请确认网盘内容无误后，手动执行任务（全部/分支执行）完成同步", imp.staleStrm, imp.staleDirs)
-	}
-	return ""
-}
-
-func cleanupMissingRemoteChildDirs(root, outputFolder string, remoteChildren map[string]map[string]struct{}, failures *FailureCollector, log *slog.Logger) (int64, error) {
-	if len(remoteChildren) == 0 {
-		return 0, nil
-	}
-	taskFolder := localTaskDir("", outputFolder, nil)
-	var removed int64
-	err := forEachMissingRemoteChildDir(root, taskFolder, remoteChildren, func(relDirs []string) bool {
-		localRel := localTaskDir("", taskFolder, relDirs)
-		return addOversizedPathFailure(failures, ScanFailureStrm, localRel, true)
-	}, func(childPath string) error {
-		n := countStrmFiles(childPath)
-		if err := os.RemoveAll(childPath); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		removed += n
-		if log != nil {
-			log.Info("清理远端已删除目录", "path", childPath, "strm_removed", n)
-		}
-		return nil
-	})
-	return removed, err
-}
-
-func forEachMissingRemoteChildDir(root, taskFolder string, remoteChildren map[string]map[string]struct{}, skip func([]string) bool, visit func(string) error) error {
+func forEachMissingRemoteChildDir(root, taskFolder string, remoteChildren map[string]map[string]struct{}, visit func(string) error) error {
 	for parentKey, remoteNames := range remoteChildren {
 		relDirs := relDirsFromDirKey(parentKey)
-		if skip != nil && skip(relDirs) {
+		if pathHasOversizedComponent(localTaskDir("", taskFolder, relDirs)) {
 			continue
 		}
 		localBase := localTaskDir(root, taskFolder, relDirs)
@@ -1394,47 +1165,4 @@ func isStrmUnderSkipped(strmRel, taskFolder string, skipped map[string]struct{})
 		}
 	}
 	return false
-}
-
-func countStrmFiles(dir string) int64 {
-	var n int64
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.IsDir() && strings.EqualFold(filepath.Ext(d.Name()), ".strm") {
-			n++
-		}
-		return nil
-	})
-	return n
-}
-
-func removeEmptyDirs(root string) error {
-	var dirs []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && path != root {
-			dirs = append(dirs, path)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	sort.Slice(dirs, func(i, j int) bool {
-		return len(dirs[i]) > len(dirs[j])
-	})
-	for _, path := range dirs {
-		entries, readErr := os.ReadDir(path)
-		if readErr != nil {
-			continue
-		}
-		if len(entries) == 0 {
-			_ = os.Remove(path)
-		}
-	}
-	return nil
 }

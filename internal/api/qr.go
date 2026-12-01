@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
+	"litepan/internal/auth"
 	"litepan/internal/domain"
 	"litepan/internal/driver"
 	"litepan/internal/settings"
@@ -116,12 +118,24 @@ func (h *Handler) pollQRLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	fields := res.Fields
+	if !res.Credentials.TokenExpires.IsZero() || !res.Credentials.CookieExpires.IsZero() {
+		if fields == nil {
+			fields = map[string]string{}
+		}
+		if !res.Credentials.TokenExpires.IsZero() {
+			fields[auth.KeyTokenExpires] = res.Credentials.TokenExpires.UTC().Format(time.RFC3339Nano)
+		}
+		if !res.Credentials.CookieExpires.IsZero() {
+			fields[auth.KeyCookieExpires] = res.Credentials.CookieExpires.UTC().Format(time.RFC3339Nano)
+		}
+	}
 	writeOK(w, qrPollResp{
 		Status:       string(res.Status),
 		Cookie:       res.Credentials.Cookie,
 		AccessToken:  res.Credentials.AccessToken,
 		RefreshToken: res.Credentials.RefreshToken,
-		Fields:       res.Fields,
+		Fields:       fields,
 		Message:      res.Message,
 	})
 }

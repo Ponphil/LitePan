@@ -10,6 +10,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/webdav"
@@ -51,6 +52,7 @@ type Server struct {
 	configs  domain.ConfigRepository
 	wc       *webdavCache
 	auth     *authCache
+	putLocks [64]sync.Mutex
 }
 
 type webDAVHandlerError struct {
@@ -320,7 +322,7 @@ func (s *Server) serveRead(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	req := playback.Request{AccountID: node.Account.ID, FileID: node.Item.ID}
-	intent := playback.Intent{FileName: node.Item.Name, WebDAV: true}
+	intent := playback.Intent{FileName: node.Item.Name, WebDAV: true, ETag: stableFileETag(node.Item)}
 	if err := s.playback.ServeHTTP(w, r, req, intent); err != nil {
 		writeDomainErr(w, err)
 	}
@@ -355,7 +357,7 @@ func stableFileETag(item domain.FileItem) string {
 	if mod.IsZero() {
 		mod = time.Unix(0, 0)
 	}
-	return fmt.Sprintf(`"%s-%d-%d"`, item.ID, item.Size, mod.Unix())
+	return fmt.Sprintf(`"%x-%d-%d"`, item.ID, item.Size, mod.UnixNano())
 }
 
 func resourcePath(r *http.Request) string {

@@ -14,6 +14,7 @@ func (d *Driver) SetAuthCredentials(creds domain.AuthCredentials) {
 	defer d.mu.Unlock()
 	if c := strings.TrimSpace(creds.Cookie); c != "" {
 		d.cookie = c
+		d.cookieDirty = false
 	}
 }
 
@@ -39,13 +40,8 @@ func (d *Driver) consumeCookieChanged() bool {
 // RefreshAuth 健康检查；无 refresh_token，仅验 Cookie。
 func (d *Driver) RefreshAuth(ctx context.Context, _ driver.RefreshCaller) (driver.RefreshOutcome, error) {
 	if err := d.Ping(ctx); err != nil {
-		if ae, ok := domain.AsAppError(err); ok {
-			switch ae.Code {
-			case domain.CodeAuthExpired, domain.CodePermissionDenied:
-				// 夸克无 refresh_token 无法自愈：凭据失效（AuthExpired）或封号/权限不足（PermissionDenied）
-				// 都直接标记不可用并暂停关联任务，避免每分钟探测空打上游。
-				return driver.RefreshFatal, err
-			}
+		if domain.IsAuthExpiredError(err) {
+			return driver.RefreshFatal, err
 		}
 		return driver.RefreshRetryable, err
 	}
@@ -55,9 +51,6 @@ func (d *Driver) RefreshAuth(ctx context.Context, _ driver.RefreshCaller) (drive
 // absorbSetCookie 吸收夸克下发的 __puus/__pus 增量 Cookie，合并后回写 account_auth_states。
 func (d *Driver) absorbSetCookie(ctx context.Context, header http.Header) {
 	raw := header.Values("Set-Cookie")
-	if len(raw) == 0 {
-		return
-	}
 	parsed := (&http.Response{Header: http.Header{"Set-Cookie": raw}}).Cookies()
 	incoming := map[string]string{}
 	for _, c := range parsed {
@@ -65,36 +58,37 @@ func (d *Driver) absorbSetCookie(ctx context.Context, header http.Header) {
 			incoming[c.Name] = c.Value
 		}
 	}
-	if len(incoming) == 0 {
-		return
-	}
-
 	d.mu.Lock()
-	keys, vals := parseCookie(d.cookie)
-	changed := false
-	for name, val := range incoming {
-		if vals[name] != val {
-			if _, ok := vals[name]; !ok {
-				keys = append(keys, name)
+	if len(incoming) > 0 {
+		keys, vals := parseCookie(d.cookie)
+		changed := false
+		for name, val := range incoming {
+			if vals[name] != val {
+				if _, ok := vals[name]; !ok {
+					keys = append(keys, name)
+				}
+				vals[name] = val
+				changed = true
 			}
-			vals[name] = val
-			changed = true
+		}
+		if changed {
+			d.cookie = buildCookie(keys, vals)
+			d.cookieDirty = true
+			d.lastCookieChanged = true
 		}
 	}
-	if !changed {
+	if !d.cookieDirty || d.persist == nil {
 		d.mu.Unlock()
 		return
 	}
-	newCookie := buildCookie(keys, vals)
-	d.cookie = newCookie
-	d.lastCookieChanged = true
-	persist := d.persist
+	newCookie, persist := d.cookie, d.persist
 	d.mu.Unlock()
 
-	if persist != nil {
-		// 回写失败不影响本次请求：新 Cookie 已在内存生效，下次启动再从 add.Cookie 兜底。
-		_ = persist(ctx, domain.AuthCredentials{Cookie: newCookie})
-	}
+	// 写库失败时先用内存中的 Cookie，并在后续响应重试落库。
+	err := persist(ctx, domain.AuthCredentials{Cookie: newCookie})
+	d.mu.Lock()
+	d.cookieDirty = err != nil || d.cookie != newCookie
+	d.mu.Unlock()
 }
 
 func parseCookie(s string) ([]string, map[string]string) {

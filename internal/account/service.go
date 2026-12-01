@@ -34,6 +34,7 @@ type AuthCoordinator interface {
 	Unregister(accountID int64) bool
 	TriggerRecalculation(reason string)
 	RecoverAccount(ctx context.Context, accountID int64) error
+	LockCredentials(ctx context.Context, accountID int64) (context.Context, func(), error)
 }
 
 // AccountLifecycle 账号禁用时暂停、启用时恢复、删除前清理各模块关联任务与挂载。
@@ -135,10 +136,11 @@ func (s *Service) Create(ctx context.Context, in Input) (View, error) {
 	} else if taken {
 		return View{}, domain.Errorf(domain.CodeValidation, "账号名称已存在，请使用其他名称")
 	}
-	if err := s.pingDriver(ctx, in.DriverType, in.Config, false); err != nil {
+	staticConfig, authFields, err := auth.SplitConfig(in.Config)
+	if err != nil {
 		return View{}, err
 	}
-	staticConfig, authFields, err := auth.SplitConfig(in.Config)
+	authFields, err = s.pingDriver(ctx, in.DriverType, staticConfig, authFields, false)
 	if err != nil {
 		return View{}, err
 	}
@@ -166,6 +168,15 @@ func (s *Service) Create(ctx context.Context, in Input) (View, error) {
 func (s *Service) Update(ctx context.Context, id int64, in Input) (View, error) {
 	if strings.TrimSpace(in.Name) == "" {
 		return View{}, domain.Errorf(domain.CodeValidation, "name 为必填")
+	}
+	if s.auth != nil {
+		var release func()
+		var err error
+		ctx, release, err = s.auth.LockCredentials(ctx, id)
+		if err != nil {
+			return View{}, err
+		}
+		defer release()
 	}
 	existing, err := s.accounts.Get(ctx, id)
 	if err != nil {
@@ -202,10 +213,14 @@ func (s *Service) Update(ctx context.Context, id int64, in Input) (View, error) 
 	if existingAuth != nil {
 		authFields = auth.CoalesceFields(authFields, existingAuth)
 	}
-	if err := s.pingDriver(ctx, driverType, auth.ComposeConfig(staticConfig, authFields), true); err != nil {
+	authFields, err = s.pingDriver(ctx, driverType, staticConfig, authFields, true)
+	if err != nil {
 		return View{}, err
 	}
 	authChanged := auth.CredentialsChanged(existingAuth, authFields)
+	expiryChanged := existingAuth != nil &&
+		((!authFields.TokenExpires.IsZero() && !authFields.TokenExpires.Equal(existingAuth.TokenExpires)) ||
+			(!authFields.CookieExpires.IsZero() && !authFields.CookieExpires.Equal(existingAuth.CookieExpires)))
 	a := &domain.Account{
 		ID:         id,
 		Name:       in.Name,
@@ -218,7 +233,7 @@ func (s *Service) Update(ctx context.Context, id int64, in Input) (View, error) 
 	if err := s.accounts.Update(ctx, a); err != nil {
 		return View{}, err
 	}
-	if authChanged || (s.auth == nil && existingAuth != nil) {
+	if authChanged || expiryChanged || (s.auth == nil && existingAuth != nil) {
 		if err := s.upsertAuthFromFields(ctx, id, existingAuth, authFields, driverType, authChanged); err != nil {
 			return View{}, err
 		}
@@ -327,13 +342,14 @@ func (s *Service) upsertAuthFromFields(ctx context.Context, accountID int64, exi
 		st.Status = domain.AuthActive
 		st.ActiveAttempts = 0
 		st.PassiveAttempts = 0
+		st.DeniedAttempts = 0
 		st.LastError = ""
 		st.LastFailureKind = ""
 		st.NextRetryAt = time.Time{}
 	}
 	if reseedSchedule && auth.HasCredentials(st) {
-		st.TokenExpires = time.Time{}
-		st.CookieExpires = time.Time{}
+		st.TokenExpires = fields.TokenExpires
+		st.CookieExpires = fields.CookieExpires
 		st.LastRefreshAt = time.Time{}
 		auth.SeedInitialSchedule(st, driverType, time.Now())
 	}

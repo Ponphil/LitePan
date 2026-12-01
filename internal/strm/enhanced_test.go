@@ -17,11 +17,13 @@ import (
 )
 
 type enhancedTestDriver struct {
-	entries         []driver.FullListEntry
-	dirPaths        map[string]string
-	resolveErrors   map[string]error
-	resolveAttempts map[string]int
-	resolveCnt      int
+	entries          []driver.FullListEntry
+	incompleteReason string
+	dirPaths         map[string]string
+	pathsWithIDs     map[string]domain.RemoteDirPath
+	resolveErrors    map[string]error
+	resolveAttempts  map[string]int
+	resolveCnt       int
 }
 
 type standardScanTestDriver struct{ listCalls int }
@@ -44,29 +46,40 @@ func (d *enhancedTestDriver) Ping(context.Context) error { return nil }
 func (d *enhancedTestDriver) ListFiles(_ context.Context, _ string) ([]domain.FileItem, error) {
 	return nil, nil
 }
-func (d *enhancedTestDriver) ListAllFiles(_ context.Context, _ string) ([]driver.FullListEntry, error) {
-	return d.entries, nil
+func (d *enhancedTestDriver) ListAllFiles(_ context.Context, _ string) (driver.FullListResult, error) {
+	return driver.FullListResult{Entries: d.entries, IncompleteReason: d.incompleteReason}, nil
 }
-func (d *enhancedTestDriver) ResolveDirPath(_ context.Context, dirID string) (string, error) {
+func (d *enhancedTestDriver) ResolveDirPath(_ context.Context, dirID string) (domain.RemoteDirPath, error) {
 	d.resolveCnt++
 	if d.resolveAttempts == nil {
 		d.resolveAttempts = make(map[string]int)
 	}
 	d.resolveAttempts[dirID]++
 	if err := d.resolveErrors[dirID]; err != nil {
-		return "", err
+		return domain.RemoteDirPath{}, err
 	}
-	return d.dirPaths[dirID], nil
+	if path, ok := d.pathsWithIDs[dirID]; ok {
+		return path, nil
+	}
+	path := d.dirPaths[dirID]
+	parts := splitRemotePath(path)
+	ids := append([]string{"0"}, parts...)
+	if len(parts) > 0 && parts[0] == "库" {
+		ids[1] = "lib"
+	}
+	ids[len(ids)-1] = dirID
+	return domain.RemoteDirPath{Path: path, AncestorIDs: ids}, nil
 }
 
 type memDirCache struct {
-	mu   sync.Mutex
-	m    map[string]string
-	seen map[string]time.Time
+	mu        sync.Mutex
+	m         map[string]string
+	seen      map[string]time.Time
+	ancestors map[string][]string
 }
 
 func newMemDirCache() *memDirCache {
-	return &memDirCache{m: map[string]string{}, seen: map[string]time.Time{}}
+	return &memDirCache{m: map[string]string{}, seen: map[string]time.Time{}, ancestors: map[string][]string{}}
 }
 
 func (c *memDirCache) key(accountID int64, dirID string) string {
@@ -80,13 +93,14 @@ func (c *memDirCache) Get(_ context.Context, accountID int64, dirID string) (str
 	return p, ok, nil
 }
 
-func (c *memDirCache) GetBatch(_ context.Context, accountID int64, dirIDs []string) (map[string]string, error) {
+func (c *memDirCache) GetBatch(_ context.Context, accountID int64, dirIDs []string) (map[string]domain.StrmDirCacheEntry, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out := map[string]string{}
+	out := map[string]domain.StrmDirCacheEntry{}
 	for _, id := range dirIDs {
-		if p, ok := c.m[c.key(accountID, id)]; ok {
-			out[id] = p
+		key := c.key(accountID, id)
+		if p, ok := c.m[key]; ok {
+			out[id] = domain.StrmDirCacheEntry{DirID: id, DirPath: p, AncestorIDs: c.ancestors[key]}
 		}
 	}
 	return out, nil
@@ -99,6 +113,7 @@ func (c *memDirCache) UpsertBatch(_ context.Context, entries []domain.StrmDirCac
 	for _, e := range entries {
 		c.m[c.key(e.AccountID, e.DirID)] = e.DirPath
 		c.seen[c.key(e.AccountID, e.DirID)] = now
+		c.ancestors[c.key(e.AccountID, e.DirID)] = e.AncestorIDs
 	}
 	return nil
 }
@@ -182,7 +197,7 @@ func TestEnhancedScanConflictingPathSafety(t *testing.T) {
 				if err := os.WriteFile(local, []byte("existing"), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				task := &domain.StrmTask{ID: 1, AccountID: 1, ParentID: "lib", Path: "/库", ScanMode: domain.StrmScanModeIncrementalUpdate, Extensions: "mkv", OutputFolder: "任务"}
+				task := &domain.StrmTask{ID: 1, AccountID: 1, ParentID: "lib", Path: "/库", Recursive: true, ScanMode: domain.StrmScanModeIncrementalUpdate, Extensions: "mkv", OutputFolder: "任务"}
 				result, err := ScanTask(ctx, task, ScanDeps{Files: files, DirCache: cache, StrmDir: root, Settings: ScanSettings{Tool115TreeEnabled: true}, ManualCleanupConfirm: manual}, domain.StrmRunModeFull)
 				if err != nil {
 					t.Fatal(err)
@@ -206,6 +221,85 @@ func TestEnhancedScanConflictingPathSafety(t *testing.T) {
 	}
 }
 
+func TestEnhancedScanRejectsCollidingPathWithWrongAncestor(t *testing.T) {
+	root := t.TempDir()
+	old := filepath.Join(root, "任务", "保留.strm")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("https://example.test/keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache := newMemDirCache()
+	const collidingPath = "/库/动画_电影"
+	if err := cache.UpsertBatch(t.Context(), []domain.StrmDirCacheEntry{
+		{AccountID: 1, DirID: "outside", DirPath: collidingPath},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	drv := &enhancedTestDriver{
+		entries: []driver.FullListEntry{{FileID: "wrong", ParentID: "outside", Name: "其他电影.mkv"}},
+		pathsWithIDs: map[string]domain.RemoteDirPath{
+			"outside": {Path: collidingPath, AncestorIDs: []string{"0", "collection", "outside"}},
+		},
+	}
+	task := &domain.StrmTask{
+		ID: 1, AccountID: 1, ParentID: "lib", Path: "/库/动画/电影", Recursive: true,
+		ScanMode: domain.StrmScanModeFullSync, Extensions: "mkv", OutputFolder: "任务",
+	}
+	result, err := ScanTask(t.Context(), task, ScanDeps{
+		Files:    file.NewService(driverexec.New(enhancedTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil),
+		DirCache: cache, StrmDir: root, ManualCleanupConfirm: true,
+		Settings: ScanSettings{Tool115TreeEnabled: true},
+	}, domain.StrmRunModeFull)
+	if err != nil || !result.Protected || result.GeneratedCount != 0 || drv.resolveCnt != 1 {
+		t.Fatalf("扫描结果=%+v，目录反查=%d，错误=%v", result, drv.resolveCnt, err)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("路径冲突时应保留原 STRM：%v", err)
+	}
+}
+
+func TestEnhancedIncompleteInventoryOnlyAddsMissingSTRM(t *testing.T) {
+	root := t.TempDir()
+	local := filepath.Join(root, "任务")
+	if err := os.MkdirAll(local, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := ownedTestSTRM("old.mkv")
+	for _, name := range []string{"keep.strm", "stale.strm"} {
+		if err := os.WriteFile(filepath.Join(local, name), old, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drv := &enhancedTestDriver{
+		entries: []driver.FullListEntry{
+			{FileID: "changed", ParentID: "lib", Name: "keep.mkv"},
+			{FileID: "new", ParentID: "lib", Name: "new.mkv"},
+		},
+		dirPaths:         map[string]string{"lib": "/库"},
+		incompleteReason: "清单总数发生变化",
+	}
+	task := &domain.StrmTask{
+		ID: 1, AccountID: 1, ParentID: "lib", Path: "/库", Recursive: true,
+		ScanMode: domain.StrmScanModeFullSync, Extensions: "mkv", OutputFolder: "任务",
+	}
+	deps := ScanDeps{
+		Files:    file.NewService(driverexec.New(enhancedTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil),
+		DirCache: newMemDirCache(), StrmDir: root, Token: scannerTestToken,
+		Settings: ScanSettings{Tool115TreeEnabled: true},
+	}
+	got, err := ScanTask(t.Context(), task, deps, domain.StrmRunModeFull)
+	if err != nil || !got.Protected || got.ProtectReason != drv.incompleteReason || got.GeneratedCount != 1 || got.UpdatedCount != 0 || got.RemovedCount != 0 {
+		t.Fatalf("清单异常仅应补缺，即使手动执行也应保护：%+v, %v", got, err)
+	}
+	for _, name := range []string{"keep.strm", "stale.strm"} {
+		if data, err := os.ReadFile(filepath.Join(local, name)); err != nil || string(data) != string(old) {
+			t.Fatalf("原文件 %s 应完整保留：%v", name, err)
+		}
+	}
+}
+
 func TestEnhancedScanGeneratesStrmAndCachesDirPaths(t *testing.T) {
 	root := t.TempDir()
 	drv := &enhancedTestDriver{
@@ -225,8 +319,8 @@ func TestEnhancedScanGeneratesStrmAndCachesDirPaths(t *testing.T) {
 		ID:           1,
 		AccountID:    1,
 		ParentID:     "lib",
-		Path:         "/库",
 		Recursive:    true,
+		Path:         "/库",
 		ScanMode:     domain.StrmScanModeIncrementalUpdate,
 		Extensions:   "mkv",
 		OutputFolder: "任务",
@@ -290,6 +384,7 @@ func TestEnhancedScanRespectsExcludedDirectoryKeywords(t *testing.T) {
 		ID:                 8,
 		AccountID:          1,
 		ParentID:           "lib",
+		Recursive:          true,
 		Path:               "/库",
 		ScanMode:           domain.StrmScanModeIncrementalUpdate,
 		Extensions:         "mkv",
@@ -329,6 +424,7 @@ func TestEnhancedScanRespectsTaskRootPrefix(t *testing.T) {
 		ID:           2,
 		AccountID:    1,
 		ParentID:     "lib",
+		Recursive:    true,
 		Path:         "/库",
 		ScanMode:     domain.StrmScanModeIncrementalUpdate,
 		Extensions:   "mkv",
@@ -356,6 +452,7 @@ func TestEnhancedScanDisabledForBranchTaskAutoRun(t *testing.T) {
 		ID:                 3,
 		AccountID:          1,
 		ParentID:           "lib",
+		Recursive:          true,
 		Path:               "/库",
 		BranchCheckEnabled: true,
 		ScanMode:           domain.StrmScanModeIncrementalUpdate,
@@ -384,6 +481,7 @@ func TestEnhancedScanFallsBackWhenDriverLacksCapability(t *testing.T) {
 		ID:           4,
 		AccountID:    1,
 		ParentID:     "lib",
+		Recursive:    true,
 		Path:         "/库",
 		Extensions:   "mkv",
 		OutputFolder: "任务",
@@ -414,6 +512,7 @@ func TestEnhancedScanUsedForBranchTaskFullRun(t *testing.T) {
 		ID:                 5,
 		AccountID:          1,
 		ParentID:           "lib",
+		Recursive:          true,
 		Path:               "/库",
 		BranchCheckEnabled: true,
 		ScanMode:           domain.StrmScanModeIncrementalUpdate,
@@ -456,6 +555,7 @@ func TestEnhancedScanPrunesDeletedDirCacheWithinTaskRoot(t *testing.T) {
 		ID:           5,
 		AccountID:    1,
 		ParentID:     "lib",
+		Recursive:    true,
 		Path:         "/库",
 		ScanMode:     domain.StrmScanModeIncrementalUpdate,
 		Extensions:   "mkv",
@@ -499,6 +599,7 @@ func TestEnhancedScanSkipsPruneWhenEmptyList(t *testing.T) {
 		ID:           6,
 		AccountID:    1,
 		ParentID:     "lib",
+		Recursive:    true,
 		Path:         "/库",
 		ScanMode:     domain.StrmScanModeIncrementalUpdate,
 		Extensions:   "mkv",
@@ -554,6 +655,7 @@ func TestEnhancedScanSkipsMissingDirectoryAndBlocksCleanup(t *testing.T) {
 		Name:         "115 容错测试",
 		AccountID:    1,
 		ParentID:     "lib",
+		Recursive:    true,
 		Path:         "/库",
 		ScanMode:     domain.StrmScanModeIncrementalUpdate,
 		Extensions:   "mkv",
@@ -608,7 +710,7 @@ func TestEnhancedScanPersistsResolvedMappingsBeforeFatalError(t *testing.T) {
 	}
 	files := file.NewService(driverexec.New(enhancedTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
 	cache := newMemDirCache()
-	_, _, err := resolveDirPaths(context.Background(), ScanDeps{Files: files, DirCache: cache}, 1, describeEnhancedDirs(drv.entries))
+	_, _, err := resolveDirPaths(context.Background(), ScanDeps{Files: files, DirCache: cache}, 1, "lib", describeEnhancedDirs(drv.entries))
 	if err == nil {
 		t.Fatal("非目录不存在错误应中断本次扫描")
 	}
@@ -641,6 +743,9 @@ func enhancedSlashScan(t *testing.T, taskPath, dirPath, seedRel string) (string,
 	drv := &enhancedTestDriver{
 		entries:  []driver.FullListEntry{{FileID: "f1", ParentID: "d1", Name: "影片.mkv", Size: 1024}},
 		dirPaths: map[string]string{"d1": dirPath},
+	}
+	if taskPath == "/库/abc/def/ghi" {
+		drv.pathsWithIDs = map[string]domain.RemoteDirPath{"d1": {Path: dirPath, AncestorIDs: []string{"0", "collection", "lib", "d1"}}}
 	}
 	files := file.NewService(driverexec.New(enhancedTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
 	task := &domain.StrmTask{

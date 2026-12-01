@@ -35,6 +35,7 @@ import type { ActiveFilePreview, FilePreviewKind } from "./filePreview";
 import FolderPickerModal from "./FolderPickerModal.vue";
 import NameAlignModal from "./NameAlignModal.vue";
 import AppModal from "@/components/base/AppModal.vue";
+import AppPlainModal from "@/components/base/AppPlainModal.vue";
 import AppInput from "@/components/base/AppInput.vue";
 import TaskPanel from "@/components/upload/TaskPanel.vue";
 import OfflineDownloadModal from "./OfflineDownloadModal.vue";
@@ -84,6 +85,27 @@ const favoriteRenameTargetId = ref("");
 const browserBootstrapping = ref(true);
 const browserContextReady = ref(false);
 const favoritesTransitionReady = ref(false);
+const mobileQuery = window.matchMedia("(max-width: 768px)");
+const isMobile = ref(mobileQuery.matches);
+const mobileFavoritesOpen = ref(false);
+
+function updateMobileLayout(event: MediaQueryListEvent) {
+  isMobile.value = event.matches;
+  mobileFavoritesOpen.value = false;
+}
+
+function toggleFavorites() {
+  if (isMobile.value) {
+    mobileFavoritesOpen.value = !mobileFavoritesOpen.value;
+    return;
+  }
+  void store.toggleFavoritesOpen();
+}
+
+function openFavorite(item: BrowserFavoriteItem) {
+  mobileFavoritesOpen.value = false;
+  void store.openFavorite(item);
+}
 const nameAlignOpen = ref(false);
 const nameAlignLoading = ref(false);
 const nameAlignApplying = ref(false);
@@ -274,7 +296,7 @@ const transferTaskCount = computed(() => {
     offline.failedTasks.value.length
   );
 });
-const showFavorites = computed(() => isAdmin.value && favoritesOpen.value);
+const showFavorites = computed(() => isAdmin.value && !isMobile.value && favoritesOpen.value);
 const currentCrumbIds = computed(() => breadcrumb.value.map((item) => item.id));
 const currentFolderFavorited = computed(() =>
   favorites.value.some((item) => item.id === currentParentId.value) && currentParentId.value !== "",
@@ -908,6 +930,7 @@ watch([currentAccountId, breadcrumb], () => {
 }, { deep: true });
 
 watch([currentAccountId, isAdmin], ([, admin]) => {
+  mobileFavoritesOpen.value = false;
   void offline.loadCapability(admin ? currentAccountId.value : null);
   void loadShareCapability(admin ? currentAccountId.value : null);
 }, { immediate: true });
@@ -930,6 +953,7 @@ watch(browseAccessMode, async (mode, prevMode) => {
 });
 
 onMounted(async () => {
+  mobileQuery.addEventListener("change", updateMobileLayout);
   // 守卫进入首页时已拉取过认证状态，有缓存则跳过，避免重复的 /auth/status 往返。
   if (!auth.loaded) await auth.load();
   // 公共系统配置只影响账号切换 UI 与 STRM 提示，不在文件首屏关键路径上，后台并行拉取。
@@ -963,6 +987,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  mobileQuery.removeEventListener("change", updateMobileLayout);
   stopDragUnlock();
   clearNameAlignApplyProgress();
   uploadApi.cleanupUploadTasks();
@@ -1017,6 +1042,12 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
       <BreadcrumbNav :items="breadcrumb" @navigate="store.goTo" />
     </div>
 
+    <div v-if="isMobile && showBrowserFrame && breadcrumb.length > 1" class="browser__mobile-back">
+      <button type="button" :disabled="loading" @click="store.goTo(breadcrumb.length - 2)">
+        <span aria-hidden="true">‹</span> 返回上一级
+      </button>
+    </div>
+
     <div v-if="!browserBootstrapping && !accounts.length && !loading" class="browser__empty">
       还没有可用账号，请到
       <RouterLink to="/admin" class="browser__link">管理后台</RouterLink>
@@ -1039,7 +1070,7 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
         :upload-task-success="uploadTaskSuccess"
         :upload-task-label="transferTaskText"
         :upload-task-count="transferTaskCount"
-        :favorites-open="favoritesOpen"
+        :favorites-open="isMobile ? mobileFavoritesOpen : favoritesOpen"
         :offline-download-supported="offline.capability.value?.supported"
         :compact-home="compactHomeEnabled"
         @refresh="store.refreshFiles"
@@ -1049,7 +1080,7 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
         @upload-folder="uploadEntry.handleUploadFolder"
         @offline-download="offline.openModal"
         @open-upload-tasks="openTaskPanel"
-        @toggle-favorites="store.toggleFavoritesOpen"
+        @toggle-favorites="toggleFavorites"
       >
         <template #navigation>
           <AccountSelector
@@ -1096,8 +1127,13 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
           'browser__content--favorites-transition-ready': favoritesTransitionReady,
         }"
       >
-        <div v-if="isAdmin" class="browser__favorites-slot">
-          <div class="browser__favorites-panel" :class="{ 'is-open': showFavorites }">
+        <div v-if="isAdmin" :class="{ 'browser__favorites-slot': !isMobile }">
+          <component
+            :is="isMobile ? AppPlainModal : 'div'"
+            v-bind="isMobile ? { open: mobileFavoritesOpen, title: '收藏夹', size: 'sm', bodyFlush: true } : {}"
+            :class="isMobile ? undefined : ['browser__favorites-panel', { 'is-open': showFavorites }]"
+            @close="mobileFavoritesOpen = false"
+          >
             <FavoritesSidebar
               :items="favorites"
               :current-crumb-ids="currentCrumbIds"
@@ -1106,7 +1142,7 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
               :active-drop-target-id="dragMove.targetId"
               :can-drop-on-favorite="canDropOnFavorite"
               @add-current="openFavoriteNameModal"
-              @open="store.openFavorite"
+              @open="openFavorite"
               @rename="openFavoriteRenameModal"
               @remove="store.removeFavorite"
               @move="store.moveFavorite"
@@ -1114,7 +1150,7 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
               @drag-leave="handleFavoriteDragLeave"
               @drop="handleFavoriteDrop"
             />
-          </div>
+          </component>
         </div>
 
         <div class="browser__main">
@@ -1371,8 +1407,7 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
   min-width: 0;
 }
 
-/* 桌面端长列表：收藏夹侧栏粘性停靠，拖拽/滚动浏览时目标始终可见。
-   窄屏（<768px）收藏夹退化为顶部横栏，不做粘性，保持原行为。 */
+/* 桌面端长列表滚动时保持收藏夹可见。 */
 @media (min-width: 769px) {
   .browser__content--with-favorites .browser__favorites-slot {
     /* clip 不创建滚动容器，sticky 才能相对视口生效；裁剪表现与 hidden 一致。 */
@@ -1487,38 +1522,24 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
     min-width: 0;
   }
 
-  .browser__content--with-favorites {
-    grid-template-columns: 1fr;
-  }
+}
 
-  .browser__content--with-favorites .browser__favorites-slot {
-    border-right: none;
-  }
+.browser__mobile-back {
+  position: sticky;
+  top: var(--header-height);
+  z-index: 5;
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  padding-inline: 12px;
+}
 
-  .browser__favorites-slot {
-    max-height: 0;
-    opacity: 0;
-  }
-
-  .browser__content--favorites-transition-ready .browser__favorites-slot {
-    transition:
-      max-height 0.22s ease,
-      opacity 0.18s ease;
-  }
-
-  .browser__content--with-favorites .browser__favorites-slot {
-    max-height: 360px;
-    opacity: 1;
-  }
-
-  .browser__favorites-panel {
-    width: 100%;
-    transform: translateY(-8px);
-  }
-
-  .browser__favorites-panel.is-open {
-    transform: translateY(0);
-  }
+.browser__mobile-back button {
+  min-height: 44px;
+  padding-inline: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--brand);
+  font: inherit;
 }
 
 .strm-prompt-bar {

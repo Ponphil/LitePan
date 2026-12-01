@@ -28,6 +28,7 @@ func TestCloud189RefreshResponseAndCooldown(t *testing.T) {
 	}{
 		{"无状态码正常返回", 200, `{"accessToken":"mock-new-access","refreshToken":"mock-new-refresh"}`, ""},
 		{"数字成功码", 200, `{"res_code":0,"access_token":"mock-new-access"}`, ""},
+		{"官方短期过期时间", 200, `{"res_code":0,"access_token":"mock-new-access","expires_in":3600}`, ""},
 		{"字符串成功码", 200, `{"res_code":"0","accessToken":"mock-new-access"}`, ""},
 		{"只有error字段", 200, `{"error":"invalid_grant","error_description":"mock-secret-echo"}`, domain.CodeAuthExpired},
 		{"HTTP400失效", 400, `{"error":"invalid_token"}`, domain.CodeAuthExpired},
@@ -63,7 +64,7 @@ func TestCloud189RefreshResponseAndCooldown(t *testing.T) {
 					_, _ = io.WriteString(w, tc.body)
 				case "/getSessionForPC.action":
 					sessions.Add(1)
-					_, _ = io.WriteString(w, `{"res_code":0,"sessionKey":"mock-session","sessionSecret":"mock-session-secret"}`)
+					_, _ = io.WriteString(w, `{"res_code":0,"sessionKey":"mock-session","sessionSecret":"mock-session-secret","refreshToken":"session-rotated"}`)
 				default:
 					t.Errorf("意外请求路径：%s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
@@ -123,13 +124,26 @@ func TestCloud189RefreshResponseAndCooldown(t *testing.T) {
 				t.Fatalf("刷新未被合并/冷却：%d", refreshes.Load())
 			}
 			if tc.code == "" {
-				if st.Status != domain.AuthActive || st.AccessToken != "mock-new-access" || sessions.Load() != 1 {
+				if st.Status != domain.AuthActive || st.AccessToken != "mock-new-access" || st.RefreshToken != "session-rotated" || sessions.Load() != 1 {
 					t.Fatalf("正常响应处理错误：%+v", st)
+				}
+				if tc.name == "官方短期过期时间" {
+					if ttl := st.TokenExpires.Sub(now); ttl < time.Hour || ttl > time.Hour+time.Minute {
+						t.Fatalf("官方时长被覆盖：%v", ttl)
+					}
+					if next := svc.calcNextCheck(ctx, 1, now, false); next.Before(now.Add(25*time.Minute)) || next.After(now.Add(35*time.Minute)) {
+						t.Fatalf("短期凭据应在有效期内提前刷新：%v", next)
+					}
 				}
 			} else {
 				wantState, delay := domain.AuthCooldown, time.Minute
-				if tc.code == domain.CodeAuthExpired {
+				switch tc.code {
+				case domain.CodeAuthExpired:
 					wantState, delay = domain.AuthTokenExpired, 24*time.Hour
+				case domain.CodeRateLimited:
+					delay = rateLimitedCooldown
+				case domain.CodePermissionDenied:
+					delay = upstreamDeniedCooldown
 				}
 				if st.Status != wantState || st.NextRetryAt.Sub(now) != delay || st.RefreshToken != "mock-refresh" || sessions.Load() != 0 {
 					t.Fatalf("错误响应未正确冷却或覆盖了凭据：%+v", st)
@@ -151,6 +165,7 @@ func TestCloud189InitSessionFailureTriggersTokenRefreshOnlyOnAuthExpiry(t *testi
 		{"503会话错误不换Token", http.StatusServiceUnavailable, 0, 1, false},
 		{"401会话失效换一次Token", http.StatusUnauthorized, 1, 2, true},
 		{"400会话失效换一次Token", http.StatusBadRequest, 1, 2, true},
+		{"HTTP200业务层会话失效换一次Token", http.StatusOK, 1, 2, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var refreshes, sessions atomic.Int32
@@ -166,7 +181,11 @@ func TestCloud189InitSessionFailureTriggersTokenRefreshOnlyOnAuthExpiry(t *testi
 					n := sessions.Add(1)
 					hits = append(hits, fmt.Sprintf("session#%d", n))
 					// 仅首次按场景返回错误；换 Token 后的会话请求应成功。
-					if n == 1 && tc.sessionStatus != http.StatusOK {
+					if n == 1 {
+						if tc.sessionStatus == http.StatusOK {
+							_, _ = io.WriteString(w, `{"res_code":"UserInvalidOpenToken","res_message":"会话不可用"}`)
+							return
+						}
 						w.WriteHeader(tc.sessionStatus)
 						_, _ = io.WriteString(w, `{"errorCode":"UserInvalidOpenToken","errorMsg":"unifyAccountInfo is null"}`)
 						return
@@ -210,6 +229,97 @@ func TestCloud189InitSessionFailureTriggersTokenRefreshOnlyOnAuthExpiry(t *testi
 				t.Fatalf("会话请求次数=%d，期望 %d", got, tc.wantSessions)
 			}
 		})
+	}
+}
+
+type cloud189TestAuthRepo struct {
+	*fakeAuthRepo
+	failSessionSave bool
+}
+
+func (r *cloud189TestAuthRepo) Upsert(ctx context.Context, st *domain.AuthState) error {
+	if r.failSessionSave && st.AccessToken == "new-access" && st.RefreshToken == "session-refresh" {
+		r.failSessionSave = false
+		return fmt.Errorf("模拟写入会话轮换令牌失败")
+	}
+	return r.fakeAuthRepo.Upsert(ctx, st)
+}
+
+func TestCloud189RecoversSessionWithoutRotatingAgain(t *testing.T) {
+	var refreshes, sessions atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/oauth2/refreshToken.do":
+			refreshes.Add(1)
+			_, _ = io.WriteString(w, `{"accessToken":"new-access","refreshToken":"new-refresh","expires_in":7200}`)
+		case "/getSessionForPC.action":
+			n := sessions.Add(1)
+			if n == 2 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			if n > 1 && r.URL.Query().Get("accessToken") != "new-access" {
+				t.Error("恢复会话使用了旧令牌")
+			}
+			_, _ = io.WriteString(w, `{"res_code":0,"sessionKey":"session","sessionSecret":"secret","refreshToken":"session-refresh"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	original := http.DefaultTransport
+	transport := original.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.TLSClientConfig = server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	transport.TLSClientConfig.ServerName = "example.com"
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr != "open.e.189.cn:443" && addr != "api.cloud.189.cn:443" {
+			return nil, fmt.Errorf("禁止访问地址 %s", addr)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	}
+	http.DefaultTransport = transport
+	defer func() { http.DefaultTransport = original; transport.CloseIdleConnections() }()
+
+	ctx := t.Context()
+	now := time.Now()
+	accounts := &fakeAccountRepo{accounts: map[int64]*domain.Account{1: {ID: 1, DriverType: "189_cloud", IsActive: true}}}
+	repo := &cloud189TestAuthRepo{failSessionSave: true, fakeAuthRepo: &fakeAuthRepo{states: map[int64]*domain.AuthState{1: {AccountID: 1, Status: domain.AuthActive,
+		AccessToken: "old-access", RefreshToken: "old-refresh", TokenExpires: now.Add(time.Hour)}}}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mgr := driver.NewManager(accounts, repo, nil, log)
+	defer mgr.Close(ctx)
+	svc := NewService(Options{Accounts: accounts, AuthStates: repo, Drivers: mgr, Log: log, Now: func() time.Time { return now }})
+	if _, err := mgr.Get(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if outcome, err := svc.Refresh(ctx, 1, driver.CallerActive); outcome != driver.RefreshRetryable || err == nil {
+		t.Fatalf("会话故障应可重试：%v %v", outcome, err)
+	}
+	failed, err := repo.Get(ctx, 1)
+	if err != nil || failed.AccessToken != "new-access" || failed.Status != domain.AuthCooldown {
+		t.Fatalf("新凭据未保留：%+v %v", failed, err)
+	}
+	now = failed.NextRetryAt.Add(time.Second)
+	if outcome, err := svc.Refresh(ctx, 1, driver.CallerActive); outcome != driver.RefreshRetryable || err == nil {
+		t.Fatalf("会话换发的令牌写库失败应可重试：%v %v", outcome, err)
+	}
+	failed, err = repo.Get(ctx, 1)
+	if err != nil || failed.RefreshToken != "new-refresh" || failed.Status != domain.AuthCooldown {
+		t.Fatalf("应保留已落库的凭据与冷却状态：%+v %v", failed, err)
+	}
+	now = failed.NextRetryAt.Add(time.Second)
+	if outcome, err := svc.Refresh(ctx, 1, driver.CallerActive); outcome != driver.RefreshSuccess || err != nil {
+		t.Fatalf("会话恢复失败：%v %v", outcome, err)
+	}
+	mgr.Drop(ctx, 1)
+	if _, err := mgr.Get(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := repo.Get(ctx, 1)
+	if err != nil || recovered.Status != domain.AuthActive || recovered.RefreshToken != "session-refresh" ||
+		!recovered.TokenExpires.Equal(failed.TokenExpires) || refreshes.Load() != 1 || sessions.Load() != 5 {
+		t.Fatalf("恢复过程重复换签或未保存会话轮换：%+v refreshes=%d sessions=%d err=%v", recovered, refreshes.Load(), sessions.Load(), err)
 	}
 }
 

@@ -191,20 +191,27 @@ func (m *Manager) persistAuth(ctx context.Context, accountID int64, creds domain
 	if m.authStates == nil {
 		return nil
 	}
+	// 网盘可能已经使旧令牌失效，即使发起请求的客户端取消也要尝试保存。
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
 	var existing *domain.AuthState
-	got, err := m.authStates.Get(ctx, accountID)
+	got, err := m.authStates.Get(writeCtx, accountID)
 	if err == nil {
 		existing = got
 	} else if ae, ok := domain.AsAppError(err); !ok || ae.Code != domain.CodeNotFound {
 		return err
 	}
 	st := domain.MergeAuthCredentials(existing, creds)
+	if creds.AccessToken != "" {
+		// 未提供新 Token 的到期时间时，不沿用旧 Token 的时间。
+		st.TokenExpires = creds.TokenExpires
+	}
 	st.AccountID = accountID
-	if err := m.authStates.Upsert(ctx, st); err != nil {
+	if err := m.authStates.Upsert(writeCtx, st); err != nil {
 		return err
 	}
-	if m.onAuthPersist != nil {
-		m.onAuthPersist(ctx, accountID)
+	if m.onAuthPersist != nil && (creds.AccessToken != "" || creds.Cookie != "") {
+		m.onAuthPersist(writeCtx, accountID)
 	}
 	return nil
 }

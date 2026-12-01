@@ -585,7 +585,12 @@ func TestNativeWatcherAddsSubtreeAndQueuesDirectoryDeletion(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- s.watch(ctx) }()
-	defer func() { cancel(); <-done }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("文件监控退出失败：%v", err)
+		}
+	}()
 	wait := func(check func() bool) {
 		t.Helper()
 		deadline := time.Now().Add(3 * time.Second)

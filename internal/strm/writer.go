@@ -97,7 +97,7 @@ func isISOFileName(fileName string) bool {
 	return strings.EqualFold(filepath.Ext(strings.TrimSpace(fileName)), ".iso")
 }
 
-func MigrateLegacyISOStrmFile(root, outputFolder string, relDirs []string, fileName, fileID string, isoFilenameEnabled bool) (bool, error) {
+func MigrateLegacyISOStrmFile(root, outputFolder string, relDirs []string, fileName, fileID string, isoFilenameEnabled bool, owns func(string) bool) (bool, error) {
 	if !isoFilenameEnabled || !isISOFileName(fileName) {
 		return false, nil
 	}
@@ -111,6 +111,9 @@ func MigrateLegacyISOStrmFile(root, outputFolder string, relDirs []string, fileN
 	if pathHasOversizedComponent(legacyPath) || pathHasOversizedComponent(currentPath) {
 		return false, nil
 	}
+	if !owns(legacyPath) {
+		return false, nil
+	}
 	content, err := os.ReadFile(legacyPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -118,10 +121,13 @@ func MigrateLegacyISOStrmFile(root, outputFolder string, relDirs []string, fileN
 		}
 		return false, err
 	}
-	if !strmContentReferencesFile(string(content), fileID) {
+	if ref, ok := ParsePlayReference(string(content)); !ok || ref.FileID != fileID {
 		return false, nil
 	}
-	if _, err := os.Stat(currentPath); err == nil {
+	if _, err := os.Lstat(currentPath); err == nil {
+		if !owns(currentPath) {
+			return false, nil
+		}
 		return true, os.Remove(legacyPath)
 	} else if !os.IsNotExist(err) {
 		return false, err
@@ -133,14 +139,6 @@ func MigrateLegacyISOStrmFile(root, outputFolder string, relDirs []string, fileN
 		return false, err
 	}
 	return true, nil
-}
-
-func strmContentReferencesFile(content, fileID string) bool {
-	fileID = strings.TrimSpace(fileID)
-	if fileID == "" {
-		return false
-	}
-	return strings.Contains(content, "/"+EncodeFileKey(fileID)+"/t/")
 }
 
 func TaskOutputDir(strmDir, outputFolder string) string {

@@ -18,6 +18,7 @@ type nodeInfo struct {
 	mode os.FileMode
 	dir  bool
 	mod  time.Time
+	etag string
 }
 
 func (n *nodeInfo) Name() string       { return n.name }
@@ -26,6 +27,13 @@ func (n *nodeInfo) Mode() os.FileMode  { return n.mode }
 func (n *nodeInfo) ModTime() time.Time { return n.mod }
 func (n *nodeInfo) IsDir() bool        { return n.dir }
 func (n *nodeInfo) Sys() any           { return nil }
+
+func (n *nodeInfo) ETag(context.Context) (string, error) {
+	if n.dir || n.etag == "" {
+		return "", webdav.ErrNotImplemented
+	}
+	return n.etag, nil
+}
 
 func (n *nodeInfo) ContentType(ctx context.Context) (string, error) {
 	if n.dir {
@@ -51,7 +59,7 @@ func fileInfoFromNode(node *Node) *nodeInfo {
 	if mod.IsZero() {
 		mod = time.Now().UTC()
 	}
-	return &nodeInfo{name: name, size: node.Item.Size, mode: mode, dir: dir, mod: mod}
+	return &nodeInfo{name: name, size: node.Item.Size, mode: mode, dir: dir, mod: mod, etag: stableFileETag(node.Item)}
 }
 
 func itemInfo(it domain.FileItem) *nodeInfo {
@@ -63,5 +71,5 @@ func itemInfo(it domain.FileItem) *nodeInfo {
 	if mod.IsZero() {
 		mod = time.Now().UTC()
 	}
-	return &nodeInfo{name: it.Name, size: it.Size, mode: mode, dir: it.IsDir, mod: mod}
+	return &nodeInfo{name: it.Name, size: it.Size, mode: mode, dir: it.IsDir, mod: mod, etag: stableFileETag(it)}
 }

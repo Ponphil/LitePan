@@ -45,6 +45,7 @@ type AuthState struct {
 	CookieExpires   time.Time
 	ActiveAttempts  int
 	PassiveAttempts int
+	DeniedAttempts  int
 	LastError       string
 	LastFailureKind AuthFailureKind
 	NextRetryAt     time.Time

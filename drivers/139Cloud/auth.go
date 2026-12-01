@@ -70,6 +70,14 @@ func (d *Driver) RefreshAuth(ctx context.Context, _ driver.RefreshCaller) (drive
 	return driver.RefreshRetryable, err
 }
 
+func (d *Driver) AccessTokenExpiry(token string) time.Time {
+	info, err := parseAuthorization(token)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ExpiresAt
+}
+
 func (d *Driver) doRefresh(ctx context.Context) (string, error) {
 	return d.refreshAuthorization(ctx, false)
 }
@@ -110,6 +118,9 @@ func (d *Driver) exchangeAuthorization(ctx context.Context, force bool) (string,
 		if response.StatusCode == http.StatusUnauthorized {
 			code = domain.CodeAuthExpired
 		}
+		if response.StatusCode == http.StatusForbidden {
+			code = domain.CodePermissionDenied
+		}
 		if response.StatusCode == http.StatusTooManyRequests {
 			code = domain.CodeRateLimited
 		}
@@ -120,11 +131,15 @@ func (d *Driver) exchangeAuthorization(ctx context.Context, force bool) (string,
 		return "", domain.Wrap(domain.CodeDriverError, err)
 	}
 	if strings.TrimSpace(refreshed.Return) != "0" {
-		message := strings.TrimSpace(refreshed.Desc)
-		if message == "" {
-			message = "移动云盘令牌刷新失败"
+		message := strings.ToLower(strings.TrimSpace(refreshed.Desc))
+		switch {
+		case strings.Contains(message, "too many requests"), strings.Contains(message, "请求过于频繁"), strings.Contains(message, "限流"):
+			return "", domain.Errorf(domain.CodeRateLimited, "移动云盘认证请求过于频繁")
+		case strings.Contains(message, "token does not exist"), strings.Contains(message, "token expired"), strings.Contains(message, "invalid token"), strings.Contains(message, "令牌已失效"), strings.Contains(message, "令牌已过期"):
+			return "", domain.Errorf(domain.CodeAuthExpired, "移动云盘令牌不存在或已过期")
+		default:
+			return "", domain.Errorf(domain.CodeDriverError, "移动云盘续期接口返回未知业务错误")
 		}
-		return "", domain.Errorf(domain.CodeAuthExpired, "%s", message)
 	}
 	newToken := strings.TrimSpace(refreshed.Token)
 	if newToken == "" {

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -25,24 +26,28 @@ func (r *strmDirCacheRepo) Get(ctx context.Context, accountID int64, dirID strin
 	return path, true, nil
 }
 
-func (r *strmDirCacheRepo) GetBatch(ctx context.Context, accountID int64, dirIDs []string) (map[string]string, error) {
-	out := make(map[string]string)
+func (r *strmDirCacheRepo) GetBatch(ctx context.Context, accountID int64, dirIDs []string) (map[string]domain.StrmDirCacheEntry, error) {
+	out := make(map[string]domain.StrmDirCacheEntry)
 	if len(dirIDs) == 0 {
 		return out, nil
 	}
 	rows, err := r.db.read.QueryContext(ctx,
-		`SELECT dir_id, dir_path FROM strm_remote_dir_cache WHERE account_id=? AND dir_id IN (`+placeholders(len(dirIDs))+`)`,
+		`SELECT dir_id, dir_path, ancestor_ids FROM strm_remote_dir_cache WHERE account_id=? AND dir_id IN (`+placeholders(len(dirIDs))+`)`,
 		append([]any{accountID}, stringsToAny(dirIDs)...)...)
 	if err != nil {
 		return nil, wrapDB(err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, path string
-		if err := rows.Scan(&id, &path); err != nil {
+		entry := domain.StrmDirCacheEntry{AccountID: accountID}
+		var ancestors string
+		if err := rows.Scan(&entry.DirID, &entry.DirPath, &ancestors); err != nil {
 			return nil, wrapDB(err)
 		}
-		out[id] = path
+		if err := json.Unmarshal([]byte(ancestors), &entry.AncestorIDs); err != nil {
+			entry.AncestorIDs = nil
+		}
+		out[entry.DirID] = entry
 	}
 	return out, wrapDB(rows.Err())
 }
@@ -57,16 +62,20 @@ func (r *strmDirCacheRepo) UpsertBatch(ctx context.Context, entries []domain.Str
 	}
 	defer func() { _ = tx.Rollback() }()
 	stmt, err := tx.PrepareContext(ctx,
-		`INSERT INTO strm_remote_dir_cache (account_id, dir_id, dir_path, last_seen_at)
-		 VALUES (?,?,?,?)
+		`INSERT INTO strm_remote_dir_cache (account_id, dir_id, dir_path, last_seen_at, ancestor_ids)
+		 VALUES (?,?,?,?,?)
 		 ON CONFLICT(account_id, dir_id) DO UPDATE SET
-		   dir_path=excluded.dir_path, last_seen_at=excluded.last_seen_at`)
+		   dir_path=excluded.dir_path, last_seen_at=excluded.last_seen_at, ancestor_ids=excluded.ancestor_ids`)
 	if err != nil {
 		return wrapDB(err)
 	}
 	defer stmt.Close()
 	for _, e := range entries {
-		if _, err := stmt.ExecContext(ctx, e.AccountID, e.DirID, e.DirPath, e.LastSeenAt.Unix()); err != nil {
+		ancestors, err := json.Marshal(e.AncestorIDs)
+		if err != nil {
+			return wrapDB(err)
+		}
+		if _, err := stmt.ExecContext(ctx, e.AccountID, e.DirID, e.DirPath, e.LastSeenAt.Unix(), string(ancestors)); err != nil {
 			return wrapDB(err)
 		}
 	}

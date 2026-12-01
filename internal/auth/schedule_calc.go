@@ -82,6 +82,14 @@ func (s *Service) refreshSchedule(ctx context.Context, accountID int64, now time
 		return plan
 	}
 	plan.status = st.Status
+	if reader, ok := drv.(driver.AccessTokenExpiryReader); ok {
+		if expires := reader.AccessTokenExpiry(st.AccessToken); !expires.IsZero() {
+			// 兼容曾被估算周期覆盖的历史记录。
+			current := *st
+			current.TokenExpires = expires
+			st = &current
+		}
+	}
 	plan.next = nextCheck(drv.Config(), st, now, firstBoot)
 	return plan
 }
@@ -106,6 +114,9 @@ func nextCheck(cfg driver.Config, st *domain.AuthState, now time.Time, firstBoot
 			advance = time.Hour
 		}
 		if !st.TokenExpires.IsZero() {
+			if ttl := st.TokenExpires.Sub(st.LastRefreshAt); !st.LastRefreshAt.IsZero() && ttl > 0 {
+				advance = min(advance, ttl/2)
+			}
 			return st.TokenExpires.Add(-advance)
 		}
 		life := cfg.TokenLifetime

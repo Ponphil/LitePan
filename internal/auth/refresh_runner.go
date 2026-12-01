@@ -100,18 +100,18 @@ func (s *Service) applyAccountSchedule(ctx context.Context, accountID int64, st 
 	if s.accounts != nil {
 		if acc, aerr := s.accounts.Get(ctx, accountID); aerr == nil && acc != nil {
 			if drv, ok := driver.New(acc.DriverType); ok {
-				s.applyTokenSchedule(drv, st)
+				s.applyTokenSchedule(drv, st, true)
 			}
 		}
 	}
 }
 
-func (s *Service) applyTokenSchedule(drv driver.Driver, st *domain.AuthState) {
+func (s *Service) applyTokenSchedule(drv driver.Driver, st *domain.AuthState, persisted bool) {
 	cfg := drv.Config()
 	now := s.now()
 	switch cfg.AuthType {
 	case driver.AuthToken:
-		if cfg.TokenLifetime > 0 {
+		if cfg.TokenLifetime > 0 && (!persisted || st.TokenExpires.IsZero()) {
 			st.TokenExpires = now.Add(cfg.TokenLifetime)
 		}
 	case driver.AuthCookie:

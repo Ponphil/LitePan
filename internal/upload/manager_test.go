@@ -1249,7 +1249,7 @@ func TestCrossTransferDownloadRecoversFromInvalidResumeResponse(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			drv := &rangeDownloadDriver{serverURL: server.URL, size: 6}
+			drv := &rangeDownloadDriver{serverURL: server.URL, size: 8}
 			exec := driverexec.New(fakeProvider{drv: drv}, nil)
 			m := NewManager(Options{
 				Exec:     exec,
@@ -1269,7 +1269,7 @@ func TestCrossTransferDownloadRecoversFromInvalidResumeResponse(t *testing.T) {
 					TargetPath:      "target-folder",
 					Status:          StatusPending,
 					Phase:           PhaseDownloading,
-					TotalBytes:      6,
+					TotalBytes:      8,
 				},
 				localPath: localPath,
 			}
@@ -1289,7 +1289,7 @@ func TestCrossTransferDownloadRecoversFromInvalidResumeResponse(t *testing.T) {
 				t.Fatalf("local content=%q want abcdef", got)
 			}
 			task, ok := m.Get(context.Background(), taskID)
-			if !ok || task.Status != StatusPending || task.Phase != PhaseUploading || task.DownloadedBytes != 6 {
+			if !ok || task.Status != StatusPending || task.Phase != PhaseUploading || task.DownloadedBytes != 6 || task.TotalBytes != 6 {
 				t.Fatalf("task=%+v ok=%v", task, ok)
 			}
 		})
@@ -1297,14 +1297,24 @@ func TestCrossTransferDownloadRecoversFromInvalidResumeResponse(t *testing.T) {
 }
 
 func TestCrossTransferDownloadRejectsTruncatedBody(t *testing.T) {
+	t.Run("缺少响应长度", func(t *testing.T) { testCrossTransferTruncatedBody(t, 6, "chunked") })
+	t.Run("已写字节数恰好等于旧大小", func(t *testing.T) { testCrossTransferTruncatedBody(t, 3, "6") })
+}
+
+func testCrossTransferTruncatedBody(t *testing.T, metadataSize int64, responseLength string) {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Transfer-Encoding", "chunked")
+		if responseLength == "chunked" {
+			w.Header().Set("Transfer-Encoding", "chunked")
+		} else {
+			w.Header().Set("Content-Length", responseLength)
+		}
 		_, _ = w.Write([]byte("abc"))
 	}))
 	defer server.Close()
 
 	localPath := filepath.Join(t.TempDir(), "cross_transfer", "task.bin")
-	drv := &rangeDownloadDriver{serverURL: server.URL, size: 6}
+	drv := &rangeDownloadDriver{serverURL: server.URL, size: metadataSize}
 	exec := driverexec.New(fakeProvider{drv: drv}, nil)
 	m := NewManager(Options{
 		Exec:     exec,
@@ -1324,7 +1334,7 @@ func TestCrossTransferDownloadRejectsTruncatedBody(t *testing.T) {
 			TargetPath:      "target-folder",
 			Status:          StatusPending,
 			Phase:           PhaseDownloading,
-			TotalBytes:      6,
+			TotalBytes:      metadataSize,
 		},
 		localPath: localPath,
 	}
@@ -1336,6 +1346,9 @@ func TestCrossTransferDownloadRejectsTruncatedBody(t *testing.T) {
 	task, ok := m.Get(context.Background(), taskID)
 	if !ok || task.Status != StatusFailed || task.Phase != PhaseDownloading {
 		t.Fatalf("task=%+v ok=%v", task, ok)
+	}
+	if offset, err := crossTransferResumeOffset(localPath); err != nil || offset != 0 {
+		t.Fatalf("截断的整流响应不应留下可恢复断点：offset=%d err=%v", offset, err)
 	}
 }
 

@@ -2,6 +2,7 @@ package strm
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -38,9 +39,10 @@ type localMetadataItem struct {
 }
 
 type metadataSyncPlan struct {
-	downloads []metadataItem
-	uploads   []localMetadataItem
-	deletes   []localMetadataItem
+	downloads           []metadataItem
+	uploads             []localMetadataItem
+	deletes             []localMetadataItem
+	staleSubdirSidecars []localMetadataItem
 }
 
 type metadataSyncRequest struct {
@@ -52,6 +54,8 @@ type metadataSyncRequest struct {
 	MaxSizeBytes int64
 	RemoteItems  []metadataItem
 	Directories  map[string]metadataDirectory
+	Subdirs      map[string]struct{}
+	StaleSTRM    func(string) bool
 	Files        metadataFileService
 	Playback     metadataResolver
 	Failures     *FailureCollector
@@ -171,9 +175,16 @@ func syncMetadata(ctx context.Context, req metadataSyncRequest) (metadataSyncRes
 		if len(pendingMetadataItems(req.Root, plan.downloads, nil)) > 0 {
 			return result, nil
 		}
-		result.Deleted, err = deleteLocalMetadata(ctx, plan.deletes, req.Failures, req.OnProgress)
+		result.Deleted, err = deleteLocalMetadata(ctx, req.Root, plan.deletes, req.Failures, req.OnProgress)
 	case MetadataSyncBidirectional:
 		result.Uploaded, err = uploadLocalMetadata(ctx, req.AccountID, plan.uploads, req.Files, req.Failures, req.OnProgress)
+		if err == nil {
+			result.Deleted, err = deleteLocalMetadata(ctx, req.Root, plan.staleSubdirSidecars, req.Failures, req.OnProgress)
+			if err == nil && result.Deleted < int64(len(plan.staleSubdirSidecars)) {
+				// 保留旧 STRM 作为附件归属依据，下次同步可以安全重试。
+				err = fmt.Errorf("部分过期子目录元数据未能清理，已保留关联 STRM")
+			}
+		}
 	}
 	return result, err
 }
@@ -188,6 +199,7 @@ func buildMetadataSyncPlan(ctx context.Context, req metadataSyncRequest) (metada
 		}
 	}
 	plan.downloads = pendingMetadataItems(req.Root, req.RemoteItems, req.Failures)
+	mode := normalizeMetadataSyncMode(req.Mode)
 
 	keys := make([]string, 0, len(req.Directories))
 	for key := range req.Directories {
@@ -206,6 +218,20 @@ func buildMetadataSyncPlan(ctx context.Context, req metadataSyncRequest) (metada
 				continue
 			}
 			return plan, err
+		}
+		var owners map[string]bool
+		metadataSubdir := isMetadataSubdirectory(dir.relDirs, req.Subdirs)
+		if req.StaleSTRM != nil {
+			relDir := localTaskDir("", req.OutputFolder, dir.relDirs)
+			owners = make(map[string]bool)
+			addMetadataOwners(owners, relDir, entries, req.StaleSTRM)
+			if metadataSubdir {
+				parentEntries, err := os.ReadDir(filepath.Dir(localDir))
+				if err != nil {
+					return plan, err
+				}
+				addMetadataOwners(owners, filepath.Dir(relDir), parentEntries, req.StaleSTRM)
+			}
 		}
 		for _, entry := range entries {
 			if entry.IsDir() || !isMetadataExtension(entry.Name(), req.Extensions) {
@@ -237,15 +263,71 @@ func buildMetadataSyncPlan(ctx context.Context, req metadataSyncRequest) (metada
 				size:     info.Size(),
 				modTime:  info.ModTime(),
 			}
-			switch normalizeMetadataSyncMode(req.Mode) {
+			switch mode {
 			case MetadataSyncCloudPrimary:
 				plan.deletes = append(plan.deletes, item)
 			case MetadataSyncBidirectional:
-				plan.uploads = append(plan.uploads, item)
+				if !metadataBelongsToStaleSTRM(item.fileName, owners) {
+					plan.uploads = append(plan.uploads, item)
+				} else if metadataSubdir {
+					// 同目录附件由 STRM 清理阶段处理，已确认归属的子目录附件在这里收尾。
+					plan.staleSubdirSidecars = append(plan.staleSubdirSidecars, item)
+				}
 			}
 		}
 	}
 	return plan, nil
+}
+
+func addMetadataOwners(owners map[string]bool, dir string, entries []os.DirEntry, staleSTRM func(string) bool) {
+	for _, entry := range entries {
+		name := strings.ToLower(entry.Name())
+		if entry.IsDir() || filepath.Ext(name) != ".strm" {
+			continue
+		}
+		stem := strings.TrimSuffix(name, ".strm")
+		stale := staleSTRM(filepath.Join(dir, entry.Name()))
+		if previous, exists := owners[stem]; exists {
+			stale = stale && previous
+		}
+		owners[stem] = stale
+	}
+}
+
+func metadataBelongsToStaleSTRM(name string, owners map[string]bool) bool {
+	if len(owners) == 0 || isSharedMediaSidecar(name) {
+		return false
+	}
+	name = strings.ToLower(name)
+	ext := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	switch ext {
+	case ".nfo":
+		return owners[stem]
+	case ".ass", ".ssa", ".srt", ".vtt", ".sub", ".idx", ".sup", ".smi":
+		for {
+			if stale, ok := owners[stem]; ok {
+				return stale
+			}
+			index := strings.LastIndexByte(stem, '.')
+			if index < 0 {
+				return false
+			}
+			stem = stem[:index]
+		}
+	case ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif":
+		if stale, ok := owners[stem]; ok {
+			return stale
+		}
+		for _, suffix := range strmImageSidecarSuffixes[1:] {
+			if owner, found := strings.CutSuffix(stem, suffix); found {
+				if stale, ok := owners[owner]; ok {
+					return stale
+				}
+			}
+		}
+	}
+	return false
 }
 
 func metadataPathKey(path string) string {
@@ -262,6 +344,7 @@ func localMetadataUnchanged(item localMetadataItem) bool {
 
 func deleteLocalMetadata(
 	ctx context.Context,
+	rootPath string,
 	items []localMetadataItem,
 	failures *FailureCollector,
 	progress ScanProgressReporter,
@@ -269,21 +352,26 @@ func deleteLocalMetadata(
 	if len(items) == 0 {
 		return 0, nil
 	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
 	reportMetadataActionProgress(progress, ScanPhaseMetadataCleanup, 0, len(items), "")
 	var deleted int64
 	for i, item := range items {
 		if err := ctx.Err(); err != nil {
 			return deleted, err
 		}
-		if !localMetadataUnchanged(item) {
+		info, err := root.Lstat(item.relPath)
+		if os.IsNotExist(err) {
+			deleted++
+		} else if err != nil {
+			recordMetadataFailure(failures, item.relPath, "检查本地元数据："+err.Error())
+		} else if !info.Mode().IsRegular() || info.Size() != item.size || !info.ModTime().Equal(item.modTime) {
 			recordMetadataFailure(failures, item.relPath, "本地文件在同步期间发生变化，已跳过清理")
-			reportMetadataActionProgress(progress, ScanPhaseMetadataCleanup, i+1, len(items), metadataProgressLabel(item.relPath))
-			continue
-		}
-		if err := os.Remove(item.absPath); err != nil {
-			if !os.IsNotExist(err) {
-				recordMetadataFailure(failures, item.relPath, "清理本地元数据："+err.Error())
-			}
+		} else if err := root.Remove(item.relPath); err != nil && !os.IsNotExist(err) {
+			recordMetadataFailure(failures, item.relPath, "清理本地元数据："+err.Error())
 		} else {
 			deleted++
 		}

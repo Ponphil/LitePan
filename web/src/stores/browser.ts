@@ -74,12 +74,7 @@ export const useBrowserStore = defineStore("browser", () => {
   }
 
   async function loadFavorites(accountId = currentAccountId.value, opts?: { silent?: boolean }) {
-    if (!authStore.isAdmin) {
-      favoritesStateSeq += 1;
-      clearFavoritesState();
-      return;
-    }
-    if (accountId == null) {
+    if (!authStore.isAdmin || accountId == null) {
       favoritesStateSeq += 1;
       clearFavoritesState();
       return;

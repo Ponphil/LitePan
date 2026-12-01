@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"litepan/internal/domain"
@@ -55,6 +56,7 @@ func (s *Service) markSuccess(ctx context.Context, accountID int64, st *domain.A
 	st.Status = domain.AuthActive
 	st.ActiveAttempts = 0
 	st.PassiveAttempts = 0
+	st.DeniedAttempts = 0
 	st.LastError = ""
 	st.LastFailureKind = ""
 	st.NextRetryAt = time.Time{}
@@ -122,15 +124,32 @@ func (s *Service) handleFailure(ctx context.Context, accountID int64, st *domain
 			return
 		}
 	}
+	upstreamDenied := false
 	if st.Status == domain.AuthFailed || st.Status == domain.AuthTokenExpired {
 		// 已失效账号的每日探测遇到网络故障，仍保持每日一次，不降回每分钟。
 		st.NextRetryAt = now.Add(failedRetryCooldown)
 	} else {
 		st.Status = domain.AuthCooldown
 		st.NextRetryAt = now.Add(passiveCooldown)
+		if ae, ok := domain.AsAppError(cause); ok {
+			switch ae.Code {
+			case domain.CodeRateLimited:
+				st.NextRetryAt = now.Add(rateLimitedCooldown)
+			case domain.CodePermissionDenied:
+				upstreamDenied = true
+				st.NextRetryAt = now.Add(upstreamDeniedCooldown)
+			}
+		}
 	}
 	if countFailure && st.Status == domain.AuthCooldown {
 		st.NextRetryAt = now.Add(SteppedCooldown(st.ActiveAttempts + st.PassiveAttempts))
+	}
+	notifyDenied := false
+	if !upstreamDenied {
+		st.DeniedAttempts = 0
+	} else if st.DeniedAttempts < upstreamDeniedThreshold {
+		st.DeniedAttempts++
+		notifyDenied = st.DeniedAttempts == upstreamDeniedThreshold
 	}
 	if cause != nil {
 		st.LastError = cause.Error()
@@ -140,6 +159,15 @@ func (s *Service) handleFailure(ctx context.Context, accountID int64, st *domain
 	st.LastFailureKind = kind
 	if err := s.authStates.Upsert(ctx, st); err != nil {
 		s.log.Warn("写入认证失败态失败", "account", accountID, "err", err)
+	} else if notifyDenied && s.bus != nil {
+		name, _ := s.accountLabel(ctx, accountID)
+		s.bus.Publish(context.WithoutCancel(ctx), eventbus.NotificationCreated{
+			Level:     "warning",
+			Category:  "auth",
+			Title:     "存储账号访问持续被拒绝",
+			Message:   fmt.Sprintf("「%s」的认证检查已连续 %d 次被网盘拒绝。LitePan 将继续自动重试，请检查账号在网盘端是否可用。", name, upstreamDeniedThreshold),
+			AccountID: accountID,
+		})
 	}
 	s.wake()
 }
@@ -147,6 +175,7 @@ func (s *Service) handleFailure(ctx context.Context, accountID int64, st *domain
 func (s *Service) toTokenExpired(ctx context.Context, accountID int64, st *domain.AuthState, msg string) {
 	changed := st.Status != domain.AuthTokenExpired
 	st.Status = domain.AuthTokenExpired
+	st.DeniedAttempts = 0
 	st.LastError = msg
 	st.LastFailureKind = domain.AuthFailureAuth
 	st.NextRetryAt = s.now().Add(failedRetryCooldown)
@@ -162,6 +191,7 @@ func (s *Service) toTokenExpired(ctx context.Context, accountID int64, st *domai
 func (s *Service) toFailed(ctx context.Context, accountID int64, st *domain.AuthState, msg string) {
 	changed := st.Status != domain.AuthFailed
 	st.Status = domain.AuthFailed
+	st.DeniedAttempts = 0
 	st.LastError = msg
 	st.LastFailureKind = domain.AuthFailureAuth
 	st.NextRetryAt = s.now().Add(failedRetryCooldown)

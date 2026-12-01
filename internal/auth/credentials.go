@@ -93,13 +93,35 @@ func CoalesceFields(incoming Fields, existing *domain.AuthState) Fields {
 	if out.Cookie == "" {
 		out.Cookie = existing.Cookie
 	}
-	if out.TokenExpires.IsZero() {
+	tokenChanged := incoming.AccessToken != "" && incoming.AccessToken != existing.AccessToken
+	if tokenChanged && out.TokenExpires.Equal(existing.TokenExpires) {
+		out.TokenExpires = time.Time{}
+	}
+	if !tokenChanged && out.TokenExpires.IsZero() {
 		out.TokenExpires = existing.TokenExpires
 	}
 	if out.CookieExpires.IsZero() {
 		out.CookieExpires = existing.CookieExpires
 	}
 	return out
+}
+
+// WithRefreshedCredentials 保留连接验证过程中轮换的新凭据。
+func (f Fields) WithRefreshedCredentials(creds domain.AuthCredentials) Fields {
+	if creds.AccessToken != "" {
+		f.AccessToken = creds.AccessToken
+		f.TokenExpires = creds.TokenExpires
+	} else if !creds.TokenExpires.IsZero() {
+		f.TokenExpires = creds.TokenExpires
+	}
+	if creds.RefreshToken != "" {
+		f.RefreshToken = creds.RefreshToken
+	}
+	if creds.Cookie != "" {
+		f.Cookie = creds.Cookie
+		f.CookieExpires = creds.CookieExpires
+	}
+	return f
 }
 
 // ComposeConfig 把静态配置与认证字段拼成完整 config JSON，供连接测试与驱动初始化。

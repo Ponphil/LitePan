@@ -71,7 +71,7 @@ func (s *Service) ReconcileDirCache(ctx context.Context, accountID int64, parent
 		// 它和多层目录长得一模一样。库里已有的通常是驱动产出的规范写法，
 		// 两种写法等价时必须保留库里那条，否则会把规范路径覆盖回歧义写法，
 		// 增强扫描又会把 strm 建到错误的多层目录下。
-		if pathMatchesIgnoringSeparators(old, c.DirPath) {
+		if pathMatchesIgnoringSeparators(old.DirPath, c.DirPath) {
 			continue
 		}
 		c.LastSeenAt = now

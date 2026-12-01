@@ -223,7 +223,10 @@ func (s *Service) Status(ctx context.Context, r *http.Request) Status {
 	if !ok || sess == nil {
 		return Status{PublicIndexEnabled: publicIndex}
 	}
-	state := s.credentialState(ctx)
+	state, err := s.credentialState(ctx)
+	if err != nil {
+		return Status{PublicIndexEnabled: publicIndex}
+	}
 	mustChange := state.MustChangePassword
 	reason := state.PasswordChangeReason
 	if sess.MustChangePassword {
@@ -248,7 +251,10 @@ func (s *Service) Login(ctx context.Context, r *http.Request, w http.ResponseWri
 	if strings.TrimSpace(challenge) != "" {
 		return s.completeTwoFactorLogin(ctx, r, w, challenge, code)
 	}
-	storedUsername, storedPassword := s.adminCredentials(ctx)
+	storedUsername, storedPassword, err := s.adminCredentials(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if username != storedUsername {
 		s.log.Warn("管理员登录失败", "username", username, "ip", clientIP(r))
 		return nil, domain.Errorf(domain.CodeAdminAuthRequired, "用户名或密码错误")
@@ -298,7 +304,10 @@ func (s *Service) completeTwoFactorLogin(ctx context.Context, r *http.Request, w
 	if err := json.Unmarshal([]byte(payload), &login); err != nil || strings.TrimSpace(login.Username) == "" {
 		return nil, domain.Errorf(domain.CodeAdminAuthRequired, "验证请求无效")
 	}
-	storedUsername, _ := s.adminCredentials(ctx)
+	storedUsername, _, err := s.adminCredentials(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if login.Username != storedUsername ||
 		login.Generation != s.configString(ctx, KeyAdminSessionGeneration, "") ||
 		!s.twoFactorEnabled(ctx) {
@@ -392,7 +401,10 @@ func (s *Service) EnsureAdminAccess(ctx context.Context, r *http.Request, sess *
 	if _, exempt := passwordChangeExemptPaths[path]; exempt {
 		return nil
 	}
-	state := s.credentialState(ctx)
+	state, err := s.credentialState(ctx)
+	if err != nil {
+		return err
+	}
 	reason := state.PasswordChangeReason
 	if sess.PasswordChangeReason != "" {
 		reason = sess.PasswordChangeReason
@@ -440,8 +452,11 @@ func (s *Service) EnsurePublicOrAdmin(ctx context.Context, r *http.Request) (*Se
 	return nil, domain.Errorf(domain.CodeAdminAuthRequired, "当前站点未开放匿名文件列表访问，请先登录管理员账号")
 }
 
-func (s *Service) SystemConfig(ctx context.Context) SystemConfig {
-	username, password := s.adminCredentials(ctx)
+func (s *Service) SystemConfig(ctx context.Context) (SystemConfig, error) {
+	username, password, err := s.adminCredentials(ctx)
+	if err != nil {
+		return SystemConfig{}, err
+	}
 	state := security.AssessAdminCredentialState(username, password)
 	return SystemConfig{
 		AdminUsername:              username,
@@ -460,7 +475,7 @@ func (s *Service) SystemConfig(ctx context.Context) SystemConfig {
 		AuthActiveRefreshEnabled:   s.configBool(ctx, "auth_active_refresh_enabled", true),
 		WebDAVEnabled:              s.webdavEnabled(ctx),
 		TwoFactorEnabled:           s.twoFactorEnabled(ctx),
-	}
+	}, nil
 }
 
 func (s *Service) IndexAccountSwitchMode(ctx context.Context) string {
@@ -510,7 +525,10 @@ func (s *Service) prepareCredentialUpdates(ctx context.Context, req UpdateCreden
 	if err := validateAdminUsername(username); err != nil {
 		return "", nil, err
 	}
-	currentUsername, currentPassword := s.adminCredentials(ctx)
+	currentUsername, currentPassword, err := s.adminCredentials(ctx)
+	if err != nil {
+		return "", nil, err
+	}
 	currentState := security.AssessAdminCredentialState(username, currentPassword)
 	if req.SessionTimeout != nil {
 		if *req.SessionTimeout < 0.5 || *req.SessionTimeout > 24 {
@@ -609,25 +627,44 @@ func (s *Service) refreshSession(ctx context.Context, r *http.Request, w http.Re
 		remember = sess.Remember
 		newSess.CreatedAt = sess.CreatedAt
 	}
-	state := s.credentialState(ctx)
+	state, err := s.credentialState(ctx)
+	if err != nil {
+		return err
+	}
 	newSess.MustChangePassword = state.MustChangePassword
 	newSess.PasswordChangeReason = state.PasswordChangeReason
 	return s.WriteSession(w, r, newSess, remember)
 }
 
-func (s *Service) adminCredentials(ctx context.Context) (string, string) {
-	username := s.configString(ctx, KeyAdminUsername, defaultAdminUsername)
-	password := s.configString(ctx, KeyAdminPassword, "")
-	if password == "" || (username == defaultAdminUsername && strings.TrimSpace(password) == defaultAdminPassword) {
-		password = security.HashPassword(defaultAdminPassword)
-		_ = s.setConfig(ctx, KeyAdminPassword, password)
+func (s *Service) adminCredentials(ctx context.Context) (string, string, error) {
+	username, _, err := s.configValue(ctx, KeyAdminUsername)
+	if err != nil {
+		return "", "", domain.Wrap(domain.CodeInternal, err)
 	}
-	return username, password
+	username = strings.TrimSpace(username)
+	if username == "" {
+		username = defaultAdminUsername
+	}
+	password, _, err := s.configValue(ctx, KeyAdminPassword)
+	if err != nil {
+		return "", "", domain.Wrap(domain.CodeInternal, err)
+	}
+	password = strings.TrimSpace(password)
+	if password == "" || (username == defaultAdminUsername && password == defaultAdminPassword) {
+		password = security.HashPassword(defaultAdminPassword)
+		if err := s.setConfig(ctx, KeyAdminPassword, password); err != nil {
+			return "", "", domain.Wrap(domain.CodeInternal, err)
+		}
+	}
+	return username, password, nil
 }
 
-func (s *Service) credentialState(ctx context.Context) security.CredentialState {
-	username, password := s.adminCredentials(ctx)
-	return security.AssessAdminCredentialState(username, password)
+func (s *Service) credentialState(ctx context.Context) (security.CredentialState, error) {
+	username, password, err := s.adminCredentials(ctx)
+	if err != nil {
+		return security.CredentialState{}, err
+	}
+	return security.AssessAdminCredentialState(username, password), nil
 }
 
 func (s *Service) publicIndexEnabled(ctx context.Context) bool {

@@ -21,17 +21,18 @@ type Driver struct {
 	intervalGate driver.RequestIntervalGate
 	persist      driver.AuthPersistFunc
 
-	mu            sync.Mutex
-	accessToken   string
-	refreshToken  string
-	sessionKey    string
-	sessionSecret string
-	familyKey     string
-	familySecret  string
-	familyID      string
-	loginName     string
-	itemCache     map[string]domain.FileItem
-	itemOrder     []string
+	mu             sync.Mutex
+	accessToken    string
+	refreshToken   string
+	pendingSession *domain.AuthCredentials
+	sessionKey     string
+	sessionSecret  string
+	familyKey      string
+	familySecret   string
+	familyID       string
+	loginName      string
+	itemCache      map[string]domain.FileItem
+	itemOrder      []string
 
 	transferMD5Mu    sync.Mutex
 	transferMD5Cache map[string]string

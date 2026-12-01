@@ -114,6 +114,11 @@ func (d *Driver) accountPOST(ctx context.Context, path string, body map[string]a
 	if err != nil {
 		return domain.Wrap(domain.CodeDriverError, err)
 	}
+	if body["grant_type"] == "refresh_token" {
+		if err := accountRefreshError(resp.StatusCode, data); err != nil {
+			return err
+		}
+	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return domain.Errorf(domain.CodeRateLimited, "光鸭认证请求过于频繁，请稍后重试")
 	}
@@ -129,6 +134,32 @@ func (d *Driver) accountPOST(ctx context.Context, path string, body map[string]a
 		}
 	}
 	return nil
+}
+
+func accountRefreshError(status int, data []byte) error {
+	var result struct {
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+		Message          string `json:"message"`
+	}
+	_ = json.Unmarshal(data, &result)
+	message := strings.ToLower(result.Error + " " + result.ErrorDescription + " " + result.Message)
+	switch {
+	case status == http.StatusTooManyRequests, strings.Contains(message, "too many requests"), strings.Contains(message, "请求过于频繁"), strings.Contains(message, "rate_limited"):
+		return domain.Errorf(domain.CodeRateLimited, "光鸭认证请求过于频繁，请稍后重试")
+	case status >= 500:
+		return domain.Errorf(domain.CodeDriverError, "光鸭续期接口 HTTP %d", status)
+	case strings.Contains(message, "invalid_grant"), strings.Contains(message, "invalid_token"), strings.Contains(message, "expired_token"),
+		strings.Contains(message, "invalid refresh token"), strings.Contains(message, "refresh token is invalid"), strings.Contains(message, "refresh token expired"),
+		strings.Contains(message, "刷新令牌已失效"), strings.Contains(message, "刷新令牌已过期"):
+		return domain.Errorf(domain.CodeAuthExpired, "光鸭刷新令牌已失效，请重新扫码登录")
+	case status == http.StatusForbidden:
+		return domain.Errorf(domain.CodePermissionDenied, "光鸭续期接口拒绝访问")
+	case status < 200 || status >= 300 || result.Error != "":
+		return domain.Errorf(domain.CodeDriverError, "光鸭续期接口返回异常（HTTP %d）", status)
+	default:
+		return nil
+	}
 }
 
 func accountErrorMessage(data []byte) string {

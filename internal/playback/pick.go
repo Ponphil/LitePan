@@ -16,6 +16,7 @@ type Intent struct {
 	FileName     string
 	Inline       bool
 	WebDAV       bool
+	ETag         string // 协议出口已解析的资源版本标识。
 	OriginalFile bool
 	// SkipRangeLimit：绕过同账号 Range 并发限流（视频海报取帧用）。
 	// 提取本身串行（内部已限并发 1），ffmpeg 会并发发起多个请求，
