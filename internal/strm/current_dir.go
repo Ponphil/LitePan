@@ -2,7 +2,6 @@ package strm
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -65,15 +64,10 @@ func (s *Service) CheckCurrentDirectoryStatus(ctx context.Context, accountID int
 	if err != nil {
 		return status, err
 	}
-	baseURL := s.scanBaseURL()
+	writer := s.currentDirectoryWriter(work, token)
 	for _, item := range work.selected {
-		relPath := LocalRelPath(work.rules.outputRelDir, item.relDirs, item.fileName, work.scanCfg.ISOFilenameEnabled)
-		localAbs := filepath.Join(work.root, relPath)
-		if pathHasOversizedComponent(localAbs) {
-			continue
-		}
-		url := BuildPlayURL(baseURL, work.task.AccountID, item.fileID, item.fileName, token, s.SignatureEnabled(), s.secret)
-		if strmFilePending(work.root, relPath, url, work.task.ScanMode) {
+		plan, err := writer.plan(item)
+		if err == nil && plan.pending() {
 			status.PendingStrm++
 		}
 	}
@@ -117,45 +111,35 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 	if err != nil {
 		return out, err
 	}
-	owners := scanOwnership{accountID: work.task.AccountID, parentID: work.task.ParentID, token: token, secret: s.secret, isRetiredToken: s.settings.IsRetiredStrmToken}
-	baseURL := s.scanBaseURL()
+	writer := s.currentDirectoryWriter(work, token)
 	ctx = driver.WithExtraAPIDelay(ctx, work.task.ApiInterval)
 
 	seen := make(map[string]struct{}, len(work.selected))
 	for _, item := range work.selected {
-		relPath := LocalRelPath(work.rules.outputRelDir, item.relDirs, item.fileName, work.scanCfg.ISOFilenameEnabled)
-		relSlash := filepath.ToSlash(relPath)
-		localAbs := filepath.Join(work.root, relPath)
-		if pathHasOversizedComponent(localAbs) {
+		plan, writeErr := writer.plan(item)
+		if plan.action == strmFileTooLong {
 			out.SkippedPathTooLong++
 			continue
 		}
+		relSlash := filepath.ToSlash(plan.relPath)
 		seen[relSlash] = struct{}{}
-		canReplace := func(path string) bool { return owners.canReplace(path, item) }
-		if _, err := os.Lstat(localAbs); err == nil && !canReplace(localAbs) {
-			out.SkippedConflict++
-			continue
+		action := plan.action
+		if writeErr == nil {
+			action, writeErr = writer.apply(plan)
 		}
-		if _, migrateErr := MigrateLegacyISOStrmFile(work.root, work.rules.outputRelDir, item.relDirs, item.fileName, item.fileID, work.scanCfg.ISOFilenameEnabled, canReplace); migrateErr != nil {
-			if s.log != nil {
-				s.log.Warn("STRM 当前目录旧版 ISO 迁移失败", "path", relSlash, "err", migrateErr)
-			}
-			continue
-		}
-
-		url := BuildPlayURL(baseURL, work.task.AccountID, item.fileID, item.fileName, token, s.SignatureEnabled(), s.secret)
-		created, updated, writeErr := writeStrmFile(work.root, relPath, url, work.task.ScanMode)
 		if writeErr != nil {
 			if s.log != nil {
 				s.log.Warn("STRM 当前目录写入失败", "path", relSlash, "err", writeErr)
 			}
 			continue
 		}
-		switch {
-		case created:
+		switch action {
+		case strmFileCreate:
 			out.Created++
-		case updated:
+		case strmFileUpdate:
 			out.Updated++
+		case strmFileConflict:
+			out.SkippedConflict++
 		default:
 			out.SkippedExisting++
 		}
@@ -168,7 +152,7 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 			remoteChildren = map[string]map[string]struct{}{dirKey(work.relDirs): work.remoteDirNames}
 		}
 		plan, err = scanCleanup(ctx, work.root, work.rules.outputRelDir, []cleanupScope{{relDirs: work.relDirs}}, seen, nil,
-			remoteChildren, owners.owns, NewFailureCollector())
+			remoteChildren, writer.owners.owns, NewFailureCollector())
 		if err != nil {
 			return out, err
 		}
@@ -285,21 +269,11 @@ func classifyCurrentDirectoryEntries(items []CurrentDirectoryEntry, relDirs []st
 	return candidates, metadataItems, remoteDirNames
 }
 
-func strmFilePending(root, relPath, url, scanMode string) bool {
-	full := filepath.Join(root, relPath)
-	if pathHasOversizedComponent(full) {
-		return false
-	}
-	switch scanMode {
-	case domain.StrmScanModeIncrementalMissing:
-		_, err := os.Stat(full)
-		return os.IsNotExist(err)
-	default:
-		data, err := os.ReadFile(full)
-		if err != nil {
-			return true
-		}
-		return strings.TrimSpace(string(data)) != strings.TrimSpace(url)
+func (s *Service) currentDirectoryWriter(work *currentDirWork, token string) strmFileWriter {
+	return strmFileWriter{
+		root: work.root, outputDir: work.rules.outputRelDir, baseURL: s.scanBaseURL(), mode: work.task.ScanMode,
+		isoFilename: work.scanCfg.ISOFilenameEnabled, sign: s.SignatureEnabled(), migrateISO: true,
+		owners: scanOwnership{accountID: work.task.AccountID, parentID: work.task.ParentID, token: token, secret: s.secret, isRetiredToken: s.settings.IsRetiredStrmToken},
 	}
 }
 

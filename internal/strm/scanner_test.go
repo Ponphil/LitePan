@@ -1162,12 +1162,10 @@ func TestMigrateLegacyISOIgnoresOversizedPath(t *testing.T) {
 	t.Parallel()
 
 	longDir := strings.Repeat("长", 86)
-	migrated, err := MigrateLegacyISOStrmFile(t.TempDir(), "任务", []string{longDir}, "影片.iso", "file-id", true, testCleanupOwnership.owns)
-	if err != nil {
-		t.Fatalf("ISO 迁移不应访问超长路径：%v", err)
-	}
-	if migrated {
-		t.Fatal("不存在的超长旧文件不应报告已迁移")
+	writer := strmFileWriter{root: t.TempDir(), outputDir: "任务", isoFilename: true, migrateISO: true, owners: testCleanupOwnership}
+	plan, err := writer.plan(mediaCandidate{fileID: "file-id", fileName: "影片.iso", relDirs: []string{longDir}})
+	if err != nil || plan.action != strmFileTooLong || plan.pending() {
+		t.Fatalf("超长路径应在访问文件前跳过：%+v，错误=%v", plan, err)
 	}
 }
 

@@ -127,6 +127,131 @@ func joinForTest(parts []string) string {
 	return out
 }
 
+func TestCurrentDirectoryAndScanAgreeOnSTRMWrites(t *testing.T) {
+	for _, tc := range []struct {
+		mode             string
+		pending, updated int64
+		conflicts        int64
+	}{
+		{domain.StrmScanModeIncrementalMissing, 3, 2, 0},
+		{domain.StrmScanModeIncrementalUpdate, 4, 3, 2},
+		{domain.StrmScanModeFullSync, 4, 4, 2},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			svc, st := testService(t)
+			ctx := t.Context()
+			svc.strmDir = t.TempDir()
+			svc.secret = []byte("test-strm-signing-key")
+			if err := svc.settings.Update(ctx, map[string]string{
+				settings.KeyStrmISOFilenameEnabled: "true", settings.KeyStrmSignatureEnabled: "true",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			accountID, err := st.Accounts.Create(ctx, &domain.Account{Name: "测试账号", DriverType: "mock", IsActive: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			task := &domain.StrmTask{Name: "任务", AccountID: accountID, ParentID: "library", Path: "/库", OutputFolder: "任务",
+				Extensions: "mkv;iso", ScanMode: tc.mode, Status: domain.StrmStatusActive}
+			if _, err := st.StrmTasks.Create(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			token, err := svc.ensureToken(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			url := func(id, name string) string {
+				return BuildPlayURL(svc.scanBaseURL(), accountID, id, name, token, true, svc.secret)
+			}
+			entries := []CurrentDirectoryEntry{
+				{ID: "keep", Name: "正常.mkv"}, {ID: "replace", Name: "换源.mkv"}, {ID: "new", Name: "新片.mkv"},
+				{ID: "legacy", Name: "旧命名.ISO"}, {ID: "duplicate", Name: "双命名.ISO"},
+				{ID: "foreign", Name: "手动.mkv"}, {ID: "link", Name: "软链接.mkv"},
+			}
+			oldURL := url("old", "换源.mkv")
+			initial := map[string]string{
+				"正常.strm": url("keep", "正常.mkv"), "换源.strm": oldURL,
+				"旧命名.strm": url("legacy", "旧命名.ISO"),
+				"双命名.strm": url("duplicate", "双命名.ISO"), "双命名.ISO.strm": url("duplicate", "双命名.ISO"),
+				"手动.strm": "https://example.com/manual.mkv",
+			}
+			externalFile := filepath.Join(t.TempDir(), "outside.strm")
+			externalContent := url("other", "软链接.mkv") + "\n"
+			if err := os.WriteFile(externalFile, []byte(externalContent), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			prepare := func(root string) {
+				for name, value := range initial {
+					if err := WriteStrmFile(root, filepath.Join("任务", name), value); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Symlink(externalFile, filepath.Join(root, "任务", "软链接.strm")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			verify := func(root string) {
+				if tc.mode != domain.StrmScanModeIncrementalMissing {
+					oldURL = url("replace", "换源.mkv")
+				}
+				for name, want := range map[string]string{
+					"换源.strm": oldURL, "旧命名.ISO.strm": initial["旧命名.strm"], "双命名.ISO.strm": initial["双命名.strm"],
+					"手动.strm": initial["手动.strm"], "新片.strm": url("new", "新片.mkv"),
+				} {
+					if data, err := os.ReadFile(filepath.Join(root, "任务", name)); err != nil || string(data) != want+"\n" {
+						t.Fatalf("%s 内容异常：%q，错误=%v", name, data, err)
+					}
+				}
+				for _, name := range []string{"旧命名.strm", "双命名.strm"} {
+					if _, err := os.Lstat(filepath.Join(root, "任务", name)); !os.IsNotExist(err) {
+						t.Fatalf("旧命名 %s 未迁移：%v", name, err)
+					}
+				}
+				if dest, err := os.Readlink(filepath.Join(root, "任务", "软链接.strm")); err != nil || dest != externalFile {
+					t.Fatalf("用户软链接应保留：%q，错误=%v", dest, err)
+				}
+				if data, err := os.ReadFile(externalFile); err != nil || string(data) != externalContent {
+					t.Fatalf("软链接指向的外部文件应保持原样：%q，错误=%v", data, err)
+				}
+			}
+			prepare(svc.strmDir)
+			status := func(want int64) {
+				got, err := svc.CheckCurrentDirectoryStatus(ctx, accountID, "library", "/库", []string{"库"}, entries)
+				if err != nil || got.PendingStrm != want {
+					t.Fatalf("待生成状态=%+v，期望数量=%d，错误=%v", got, want, err)
+				}
+			}
+			status(tc.pending)
+			if data, err := os.ReadFile(filepath.Join(svc.strmDir, "任务", "旧命名.strm")); err != nil || string(data) != initial["旧命名.strm"]+"\n" {
+				t.Fatalf("查询状态不能执行迁移：%q，错误=%v", data, err)
+			}
+			got, err := svc.GenerateCurrentDirectory(ctx, accountID, "library", "/库", []string{"库"}, entries)
+			if err != nil || got.Created != 1 || got.Updated != tc.updated || got.SkippedConflict != tc.conflicts || got.Deleted != 0 {
+				t.Fatalf("当前目录结果=%+v，错误=%v", got, err)
+			}
+			verify(svc.strmDir)
+			status(0)
+
+			scanRoot := t.TempDir()
+			prepare(scanRoot)
+			items := make([]domain.FileItem, 0, len(entries))
+			for _, entry := range entries {
+				items = append(items, domain.FileItem{ID: entry.ID, Name: entry.Name})
+			}
+			drv := &metadataTestDriver{items: map[string][]domain.FileItem{"library": items}}
+			deps := ScanDeps{
+				Files:   file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil),
+				StrmDir: scanRoot, BaseURL: svc.scanBaseURL(), Token: token, Secret: svc.secret, SignEnabled: true, Settings: svc.scanSettings(),
+			}
+			scan, err := ScanTask(ctx, task, deps, domain.StrmRunModeFull)
+			if err != nil || scan.GeneratedCount != 1 || scan.UpdatedCount != tc.updated || int64(len(scan.Failures)) != tc.conflicts || scan.RemovedCount != 0 {
+				t.Fatalf("任务扫描结果=%+v，错误=%v", scan, err)
+			}
+			verify(scanRoot)
+		})
+	}
+}
+
 func TestCurrentDirectorySyncsMetadataSubdirectories(t *testing.T) {
 	for _, excludedDir := range []string{"", "Subtitles"} {
 		t.Run(excludedDir, func(t *testing.T) {

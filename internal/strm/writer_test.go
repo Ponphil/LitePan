@@ -155,57 +155,23 @@ func TestAlignISOMetadataInSubdirectory(t *testing.T) {
 	}
 }
 
-func TestMigrateLegacyISOStrmFileMovesOnlyMatchingFile(t *testing.T) {
+func TestStrmFilePlanPreservesLegacyISOOfOtherMedia(t *testing.T) {
 	root := t.TempDir()
-	legacyRelPath := LegacyLocalRelPath("影音库", []string{"电影"}, "电影.iso")
-	legacyPath := filepath.Join(root, legacyRelPath)
-	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
+	legacyRelPath := "影音库/电影.strm"
+	legacyURL := BuildPlayURL("", 1, "other-file", "电影.mkv", "token", false, nil)
+	if err := WriteStrmFile(root, legacyRelPath, legacyURL); err != nil {
 		t.Fatal(err)
 	}
-	content := "https://pan.example.com/api/strm/play/1/" + EncodeFileKey("iso-file") + "/t/token/n/%E7%94%B5%E5%BD%B1.iso\n"
-	if err := os.WriteFile(legacyPath, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
+	writer := strmFileWriter{root: root, outputDir: "影音库", isoFilename: true, migrateISO: true, owners: scanOwnership{accountID: 1, token: "token"}}
+	plan, err := writer.plan(mediaCandidate{fileID: "iso-file", fileName: "电影.iso"})
+	if err != nil || plan.action != strmFileCreate || plan.legacyPath != "" {
+		t.Fatalf("只应新建 ISO 链接：%+v，错误=%v", plan, err)
 	}
-
-	migrated, err := MigrateLegacyISOStrmFile(root, "影音库", []string{"电影"}, "电影.iso", "iso-file", true, scanOwnership{accountID: 1, token: "token"}.owns)
-	if err != nil {
-		t.Fatal(err)
+	if action, err := writer.apply(plan); err != nil || action != strmFileCreate {
+		t.Fatalf("生成 ISO 链接失败：结果=%v，错误=%v", action, err)
 	}
-	if !migrated {
-		t.Fatal("expected legacy ISO STRM to migrate")
-	}
-	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
-		t.Fatalf("legacy file still exists: %v", err)
-	}
-	currentPath := filepath.Join(root, LocalRelPath("影音库", []string{"电影"}, "电影.iso", true))
-	got, err := os.ReadFile(currentPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != content {
-		t.Fatalf("migrated content = %q, want %q", got, content)
-	}
-}
-
-func TestMigrateLegacyISOStrmFileKeepsDifferentSourceFile(t *testing.T) {
-	root := t.TempDir()
-	legacyPath := filepath.Join(root, LegacyLocalRelPath("影音库", nil, "电影.iso"))
-	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacyPath, []byte("https://example.com/"+EncodeFileKey("other-file")), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	migrated, err := MigrateLegacyISOStrmFile(root, "影音库", nil, "电影.iso", "iso-file", true, scanOwnership{accountID: 1, token: "token"}.owns)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if migrated {
-		t.Fatal("different source STRM must not migrate")
-	}
-	if _, err := os.Stat(legacyPath); err != nil {
-		t.Fatalf("legacy file should remain: %v", err)
+	if data, err := os.ReadFile(filepath.Join(root, legacyRelPath)); err != nil || string(data) != legacyURL+"\n" {
+		t.Fatalf("其他媒体的旧链接应原样保留：%q，错误=%v", data, err)
 	}
 }
 

@@ -272,30 +272,40 @@ func TestEnhancedIncompleteInventoryOnlyAddsMissingSTRM(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	legacyISO := BuildPlayURL("", 1, "iso", "disc.iso", scannerTestToken, false, nil)
+	if err := WriteStrmFile(local, "disc.strm", legacyISO); err != nil {
+		t.Fatal(err)
+	}
 	drv := &enhancedTestDriver{
 		entries: []driver.FullListEntry{
 			{FileID: "changed", ParentID: "lib", Name: "keep.mkv"},
 			{FileID: "new", ParentID: "lib", Name: "new.mkv"},
+			{FileID: "iso", ParentID: "lib", Name: "disc.iso"},
 		},
 		dirPaths:         map[string]string{"lib": "/库"},
 		incompleteReason: "清单总数发生变化",
 	}
 	task := &domain.StrmTask{
 		ID: 1, AccountID: 1, ParentID: "lib", Path: "/库", Recursive: true,
-		ScanMode: domain.StrmScanModeFullSync, Extensions: "mkv", OutputFolder: "任务",
+		ScanMode: domain.StrmScanModeFullSync, Extensions: "mkv;iso", OutputFolder: "任务",
 	}
 	deps := ScanDeps{
 		Files:    file.NewService(driverexec.New(enhancedTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil),
 		DirCache: newMemDirCache(), StrmDir: root, Token: scannerTestToken,
-		Settings: ScanSettings{Tool115TreeEnabled: true},
+		Settings: ScanSettings{Tool115TreeEnabled: true, ISOFilenameEnabled: true},
 	}
 	got, err := ScanTask(t.Context(), task, deps, domain.StrmRunModeFull)
-	if err != nil || !got.Protected || got.ProtectReason != drv.incompleteReason || got.GeneratedCount != 1 || got.UpdatedCount != 0 || got.RemovedCount != 0 {
+	if err != nil || !got.Protected || got.ProtectReason != drv.incompleteReason || got.GeneratedCount != 2 || got.UpdatedCount != 0 || got.RemovedCount != 0 {
 		t.Fatalf("清单异常仅应补缺，即使手动执行也应保护：%+v, %v", got, err)
 	}
 	for _, name := range []string{"keep.strm", "stale.strm"} {
 		if data, err := os.ReadFile(filepath.Join(local, name)); err != nil || string(data) != string(old) {
 			t.Fatalf("原文件 %s 应完整保留：%v", name, err)
+		}
+	}
+	for _, name := range []string{"disc.strm", "disc.iso.strm"} {
+		if data, err := os.ReadFile(filepath.Join(local, name)); err != nil || string(data) != legacyISO+"\n" {
+			t.Fatalf("清单异常时只补新命名并保留 ISO 旧链接：%s，错误=%v", name, err)
 		}
 	}
 }

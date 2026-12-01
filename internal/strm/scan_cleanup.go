@@ -20,14 +20,13 @@ type scanOwnership struct {
 }
 
 func (o scanOwnership) owns(path string) bool {
-	ref, ok := o.readReference(path)
+	_, ref, ok := o.readReference(path)
 	return ok && ref.Token == o.token
 }
 
-func (o scanOwnership) canReplace(path string, item mediaCandidate) bool {
-	ref, ok := o.readReference(path)
-	if !ok || ref.Token == o.token {
-		return ok
+func (o scanOwnership) canReplace(ref PlayReference, item mediaCandidate) bool {
+	if ref.Token == o.token {
+		return true
 	}
 	if ref.Signature == "" && (o.isRetiredToken == nil || !o.isRetiredToken(ref.Token)) {
 		return false
@@ -39,39 +38,39 @@ func (o scanOwnership) canReplace(path string, item mediaCandidate) bool {
 	return ref.FileID == item.fileID
 }
 
-func (o scanOwnership) readReference(path string) (PlayReference, bool) {
+func (o scanOwnership) readReference(path string) (string, PlayReference, bool) {
 	const maxSize = 8192
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxSize {
-		return PlayReference{}, false
+		return "", PlayReference{}, false
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return PlayReference{}, false
+		return "", PlayReference{}, false
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxSize+1))
 	if err != nil || len(data) > maxSize {
-		return PlayReference{}, false
+		return "", PlayReference{}, false
 	}
 	value := strings.TrimSpace(string(data))
 	if strings.ContainsAny(value, "\r\n") {
-		return PlayReference{}, false
+		return "", PlayReference{}, false
 	}
 	ref, ok := ParsePlayReference(value)
 	if !ok || ref.AccountID != o.accountID || o.token == "" {
-		return PlayReference{}, false
+		return "", PlayReference{}, false
 	}
 	if ref.PathBased && ref.RootID != o.parentID {
-		return PlayReference{}, false
+		return "", PlayReference{}, false
 	}
 	if ref.Signature != "" {
 		unsigned, ok := strings.CutSuffix(playURLPath(value), "/s/"+ref.Signature)
 		if !ok || len(o.secret) == 0 || !VerifyPath(unsigned, ref.Signature, o.secret) {
-			return PlayReference{}, false
+			return "", PlayReference{}, false
 		}
 	}
-	return ref, true
+	return value, ref, true
 }
 
 const (

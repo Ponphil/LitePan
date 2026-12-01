@@ -84,10 +84,6 @@ func LocalRelPath(outputFolder string, relDirs []string, fileName string, isoFil
 	return filepath.Join(parts...)
 }
 
-func LegacyLocalRelPath(outputFolder string, relDirs []string, fileName string) string {
-	return LocalRelPath(outputFolder, relDirs, fileName, false)
-}
-
 func LocalStrmFileName(fileName string, isoFilenameEnabled bool) string {
 	if isoFilenameEnabled && isISOFileName(fileName) {
 		return SafeName(fileName) + ".strm"
@@ -97,50 +93,6 @@ func LocalStrmFileName(fileName string, isoFilenameEnabled bool) string {
 
 func isISOFileName(fileName string) bool {
 	return strings.EqualFold(filepath.Ext(strings.TrimSpace(fileName)), ".iso")
-}
-
-func MigrateLegacyISOStrmFile(root, outputFolder string, relDirs []string, fileName, fileID string, isoFilenameEnabled bool, owns func(string) bool) (bool, error) {
-	if !isoFilenameEnabled || !isISOFileName(fileName) {
-		return false, nil
-	}
-	legacyRelPath := LegacyLocalRelPath(outputFolder, relDirs, fileName)
-	currentRelPath := LocalRelPath(outputFolder, relDirs, fileName, true)
-	if legacyRelPath == currentRelPath {
-		return false, nil
-	}
-	legacyPath := filepath.Join(root, legacyRelPath)
-	currentPath := filepath.Join(root, currentRelPath)
-	if pathHasOversizedComponent(legacyPath) || pathHasOversizedComponent(currentPath) {
-		return false, nil
-	}
-	if !owns(legacyPath) {
-		return false, nil
-	}
-	content, err := os.ReadFile(legacyPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	if ref, ok := ParsePlayReference(string(content)); !ok || ref.FileID != fileID {
-		return false, nil
-	}
-	if _, err := os.Lstat(currentPath); err == nil {
-		if !owns(currentPath) {
-			return false, nil
-		}
-		return true, os.Remove(legacyPath)
-	} else if !os.IsNotExist(err) {
-		return false, err
-	}
-	if err := os.MkdirAll(filepath.Dir(currentPath), 0o755); err != nil {
-		return false, err
-	}
-	if err := os.Rename(legacyPath, currentPath); err != nil {
-		return false, err
-	}
-	return true, nil
 }
 
 func TaskOutputDir(strmDir, outputFolder string) string {
@@ -182,28 +134,113 @@ func WriteStrmFile(rootDir, relPath, content string) error {
 	return os.WriteFile(full, []byte(content+"\n"), 0o644)
 }
 
-func writeStrmFile(root, relPath, url, scanMode string) (created, updated bool, err error) {
-	fullPath := filepath.Join(root, relPath)
-	_, statErr := os.Lstat(fullPath)
-	if statErr != nil && !os.IsNotExist(statErr) {
-		return false, false, statErr
+type strmFileAction uint8
+
+const (
+	strmFileSkip strmFileAction = iota
+	strmFileCreate
+	strmFileUpdate
+	strmFileConflict
+	strmFileTooLong
+)
+
+type strmFileWriter struct {
+	root, outputDir, baseURL, mode string
+	isoFilename, sign, migrateISO  bool
+	owners                         scanOwnership
+}
+
+type strmFilePlan struct {
+	relPath, url, legacyPath string
+	action                   strmFileAction
+	moveLegacy               bool
+}
+
+func (p strmFilePlan) pending() bool {
+	return p.action == strmFileCreate || p.action == strmFileUpdate || p.legacyPath != ""
+}
+
+func (w strmFileWriter) plan(item mediaCandidate) (strmFilePlan, error) {
+	plan := strmFilePlan{relPath: LocalRelPath(w.outputDir, item.relDirs, item.fileName, w.isoFilename)}
+	path := filepath.Join(w.root, plan.relPath)
+	if pathHasOversizedComponent(path) {
+		plan.action = strmFileTooLong
+		return plan, nil
 	}
-	exists := statErr == nil
+	_, err := os.Lstat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return plan, err
+	}
+	exists := err == nil
+	onlyMissing := w.mode == domain.StrmScanModeIncrementalMissing
+	checkLegacy := w.migrateISO && w.isoFilename && isISOFileName(item.fileName)
+	if exists && onlyMissing && !checkLegacy {
+		return plan, nil
+	}
+
+	var current string
 	if exists {
-		switch scanMode {
-		case domain.StrmScanModeIncrementalMissing:
-			return false, false, nil
-		case domain.StrmScanModeFullSync:
-			// 全量同步会重写已有文件。
-		default:
-			old, readErr := os.ReadFile(fullPath)
-			if readErr == nil && strings.TrimSpace(string(old)) == strings.TrimSpace(url) {
-				return false, false, nil
+		value, ref, ok := w.owners.readReference(path)
+		if !ok || !w.owners.canReplace(ref, item) {
+			if !onlyMissing {
+				plan.action = strmFileConflict
+			}
+			return plan, nil
+		}
+		current = value
+	}
+	if checkLegacy {
+		legacyPath := filepath.Join(w.root, LocalRelPath(w.outputDir, item.relDirs, item.fileName, false))
+		if legacyPath != path && !pathHasOversizedComponent(legacyPath) {
+			value, ref, ok := w.owners.readReference(legacyPath)
+			if ok && ref.FileID == item.fileID && w.owners.canReplace(ref, item) {
+				plan.legacyPath = legacyPath
+				plan.moveLegacy = !exists
+				if plan.moveLegacy {
+					current = value
+				}
 			}
 		}
 	}
-	if err := WriteStrmFile(root, relPath, url); err != nil {
-		return false, false, err
+
+	owners := w.owners
+	plan.url = BuildPlayURL(w.baseURL, owners.accountID, item.fileID, item.fileName, owners.token, w.sign, owners.secret)
+	switch {
+	case !exists && !plan.moveLegacy:
+		plan.action = strmFileCreate
+	case !onlyMissing && current != plan.url:
+		plan.action = strmFileUpdate
 	}
-	return !exists, exists, nil
+	return plan, nil
+}
+
+func (w strmFileWriter) apply(plan strmFilePlan) (strmFileAction, error) {
+	if plan.action == strmFileConflict || plan.action == strmFileTooLong {
+		return plan.action, nil
+	}
+	if plan.legacyPath != "" {
+		var err error
+		if plan.moveLegacy {
+			err = os.Rename(plan.legacyPath, filepath.Join(w.root, plan.relPath))
+		} else {
+			err = os.Remove(plan.legacyPath)
+		}
+		if err != nil {
+			return strmFileSkip, err
+		}
+	}
+	// 全量同步仍会重写相同链接，状态检查只显示有变化的文件。
+	if plan.action != strmFileSkip || w.mode == domain.StrmScanModeFullSync {
+		if err := WriteStrmFile(w.root, plan.relPath, plan.url); err != nil {
+			return strmFileSkip, err
+		}
+		if plan.action == strmFileCreate {
+			return strmFileCreate, nil
+		}
+		return strmFileUpdate, nil
+	}
+	if plan.legacyPath != "" {
+		return strmFileUpdate, nil
+	}
+	return strmFileSkip, nil
 }

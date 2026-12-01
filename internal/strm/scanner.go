@@ -256,37 +256,36 @@ func (f scanFinalizer) writeStrm(selected []mediaCandidate, owners scanOwnership
 	if onlyMissing {
 		mode = domain.StrmScanModeIncrementalMissing
 	}
+	writer := strmFileWriter{
+		root: f.root, outputDir: f.rules.outputRelDir, baseURL: f.deps.BaseURL, mode: mode,
+		isoFilename: f.deps.Settings.ISOFilenameEnabled, sign: f.deps.SignEnabled, migrateISO: !onlyMissing, owners: owners,
+	}
 	seen := make(map[string]struct{}, len(selected))
 	for _, item := range selected {
 		result.ScannedCount++
-		relPath := LocalRelPath(f.rules.outputRelDir, item.relDirs, item.fileName, f.deps.Settings.ISOFilenameEnabled)
-		if addOversizedPathFailure(f.failures, ScanFailureStrm, relPath, false) {
+		plan, err := writer.plan(item)
+		if plan.action == strmFileTooLong {
+			addOversizedPathFailure(f.failures, ScanFailureStrm, plan.relPath, false)
 			continue
 		}
-		seen[filepath.ToSlash(relPath)] = struct{}{}
-		canReplace := func(path string) bool { return owners.canReplace(path, item) }
-		if mode != domain.StrmScanModeIncrementalMissing {
-			path := filepath.Join(f.root, relPath)
-			if _, err := os.Lstat(path); err == nil && !canReplace(path) {
-				f.failures.Add(ScanFailureStrm, filepath.ToSlash(relPath), "已存在无法确认归属的 STRM，已保留")
-				continue
-			}
+		relSlash := filepath.ToSlash(plan.relPath)
+		seen[relSlash] = struct{}{}
+		if plan.action == strmFileConflict {
+			f.failures.Add(ScanFailureStrm, relSlash, "已存在无法确认归属的 STRM，已保留")
+			continue
 		}
-		if !onlyMissing {
-			if _, err := MigrateLegacyISOStrmFile(f.root, f.rules.outputRelDir, item.relDirs, item.fileName, item.fileID, f.deps.Settings.ISOFilenameEnabled, canReplace); err != nil {
-				f.failures.Add(ScanFailureStrm, filepath.ToSlash(relPath), err.Error())
-				continue
-			}
+		action := plan.action
+		if err == nil {
+			action, err = writer.apply(plan)
 		}
-		url := BuildPlayURL(f.deps.BaseURL, f.task.AccountID, item.fileID, item.fileName, f.deps.Token, f.deps.SignEnabled, f.deps.Secret)
-		created, updated, err := writeStrmFile(f.root, relPath, url, mode)
 		if err != nil {
-			f.failures.Add(ScanFailureStrm, filepath.ToSlash(relPath), err.Error())
+			f.failures.Add(ScanFailureStrm, relSlash, err.Error())
 			continue
 		}
-		if created {
+		switch action {
+		case strmFileCreate:
 			result.GeneratedCount++
-		} else if updated {
+		case strmFileUpdate:
 			result.UpdatedCount++
 		}
 	}
