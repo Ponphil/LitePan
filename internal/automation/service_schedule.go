@@ -11,32 +11,62 @@ import (
 
 const schedulerInterval = 10 * time.Second
 const startupDelayAfterAuth = 15 * time.Second
+const runStatusWriteTimeout = 5 * time.Second
 
 func (s *Service) Start(ctx context.Context) {
 	if s == nil || s.rules == nil {
 		return
 	}
 	s.mu.Lock()
-	if s.started {
+	if s.started || s.stopping {
 		s.mu.Unlock()
 		return
 	}
 	s.started = true
-	s.appCtx = ctx
+	s.startupReady = false
+	appCtx, cancel := context.WithCancel(ctx)
+	s.appCtx, s.stopApp = appCtx, cancel
+	gate := s.startupGate
 	s.mu.Unlock()
+	if s.runs != nil {
+		writeCtx, cancelWrite := context.WithTimeout(appCtx, runStatusWriteTimeout)
+		err := s.runs.InterruptRunning(writeCtx, time.Now(), "上次程序退出时联动执行中断")
+		cancelWrite()
+		if err != nil {
+			s.log.Warn("恢复上次联动运行记录失败", "err", err)
+		}
+	}
 	go func() {
-		s.mu.Lock()
-		gate := s.startupGate
-		s.mu.Unlock()
-		if !startupwait.Ready(ctx, gate) {
+		if !startupwait.Ready(appCtx, gate) {
 			return
 		}
-		if gate != nil && !startupwait.Delay(ctx, startupDelayAfterAuth) {
+		if gate != nil && !startupwait.Delay(appCtx, startupDelayAfterAuth) {
 			return
 		}
 		s.releaseStartupQueue()
-		s.schedulerLoop(ctx)
+		s.schedulerLoop(appCtx)
 	}()
+}
+
+func (s *Service) Stop(ctx context.Context) error {
+	s.mu.Lock()
+	s.stopping = true
+	s.pendingRuns = nil
+	clear(s.pendingCount)
+	if s.stopApp != nil {
+		s.stopApp()
+	}
+	done := s.runDone
+	s.mu.Unlock()
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *Service) schedulerLoop(ctx context.Context) {
@@ -65,32 +95,29 @@ func (s *Service) scheduleOnce(ctx context.Context) {
 			continue
 		}
 		cfg := decodeMap(rule.TriggerConfig)
-		computed := computeNextRun(rule.TriggerType, cfg, now)
-		nextRun := computed
-		corrected := false
-		if !rule.NextRunAt.IsZero() {
-			nextRun = rule.NextRunAt
-			if rule.TriggerType == domain.AutomationTriggerDaily {
-				normalized := normalizeDailyRun(cfg, nextRun)
-				corrected = !normalized.Equal(nextRun)
-				nextRun = normalized
-			}
+		nextRun := rule.NextRunAt
+		if nextRun.IsZero() {
+			nextRun = computeNextRun(rule.TriggerType, cfg, now)
+		} else if rule.TriggerType == domain.AutomationTriggerDaily {
+			nextRun = normalizeDailyRun(cfg, nextRun)
 		}
-		if nextRun.IsZero() || nextRun.After(now) {
-			if corrected {
-				rule.NextRunAt = nextRun
-				if err := s.rules.Update(ctx, rule); err != nil {
-					s.log.Warn("校正下次运行时间失败", "rule_id", rule.ID, "err", err)
-				}
-			}
+		if nextRun.IsZero() {
 			continue
 		}
-		rule.NextRunAt = advanceNextRun(rule.TriggerType, cfg, nextRun)
-		if err := s.rules.Update(ctx, rule); err != nil {
+		due := !nextRun.After(now)
+		if due {
+			nextRun = advanceNextRun(rule.TriggerType, cfg, nextRun)
+		} else if nextRun.Equal(rule.NextRunAt) {
+			continue
+		}
+		updated, err := s.rules.UpdateSchedule(ctx, rule, rule.Status, nextRun)
+		if err != nil {
 			s.log.Warn("更新下次运行时间失败", "rule_id", rule.ID, "err", err)
 			continue
 		}
-		s.submitRun(rule.ID, "schedule", true)
+		if updated && due {
+			s.submitRun(rule.ID, "schedule", true)
+		}
 	}
 }
 

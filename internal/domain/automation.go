@@ -65,6 +65,8 @@ type AutomationRun struct {
 type AutomationRuleRepository interface {
 	Create(ctx context.Context, rule *AutomationRule) (int64, error)
 	Update(ctx context.Context, rule *AutomationRule) error
+	UpdateSchedule(ctx context.Context, previous *AutomationRule, status string, nextRunAt time.Time) (bool, error)
+	UpdateLastRun(ctx context.Context, run *AutomationRun) error
 	Delete(ctx context.Context, id int64) error
 	Get(ctx context.Context, id int64) (*AutomationRule, error)
 	List(ctx context.Context, includePaused bool) ([]*AutomationRule, error)
@@ -73,6 +75,7 @@ type AutomationRuleRepository interface {
 type AutomationRunRepository interface {
 	Create(ctx context.Context, run *AutomationRun) (int64, error)
 	Update(ctx context.Context, run *AutomationRun) error
+	InterruptRunning(ctx context.Context, finishedAt time.Time, message string) error
 	List(ctx context.Context, ruleID int64, limit int) ([]*AutomationRun, error)
 	Clear(ctx context.Context) (int, error)
 }

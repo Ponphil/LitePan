@@ -207,11 +207,12 @@ func (a *App) Run(ctx context.Context) error {
 }
 
 const (
-	shutdownHTTPBudget    = 8 * time.Second
-	shutdownFuseBudget    = 12 * time.Second
-	shutdownBusBudget     = 3 * time.Second
-	shutdownOfflineBudget = 20 * time.Second
-	shutdownUploadBudget  = 20 * time.Second
+	shutdownHTTPBudget       = 8 * time.Second
+	shutdownAutomationBudget = 6 * time.Second
+	shutdownFuseBudget       = 12 * time.Second
+	shutdownBusBudget        = 3 * time.Second
+	shutdownOfflineBudget    = 20 * time.Second
+	shutdownUploadBudget     = 20 * time.Second
 )
 
 // Shutdown 按依赖反序优雅关闭：先停 HTTP，再卸载 FUSE，最后关 DB。
@@ -240,6 +241,13 @@ func (a *App) Shutdown(ctx context.Context) error {
 		}
 	}
 
+	if a.automation != nil {
+		automationCtx, cancelAutomation := context.WithTimeout(ctx, shutdownAutomationBudget)
+		if err := a.automation.Stop(automationCtx); err != nil {
+			a.log.Warn("自动联动停止异常", "err", err)
+		}
+		cancelAutomation()
+	}
 	if a.offlineDownloads != nil {
 		offlineCtx, cancelOffline := context.WithTimeout(ctx, shutdownOfflineBudget)
 		if err := a.offlineDownloads.Stop(offlineCtx); err != nil {

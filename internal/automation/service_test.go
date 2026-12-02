@@ -23,15 +23,20 @@ import (
 
 func TestRefreshDirectoryClearsOnlyFollowingAccountDirectoryCaches(t *testing.T) {
 	const accountID int64 = 1
+	const legacyAccountID int64 = 3
 	c := cache.NewService(cache.Options{MaxItems: 32})
 	t.Cleanup(c.Close)
 	c.Set(cache.DirKey(accountID, "deep-a"), cache.DirList{{ID: "old-a"}}, time.Hour)
 	c.Set(cache.DirKey(accountID, "deep-b"), cache.DirList{{ID: "old-b"}}, time.Hour)
 	c.Set(cache.FileInfoKey(accountID, "file-1"), domain.FileItem{ID: "file-1"}, time.Hour)
 	c.Set(cache.DirKey(2, "other-account"), cache.DirList{{ID: "keep"}}, time.Hour)
+	c.Set(cache.DirKey(legacyAccountID, "legacy-root"), cache.DirList{{ID: "old-legacy"}}, time.Hour)
 
 	organizeSvc := mediaorganize.NewService(mediaorganize.ServiceOptions{
-		Repo: newMediaOrganizeTaskRepo(&domain.MediaOrganizeTask{ID: "org-1", AccountID: accountID}),
+		Repo: newMediaOrganizeTaskRepo(
+			&domain.MediaOrganizeTask{ID: "org-1", AccountID: accountID},
+			&domain.MediaOrganizeTask{ID: "legacy", Config: json.RawMessage(`{"account_id":"3"}`)},
+		),
 	})
 	strmSvc := newTestStrmService(t, newStrmTaskRepo(&domain.StrmTask{ID: 10, AccountID: accountID}))
 	service := New(Options{
@@ -40,11 +45,14 @@ func TestRefreshDirectoryClearsOnlyFollowingAccountDirectoryCaches(t *testing.T)
 		Strm:     strmSvc,
 	})
 
-	result := service.executeAction(context.Background(), RuleAction{Type: domain.AutomationActionCacheClear}, []RuleAction{
-		{Type: domain.AutomationActionOrganize, Params: map[string]any{"task_id": "org-1"}},
-		{Type: domain.AutomationActionStrm, Params: map[string]any{"task_id": 10}},
-	})
-	if result["success"] != true || result["message"] != "已刷新 1 个账号的目录缓存" {
+	actions := prepareActions(decodeActions([]byte(`[
+		{"type":"cache_clear"},
+		{"type":"organize","params":{"task_id":" org-1 "}},
+		{"type":"strm","params":{"task_id":" 10 "}},
+		{"type":"organize","params":{"task_id":"legacy"}}
+	]`)))
+	result := service.executeAction(context.Background(), actions[0], actions[1:])
+	if result["success"] != true || result["message"] != "已刷新 2 个账号的目录缓存" {
 		t.Fatalf("刷新结果异常: %#v", result)
 	}
 	for _, parentID := range []string{"deep-a", "deep-b"} {
@@ -57,6 +65,9 @@ func TestRefreshDirectoryClearsOnlyFollowingAccountDirectoryCaches(t *testing.T)
 	}
 	if _, ok := c.Get(cache.DirKey(2, "other-account")); !ok {
 		t.Fatal("其他账号的目录缓存不应被清除")
+	}
+	if _, ok := c.Get(cache.DirKey(legacyAccountID, "legacy-root")); ok {
+		t.Fatal("旧版整理任务配置里的账号目录缓存未清除")
 	}
 }
 
@@ -367,7 +378,7 @@ func TestValidateRuleRequiresLibrarySelectionForEmbyLibraryMode(t *testing.T) {
 
 func TestStrmScrapeOutcome(t *testing.T) {
 	t.Parallel()
-	if got := normalizeStrmScrapeFailurePolicy(nil); got != strmScrapeFailurePolicyAllFailed {
+	if got := parseStrmScrapeActionParams(nil).failurePolicy; got != strmScrapeFailurePolicyAllFailed {
 		t.Fatalf("旧规则缺少中断条件时应使用默认值，实际 %q", got)
 	}
 
@@ -402,7 +413,7 @@ func TestEvaluateOrganizeAction(t *testing.T) {
 	tests := []struct {
 		name        string
 		summary     map[string]any
-		params      map[string]any
+		maxRisk     int
 		completed   bool
 		success     bool
 		risk        float64
@@ -412,6 +423,7 @@ func TestEvaluateOrganizeAction(t *testing.T) {
 		{
 			name:      "全部正常跳过不阻断",
 			summary:   map[string]any{"total": 67, "skipped": 67, "normal_skipped": 67},
+			maxRisk:   0,
 			completed: true, success: true, risk: 0, riskTotal: 0,
 			messagePart: "异常比例 0%",
 		},
@@ -420,7 +432,7 @@ func TestEvaluateOrganizeAction(t *testing.T) {
 			summary: map[string]any{
 				"total": 10, "skipped": 4, "normal_skipped": 2, "abnormal_skipped": 2,
 			},
-			params:    map[string]any{"max_risk_percent": 30},
+			maxRisk:   30,
 			completed: true, success: true, risk: 25, riskTotal: 8,
 			messagePart: "异常比例 25%",
 		},
@@ -429,7 +441,7 @@ func TestEvaluateOrganizeAction(t *testing.T) {
 			summary: map[string]any{
 				"total": 10, "skipped": 4, "normal_skipped": 2, "abnormal_skipped": 3,
 			},
-			params:    map[string]any{"max_risk_percent": 30},
+			maxRisk:   30,
 			completed: true, success: false, risk: 37.5, riskTotal: 8,
 			messagePart: "超过允许值 30%",
 		},
@@ -438,7 +450,7 @@ func TestEvaluateOrganizeAction(t *testing.T) {
 			summary: map[string]any{
 				"total": 10, "failed": 1,
 			},
-			params:    map[string]any{"max_risk_percent": 100},
+			maxRisk:   100,
 			completed: true, success: false, risk: 10, riskTotal: 10,
 			messagePart: "失败项：1 个",
 		},
@@ -447,7 +459,7 @@ func TestEvaluateOrganizeAction(t *testing.T) {
 			summary: map[string]any{
 				"total": 3, "skipped": 1,
 			},
-			params:    map[string]any{},
+			maxRisk:   30,
 			completed: true, success: false, risk: 33.33, riskTotal: 3,
 			messagePart: "超过允许值 30%",
 		},
@@ -456,14 +468,14 @@ func TestEvaluateOrganizeAction(t *testing.T) {
 			summary: map[string]any{
 				"total": 10, "stopped": true,
 			},
-			params:    map[string]any{},
+			maxRisk:   30,
 			completed: true, success: false, risk: 0, riskTotal: 10,
 			messagePart: "已停止",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := evaluateOrganizeAction(tt.summary, tt.params, tt.completed)
+			got := evaluateOrganizeAction(tt.summary, tt.maxRisk, tt.completed)
 			if got.success != tt.success || got.riskPercent != tt.risk || got.riskTotal != tt.riskTotal {
 				t.Fatalf("结果 = success:%v risk:%v total:%d，期望 success:%v risk:%v total:%d",
 					got.success, got.riskPercent, got.riskTotal, tt.success, tt.risk, tt.riskTotal)
@@ -730,7 +742,36 @@ func (r *automationRuleRepo) Update(_ context.Context, rule *domain.AutomationRu
 		return r.updateErr
 	}
 	copy := *rule
+	if existing := r.rules[rule.ID]; existing != nil {
+		copy.LastRunAt = existing.LastRunAt
+		copy.LastRunStatus = existing.LastRunStatus
+		copy.LastRunMessage = existing.LastRunMessage
+	}
 	r.rules[rule.ID] = &copy
+	return nil
+}
+
+func (r *automationRuleRepo) UpdateSchedule(_ context.Context, previous *domain.AutomationRule, status string, nextRunAt time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.updateErr != nil {
+		return false, r.updateErr
+	}
+	rule := r.rules[previous.ID]
+	if rule == nil || rule.Status != previous.Status || rule.TriggerType != previous.TriggerType ||
+		string(rule.TriggerConfig) != string(previous.TriggerConfig) || !rule.NextRunAt.Equal(previous.NextRunAt) {
+		return false, nil
+	}
+	rule.Status, rule.NextRunAt = status, nextRunAt
+	return true, nil
+}
+
+func (r *automationRuleRepo) UpdateLastRun(_ context.Context, run *domain.AutomationRun) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if rule := r.rules[run.RuleID]; rule != nil {
+		rule.LastRunAt, rule.LastRunStatus, rule.LastRunMessage = run.FinishedAt, run.Status, run.Message
+	}
 	return nil
 }
 
@@ -783,6 +824,17 @@ func (r *automationRunRepo) Update(_ context.Context, run *domain.AutomationRun)
 	defer r.mu.Unlock()
 	copy := *run
 	r.runs[run.ID] = &copy
+	return nil
+}
+
+func (r *automationRunRepo) InterruptRunning(_ context.Context, finishedAt time.Time, message string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, run := range r.runs {
+		if run.Status == domain.AutomationRunRunning {
+			run.Status, run.Message, run.FinishedAt = domain.AutomationRunFailed, message, finishedAt
+		}
+	}
 	return nil
 }
 

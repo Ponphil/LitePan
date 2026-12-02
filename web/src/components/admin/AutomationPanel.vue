@@ -121,7 +121,7 @@
               <div v-else-if="runs.length === 0" class="runs-drawer-empty">暂无运行记录</div>
               <ul v-else class="runs-list">
                 <li v-for="run in runs" :key="run.id" class="runs-item" :class="run.status">
-                  <button type="button" class="runs-card-head" @click="toggleRunExpanded(run.id)">
+                  <button type="button" class="runs-card-head" :title="run.message" @click="toggleRunExpanded(run.id)">
                     <span class="runs-item-name">{{ ruleNameById(run.rule_id) }}</span>
                     <span class="runs-status-mini" :class="run.status">{{ runStatusText(run.status) }}</span>
                     <SvgIcon name="chevron-down" size="1em" class="runs-expand-ico" :class="{ open: isRunExpanded(run.id) }" />
@@ -139,6 +139,7 @@
                       </div>
                     </li>
                   </ul>
+                  <p v-else-if="isRunExpanded(run.id) && run.message" class="runs-steps runs-step-msg">{{ run.message }}</p>
                 </li>
               </ul>
             </div>
