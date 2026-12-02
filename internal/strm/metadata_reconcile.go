@@ -181,7 +181,7 @@ func syncMetadata(ctx context.Context, req metadataSyncRequest) (metadataSyncRes
 		if err == nil {
 			result.Deleted, err = deleteLocalMetadata(ctx, req.Root, plan.staleSubdirSidecars, req.Failures, req.OnProgress)
 			if err == nil && result.Deleted < int64(len(plan.staleSubdirSidecars)) {
-				// 保留旧 STRM 作为附件归属依据，下次同步可以安全重试。
+				// 保留旧 STRM，重试时仍可确认附件归属。
 				err = fmt.Errorf("部分过期子目录元数据未能清理，已保留关联 STRM")
 			}
 		}
@@ -270,7 +270,7 @@ func buildMetadataSyncPlan(ctx context.Context, req metadataSyncRequest) (metada
 				if !metadataBelongsToStaleSTRM(item.fileName, owners) {
 					plan.uploads = append(plan.uploads, item)
 				} else if metadataSubdir {
-					// 同目录附件由 STRM 清理阶段处理，已确认归属的子目录附件在这里收尾。
+					// 此处只清理已确认归属的子目录附件。
 					plan.staleSubdirSidecars = append(plan.staleSubdirSidecars, item)
 				}
 			}

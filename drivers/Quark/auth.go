@@ -84,7 +84,7 @@ func (d *Driver) absorbSetCookie(ctx context.Context, header http.Header) {
 	newCookie, persist := d.cookie, d.persist
 	d.mu.Unlock()
 
-	// 写库失败时先用内存中的 Cookie，并在后续响应重试落库。
+	// 写库失败时先使用内存 Cookie，下次响应再落库。
 	err := persist(ctx, domain.AuthCredentials{Cookie: newCookie})
 	d.mu.Lock()
 	d.cookieDirty = err != nil || d.cookie != newCookie

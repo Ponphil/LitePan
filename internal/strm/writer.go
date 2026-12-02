@@ -229,7 +229,7 @@ func (w strmFileWriter) apply(plan strmFilePlan) (strmFileAction, error) {
 			return strmFileSkip, err
 		}
 	}
-	// 全量同步仍会重写相同链接，状态检查只显示有变化的文件。
+	// 全量同步也重写未变化的链接。
 	if plan.action != strmFileSkip || w.mode == domain.StrmScanModeFullSync {
 		if err := WriteStrmFile(w.root, plan.relPath, plan.url); err != nil {
 			return strmFileSkip, err

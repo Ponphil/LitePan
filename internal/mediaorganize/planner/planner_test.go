@@ -1481,66 +1481,83 @@ func TestMovePlanSkipsAlreadyOrganizedTVFileWhenTargetExists(t *testing.T) {
 	}
 }
 
-func TestMovePlanMarksOverwriteTargetWhenTargetExists(t *testing.T) {
-	filename := "钢铁森林 (2026) S01E01 [2160p H.265 DDP 5.1].mkv"
-	fs := &mockFS{dirs: map[string][]domain.FileItem{
-		"root": {
-			{ID: "show", Name: "钢铁森林 (2026) {tmdb-281392}", IsDir: true},
-			{ID: "target", Name: "整理目标", IsDir: true},
-		},
-		"show":           {{ID: "season1", Name: "Season 01", IsDir: true}},
-		"season1":        {{ID: "ep01", Name: filename}},
-		"target":         {{ID: "target_show", Name: "钢铁森林 (2026) {tmdb-281392}", IsDir: true}},
-		"target_show":    {{ID: "target_season1", Name: "Season 01", IsDir: true}},
-		"target_season1": {{ID: "existing_ep01", Name: filename}},
-	}}
-	p := planner.New(
-		context.Background(),
-		fs,
-		1,
-		planner.TaskConfig{
-			TargetDirectoryID: "root",
-			TargetRootID:      "target",
-			ActionType:        "move",
-			MediaType:         "auto",
-			RenameMarker:      "off",
-			UseTMDB:           true,
-			Recursive:         true,
-		},
-		planner.Settings{"mo_tmdb_api_key": "test-key", "mo_overwrite_existing": true},
-		"task-test",
-		&mockTMDB{
-			lookupFn: func(id string) map[string]any {
-				if id == "281392" {
-					return map[string]any{"id": 281392, "name": "钢铁森林", "original_name": "钢铁森林", "first_air_date": "2026-01-01"}
+func TestMovePlanAllowsOverwritingOnlyFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		isDir bool
+	}{
+		{name: "同名文件可覆盖"},
+		{name: "同名目录跳过", isDir: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filename := "钢铁森林 (2026) S01E01 [2160p H.265 DDP 5.1].mkv"
+			fs := &mockFS{dirs: map[string][]domain.FileItem{
+				"root": {
+					{ID: "show", Name: "钢铁森林 (2026) {tmdb-281392}", IsDir: true},
+					{ID: "target", Name: "整理目标", IsDir: true},
+				},
+				"show":           {{ID: "season1", Name: "Season 01", IsDir: true}},
+				"season1":        {{ID: "ep01", Name: filename}},
+				"target":         {{ID: "target_show", Name: "钢铁森林 (2026) {tmdb-281392}", IsDir: true}},
+				"target_show":    {{ID: "target_season1", Name: "Season 01", IsDir: true}},
+				"target_season1": {{ID: "existing_ep01", Name: filename, IsDir: tc.isDir}},
+			}}
+			p := planner.New(
+				context.Background(),
+				fs,
+				1,
+				planner.TaskConfig{
+					TargetDirectoryID: "root",
+					TargetRootID:      "target",
+					ActionType:        "move",
+					MediaType:         "auto",
+					RenameMarker:      "off",
+					UseTMDB:           true,
+					Recursive:         true,
+				},
+				planner.Settings{"mo_tmdb_api_key": "test-key", "mo_overwrite_existing": true},
+				"task-test",
+				&mockTMDB{
+					lookupFn: func(id string) map[string]any {
+						if id == "281392" {
+							return map[string]any{"id": 281392, "name": "钢铁森林", "original_name": "钢铁森林", "first_air_date": "2026-01-01"}
+						}
+						return nil
+					},
+				},
+				func(string) {},
+				nil,
+				func() error { return nil },
+			)
+			plan, err := p.Build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			fileIdx := -1
+			for i := range plan.Actions {
+				if plan.Actions[i].SourceID == "ep01" {
+					fileIdx = i
+					break
 				}
-				return nil
-			},
-		},
-		func(string) {},
-		nil,
-		func() error { return nil },
-	)
-	plan, err := p.Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	fileIdx := -1
-	for i := range plan.Actions {
-		if plan.Actions[i].SourceID == "ep01" {
-			fileIdx = i
-			break
-		}
-	}
-	if fileIdx < 0 {
-		t.Fatalf("expected file move action, actions=%+v", plan.Actions)
-	}
-	fileAction := plan.Actions[fileIdx]
-	if fileAction.Status == "skipped" {
-		t.Fatalf("overwrite should keep action pending: %+v", fileAction)
-	}
-	if got := fmt.Sprint(fileAction.Metadata["_overwrite_target_id"]); got != "existing_ep01" {
-		t.Fatalf("overwrite target id = %q, want existing_ep01; action=%+v", got, fileAction)
+			}
+			if fileIdx < 0 {
+				t.Fatalf("expected file move action, actions=%+v", plan.Actions)
+			}
+			fileAction := plan.Actions[fileIdx]
+			if tc.isDir {
+				_, hasOverwrite := fileAction.Metadata["_overwrite_target_id"]
+				if fileAction.Status != "skipped" || !strings.Contains(fileAction.Error, "同名目录") || hasOverwrite {
+					t.Fatalf("预览应跳过同名目录：%+v", fileAction)
+				}
+				return
+			}
+			if fileAction.Status == "skipped" {
+				t.Fatalf("overwrite should keep action pending: %+v", fileAction)
+			}
+			if got := fmt.Sprint(fileAction.Metadata["_overwrite_target_id"]); got != "existing_ep01" {
+				t.Fatalf("overwrite target id = %q, want existing_ep01; action=%+v", got, fileAction)
+			}
+		})
 	}
 }
 

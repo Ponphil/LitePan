@@ -165,7 +165,7 @@ func (d *Driver) GetFileInfo(ctx context.Context, fileID string) (*domain.FileIt
 	}
 	info, err := c.Stat(path)
 	fi, _ := info.(*gowebdav.File)
-	// 部分服务端将缺少尾斜杠的目录 PROPFIND 重定向到普通页面。
+	// 某些服务端要求目录的 PROPFIND 路径带尾斜杠。
 	if gowebdav.IsErrCode(err, http.StatusOK) && !strings.HasSuffix(path, "/") {
 		retried, retryErr := c.Stat(path + "/")
 		directory, _ := retried.(*gowebdav.File)

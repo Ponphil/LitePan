@@ -376,11 +376,67 @@ func TestValidateRuleRequiresLibrarySelectionForEmbyLibraryMode(t *testing.T) {
 	}
 }
 
+func TestParseLegacyActionParams(t *testing.T) {
+	actions := decodeActions([]byte(`[
+		{"type":"delay"},
+		{"type":"delay","params":{"seconds":" 4 "}},
+		{"type":"delay","params":{"seconds":100000}},
+		{"type":"strm","params":{"task_id":12}},
+		{"type":"strm","params":{"task_id":" 12 ","run_mode":" full "}},
+		{"type":"emby_refresh","params":{}},
+		{"type":"emby_complete_media_info","params":{"emby_id":" server ","mode":" library ","library_id":" movies "}}
+	]`))
+	for i, want := range []int{1, 4, 24 * 3600} {
+		if got := parseDelaySeconds(actions[i].Params); got != want {
+			t.Fatalf("延时动作 %d 得到 %d 秒，期望 %d 秒", i, got, want)
+		}
+	}
+	for i, wantMode := range []string{domain.StrmRunModeAuto, domain.StrmRunModeFull} {
+		if got := parseStrmScanParams(actions[i+3].Params); got.taskID != 12 || got.runMode != wantMode {
+			t.Fatalf("STRM 参数=%+v，期望 ID=12，模式=%q", got, wantMode)
+		}
+	}
+	if got := parseEmbyActionParams(actions[5].Params); got != (embyActionParams{mode: "global"}) {
+		t.Fatalf("旧 Emby 规则应默认全库并由反代服务选择实例：%+v", got)
+	}
+	if got := parseEmbyActionParams(actions[6].Params); got != (embyActionParams{configID: "server", mode: "library", libraryID: "movies"}) {
+		t.Fatalf("指定实例和媒体库的补全参数有误：%+v", got)
+	}
+
+	if got := parseStrmScrapeActionParams(nil); got.writeMode != "" || got.failurePolicy != strmScrapeFailurePolicyAllFailed {
+		t.Fatalf("旧刮削规则应沿用全局写入模式和默认中断条件：%+v", got)
+	}
+	for i, action := range decodeActions([]byte(`[
+		{"params":{"library_id":" lib "}},
+		{"params":{"library_id":"lib","refresh_mode":"1"}}
+	]`)) {
+		if got := parseFnosLibraryActionParams(action.Params); got.libraryID != "lib" || got.refreshMode != i {
+			t.Fatalf("飞牛刷新模式应为 %d：%+v", i, got)
+		}
+	}
+}
+
+func TestPrepareLegacyOrganizeParams(t *testing.T) {
+	actions := prepareActions(decodeActions([]byte(`[
+		{"type":"organize","params":{"task_id":" org-01 "}},
+		{"type":"organize","params":{"task_id":12,"max_risk_percent":"0"}},
+		{"type":"organize","params":{"task_id":"old","max_risk_percent":null}},
+		{"type":"organize","params":{"task_id":"upper","max_risk_percent":120}},
+		{"type":"organize","params":{"task_id":"lower","max_risk_percent":-2}}
+	]`)))
+	for i, want := range []organizeActionParams{
+		{taskID: "org-01", maxRiskPercent: 30}, {taskID: "12", maxRiskPercent: 0},
+		{taskID: "old", maxRiskPercent: 30}, {taskID: "upper", maxRiskPercent: 100},
+		{taskID: "lower", maxRiskPercent: 0},
+	} {
+		if got := actions[i].organize; got != want {
+			t.Fatalf("旧版目录整理参数为 %+v，期望 %+v", got, want)
+		}
+	}
+}
+
 func TestStrmScrapeOutcome(t *testing.T) {
 	t.Parallel()
-	if got := parseStrmScrapeActionParams(nil).failurePolicy; got != strmScrapeFailurePolicyAllFailed {
-		t.Fatalf("旧规则缺少中断条件时应使用默认值，实际 %q", got)
-	}
 
 	tests := []struct {
 		name     string

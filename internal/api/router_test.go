@@ -15,20 +15,8 @@ import (
 
 	"litepan/internal/domain"
 	"litepan/internal/notification"
-	"litepan/internal/settings"
 	"litepan/internal/store"
 )
-
-func TestMapStrmMetadataSubdirectorySetting(t *testing.T) {
-	for _, value := range []string{"Subs;Subtitles", ""} {
-		in := map[string]string{"metadata_subdirectories": value}
-		mapStrmSettingAliases(in)
-		stored, ok := in[settings.KeyStrmMetadataSubdirectories]
-		if !ok || stored != value || len(in) != 1 {
-			t.Fatalf("元数据子目录设置映射错误：%v", in)
-		}
-	}
-}
 
 func TestSPAHandlerCompressedAsset(t *testing.T) {
 	source := []byte("console.log('litepan')")

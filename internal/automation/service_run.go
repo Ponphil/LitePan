@@ -106,7 +106,7 @@ func (s *Service) runRule(id int64, triggerSource string) {
 	run.Message = message
 	run.Result = mustJSON(map[string]any{"steps": steps})
 	run.FinishedAt = time.Now()
-	// 动作上下文可能已取消，运行记录仍需要落库。
+	// 取消执行后仍需保存记录。
 	writeCtx, cancelWrite := context.WithTimeout(context.WithoutCancel(ctx), runStatusWriteTimeout)
 	defer cancelWrite()
 	if err := s.runs.Update(writeCtx, run); err != nil {

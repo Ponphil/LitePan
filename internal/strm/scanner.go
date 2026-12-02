@@ -893,7 +893,6 @@ func isMetadataExtension(name string, metaExts map[string]struct{}) bool {
 
 var strmImageSidecarSuffixes = []string{"", "-poster", "-thumb", "-fanart", "-backdrop", "-banner", "-landscape", "-clearlogo", "-clearart", "-logo", "-discart", "-keyart"}
 
-// removeStaleStrmAndSameStemSidecars 删除过期 STRM 及其专属附件。
 func removeStaleStrmAndSameStemSidecars(root *os.Root, strmPath string) error {
 	if err := root.Remove(strmPath); err != nil {
 		return err

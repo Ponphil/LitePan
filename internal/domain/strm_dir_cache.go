@@ -14,8 +14,7 @@ type StrmDirCacheEntry struct {
 	LastSeenAt  time.Time
 }
 
-// RemoteDirPath 以账号挂载根开始，依次记录目录 ID，最后一项为当前目录。
-// Path 是挂载根以下的路径，每个非根 ID 对应一段。
+// RemoteDirPath 保存挂载根下的路径及从根到当前目录的 ID 链。
 type RemoteDirPath struct {
 	Path        string
 	AncestorIDs []string

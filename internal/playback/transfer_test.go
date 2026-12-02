@@ -42,22 +42,27 @@ func TestOriginalFullCopyResumesOnlyMatchingPartialResponse(t *testing.T) {
 	for _, tc := range []struct {
 		name, etag, resumedETag, contentRange string
 		status, calls                         int
-		want                                  string
+		firstBody, want                       string
 	}{
-		{"续读", `"v1"`, `"v1"`, "bytes 3-5/6", 206, 2, "abcdef"},
-		{"忽略 Range", `"v1"`, `"v1"`, "", 200, 2, "abc"},
-		{"版本变化", `"v1"`, `"v2"`, "bytes 3-5/6", 206, 2, "abc"},
-		{"区间不符", `"v1"`, `"v1"`, "bytes 0-2/6", 206, 2, "abc"},
-		{"总长度不符", `"v1"`, `"v1"`, "bytes 3-5/8", 206, 2, "abc"},
-		{"无版本标识", "", "", "", 0, 1, "abc"},
+		{"续读", `"v1"`, `"v1"`, "bytes 3-5/6", 206, 2, "abc", "abcdef"},
+		{"忽略 Range", `"v1"`, `"v1"`, "", 200, 2, "abc", "abc"},
+		{"版本变化", `"v1"`, `"v2"`, "bytes 3-5/6", 206, 2, "abc", "abc"},
+		{"续读响应只有修改时间", `"v1"`, "", "bytes 3-5/6", 206, 2, "abc", "abc"},
+		{"区间不符", `"v1"`, `"v1"`, "bytes 0-2/6", 206, 2, "abc", "abc"},
+		{"总长度不符", `"v1"`, `"v1"`, "bytes 3-5/8", 206, 2, "abc", "abc"},
+		{"仅有修改时间", "", "", "", 0, 1, "abc", "abc"},
+		{"弱 ETag", `W/"v1"`, "", "", 0, 1, "abc", "abc"},
+		{"格式错误的 ETag", `"v1", "v2"`, "", "", 0, 1, "abc", "abc"},
+		{"仅有修改时间且响应完整", "", "", "", 0, 1, "abcdef", "abcdef"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Last-Modified", "Wed, 02 Dec 2026 02:00:00 GMT")
 				if calls.Add(1) == 1 {
 					w.Header().Set("Content-Length", "6")
 					w.Header().Set("ETag", tc.etag)
-					_, _ = io.WriteString(w, "abc")
+					_, _ = io.WriteString(w, tc.firstBody)
 					return
 				}
 				if tc.calls == 1 || r.Header.Get("Range") != "bytes=3-5" || r.Header.Get("If-Range") != tc.etag {

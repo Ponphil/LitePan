@@ -17,7 +17,7 @@ const (
 	fullListEmptyRetryWait = 250 * time.Millisecond
 )
 
-// ListAllFiles 通过 cur=0 递归列出文件。分页或条目异常时标记清单不完整。
+// ListAllFiles 用 cur=0 递归列文件，并校验清单完整性。
 func (d *Driver) ListAllFiles(ctx context.Context, rootID string) (driver.FullListResult, error) {
 	root := d.normalizeParent(rootID)
 	return collectFullListPages(ctx, func(ctx context.Context, offset, limit int) (fullListPage, error) {
@@ -183,7 +183,7 @@ func buildDirPath(paths []dirPathEntry, dirID, selfName, rootID string) (domain.
 	return domain.RemoteDirPath{Path: strings.Join(append(segs, name), "/"), AncestorIDs: append(ids, dirID)}, true
 }
 
-// pathSegmentName 替换目录名自带的斜杠，避免扫描时被当作目录层级。
+// pathSegmentName 替换名称里的斜杠，保留目录层级。
 func pathSegmentName(name string) string {
 	name = strings.ReplaceAll(strings.TrimSpace(name), "/", "_")
 	return strings.ReplaceAll(name, "\\", "_")

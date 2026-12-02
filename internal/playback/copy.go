@@ -21,7 +21,7 @@ func (s *Service) originalLinkHolder(accountID int64, fileID string, res Resolve
 	}
 }
 
-// CopyOriginalFull 从头获取源文件，成功后返回实际写入的字节数。
+// CopyOriginalFull 下载完整源文件并返回写入的字节数。
 func (s *Service) CopyOriginalFull(ctx context.Context, w io.Writer, accountID int64, fileID string, res Resolved) (int64, error) {
 	if s == nil || w == nil || accountID <= 0 || fileID == "" || res.Link.URL == "" {
 		return 0, domain.Errorf(domain.CodeValidation, "源文件下载参数无效")
@@ -36,7 +36,7 @@ func (s *Service) CopyOriginalFull(ctx context.Context, w io.Writer, accountID i
 		size = -1
 	}
 	dst := &fullCopyWriter{Writer: w}
-	var validator string
+	var etag string
 	var lastErr error
 	for try := 0; try < transferRetries; try++ {
 		if try > 0 {
@@ -44,7 +44,7 @@ func (s *Service) CopyOriginalFull(ctx context.Context, w io.Writer, accountID i
 				return 0, err
 			}
 		}
-		resp, err := s.doFullRequest(ctx, accountID, link, dst.offset, size, validator)
+		resp, err := s.doFullRequest(ctx, accountID, link, dst.offset, size, etag)
 		if err != nil {
 			if ctx.Err() != nil {
 				return 0, ctx.Err()
@@ -78,7 +78,7 @@ func (s *Service) CopyOriginalFull(ctx context.Context, w io.Writer, accountID i
 				resp.Body.Close()
 				return 0, domain.Wrap(domain.CodeDriverError, fmt.Errorf("源盘无法安全续读：%v", err))
 			}
-			if got := fullCopyValidator(resp); got != validator {
+			if got := fullCopyETag(resp); got != etag {
 				resp.Body.Close()
 				return 0, domain.Errorf(domain.CodeDriverError, "源文件校验标识已变化，已停止续读")
 			}
@@ -89,7 +89,7 @@ func (s *Service) CopyOriginalFull(ctx context.Context, w io.Writer, accountID i
 			if resp.ContentLength >= 0 {
 				size = resp.ContentLength
 			}
-			validator = fullCopyValidator(resp)
+			etag = fullCopyETag(resp)
 		}
 		_, err = io.Copy(dst, resp.Body)
 		closeErr := resp.Body.Close()
@@ -109,7 +109,7 @@ func (s *Service) CopyOriginalFull(ctx context.Context, w io.Writer, accountID i
 			return dst.offset, closeErr
 		}
 		lastErr = err
-		if dst.offset > 0 && (size <= dst.offset || validator == "") {
+		if dst.offset > 0 && (size <= dst.offset || etag == "") {
 			return 0, err
 		}
 	}
@@ -132,21 +132,23 @@ func (w *fullCopyWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func fullCopyValidator(resp *http.Response) string {
+// 续读只接受强 ETag，修改时间无法确认内容一致。
+func fullCopyETag(resp *http.Response) string {
 	if resp.Uncompressed || (resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity") {
 		return ""
 	}
-	if etag := resp.Header.Get("ETag"); len(etag) >= 2 && strings.HasPrefix(etag, `"`) && strings.HasSuffix(etag, `"`) {
-		return etag
+	values := resp.Header.Values("ETag")
+	if len(values) != 1 {
+		return ""
 	}
-	value := resp.Header.Get("Last-Modified")
-	if _, err := http.ParseTime(value); err == nil {
-		return value
+	etag := values[0]
+	if len(etag) < 2 || etag[0] != '"' || etag[len(etag)-1] != '"' || strings.ContainsAny(etag[1:len(etag)-1], "\" \t") {
+		return ""
 	}
-	return ""
+	return etag
 }
 
-func (s *Service) doFullRequest(ctx context.Context, accountID int64, link domain.DownloadInfo, offset, size int64, validator string) (*http.Response, error) {
+func (s *Service) doFullRequest(ctx context.Context, accountID int64, link domain.DownloadInfo, offset, size int64, etag string) (*http.Response, error) {
 	_, limit := transferSettings(link)
 	release, err := s.transferLimits.acquireBlocking(ctx, accountID, limit)
 	if err != nil {
@@ -171,7 +173,7 @@ func (s *Service) doFullRequest(ctx context.Context, accountID int64, link domai
 	req.Header.Del("If-Range")
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, size-1))
-		req.Header.Set("If-Range", validator)
+		req.Header.Set("If-Range", etag)
 	}
 	resp, err := s.upstreamClient(link).Do(req)
 	if err != nil {

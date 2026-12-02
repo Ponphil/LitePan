@@ -100,7 +100,7 @@ func parseFnosLibraryActionParams(params map[string]any) fnosLibraryActionParams
 	}
 }
 
-// preparedAction 保留原始动作，只提前解析刷新目录会读取的后续任务参数。
+// preparedAction 预解析刷新目录所依赖的任务参数。
 type preparedAction struct {
 	RuleAction
 	organize organizeActionParams

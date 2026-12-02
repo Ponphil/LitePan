@@ -42,12 +42,12 @@ type AuthRefresher interface {
 	RefreshAuth(ctx context.Context, caller RefreshCaller) (RefreshOutcome, error)
 }
 
-// AccessTokenExpiryReader 从凭据读取驱动已知的到期时间，仅用于刷新调度。
+// AccessTokenExpiryReader 从凭据读取到期时间，供调度使用。
 type AccessTokenExpiryReader interface {
 	AccessTokenExpiry(token string) time.Time
 }
 
-// ClassifyOAuthRefreshError 根据驱动返回的错误判断是否需要重新授权。
+// ClassifyOAuthRefreshError 区分可重试和需重新授权的错误。
 func ClassifyOAuthRefreshError(err error) RefreshOutcome {
 	var refreshErr *AuthRefreshError
 	if errors.As(err, &refreshErr) {

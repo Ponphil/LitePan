@@ -54,7 +54,7 @@ func useEnhancedScan(ctx context.Context, task *domain.StrmTask, deps ScanDeps, 
 	return deps.Files.SupportsFullList(ctx, task.AccountID)
 }
 
-// scanEnhancedTask 从递归清单还原文件路径，复用普通扫描的生成和清理。
+// scanEnhancedTask 从全量清单恢复路径，再生成 STRM。
 func scanEnhancedTask(
 	ctx context.Context,
 	task *domain.StrmTask,
@@ -174,7 +174,7 @@ func matchesDirKeywordRules(dirs, rules []string) bool {
 	return false
 }
 
-// pruneDirCache 清理任务根内未出现在本次清单中的目录映射。
+// pruneDirCache 清理任务内失效的目录映射。
 func pruneDirCache(ctx context.Context, deps ScanDeps, task *domain.StrmTask, entries []driver.FullListEntry) error {
 	if deps.DirCache == nil || len(entries) == 0 {
 		return nil
@@ -196,7 +196,7 @@ func pruneDirCache(ctx context.Context, deps ScanDeps, task *domain.StrmTask, en
 			seen[pid] = struct{}{}
 		}
 	}
-	// 覆盖目录数不足缓存的一半时，保留旧映射以防漏扫。
+	// 清单覆盖不足一半时保留旧映射。
 	if len(seen) > 0 && len(seen)*2 < len(existing) {
 		return nil
 	}
@@ -215,7 +215,7 @@ func pruneDirCache(ctx context.Context, deps ScanDeps, task *domain.StrmTask, en
 	return nil
 }
 
-// 只有包含任务根 ID 的缓存才能用于扫描，旧缓存按需反查补齐。
+// 旧缓存缺少任务根 ID 时需重新查询。
 func resolveDirPaths(ctx context.Context, deps ScanDeps, accountID int64, rootID string, details map[string]unresolvedEnhancedDir) (map[string][]string, map[string]unresolvedEnhancedDir, error) {
 	out := make(map[string][]string, len(details))
 	unresolved := make(map[string]unresolvedEnhancedDir)

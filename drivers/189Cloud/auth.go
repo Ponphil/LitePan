@@ -140,7 +140,7 @@ func (d *Driver) refreshSession(ctx context.Context, accessToken string) error {
 	d.mu.Unlock()
 	if rotated && d.persist != nil {
 		if err := d.persist(ctx, domain.AuthCredentials{RefreshToken: nextRefresh}); err != nil {
-			// 本进程仍使用服务端已轮换的令牌，以便恢复后重新落库。
+			// 保留已轮换的令牌，供后续重试落库。
 			d.mu.Lock()
 			d.refreshToken = nextRefresh
 			d.mu.Unlock()

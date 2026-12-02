@@ -36,7 +36,7 @@ func (s *Service) ClearDirCache(ctx context.Context, accountID int64) (int64, er
 	return s.dirCache.DeleteByAccount(ctx, accountID)
 }
 
-// ReconcileDirCache 在浏览时修正增强扫描已缓存的目录路径。
+// ReconcileDirCache 按浏览结果更新目录缓存。
 func (s *Service) ReconcileDirCache(ctx context.Context, accountID int64, parentID, path string, children []domain.FileItem) {
 	if s.dirCache == nil || s.settings == nil {
 		return
@@ -65,7 +65,7 @@ func (s *Service) ReconcileDirCache(ctx context.Context, accountID int64, parent
 		if !ok {
 			continue
 		}
-		// 目录名内的斜杠在浏览路径中有歧义，等价时保留驱动的规范路径。
+		// 路径等价时保留驱动规范的斜杠写法。
 		if pathMatchesIgnoringSeparators(old.DirPath, c.DirPath) {
 			continue
 		}

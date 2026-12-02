@@ -380,7 +380,7 @@ func (p *Planner) isCategoryDir(name string, items []domain.FileItem) bool {
 	return workDirs >= 2 && float64(workDirs)/float64(childDirs) >= 0.5
 }
 
-// listDir 规划时首次读取目录先刷新，其余查询沿用文件服务的缓存和失效规则。
+// listDir 每次规划首次读取目录时刷新缓存。
 func (p *Planner) listDir(dirID string) ([]domain.FileItem, error) {
 	_, refreshed := p.refreshedDirs[dirID]
 	items, err := p.files.List(p.ctx, p.accountID, dirID, !refreshed)

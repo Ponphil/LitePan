@@ -12,12 +12,21 @@ type TargetNameConflict struct {
 	OverwriteID string
 }
 
-// TargetNameConflicts 按动作顺序检查同一目标目录内的同名项，不修改计划或文件。
-func TargetNameConflicts(items []domain.FileItem, actions []*PlanAction, overwrite bool) []TargetNameConflict {
-	nameIndex := make(map[string]string, len(items))
-	for _, item := range items {
-		nameIndex[item.Name] = item.ID
+// IndexTargetNames 收集同名项，目录优先。
+func IndexTargetNames(items []domain.FileItem) map[string]*domain.FileItem {
+	index := make(map[string]*domain.FileItem, len(items))
+	for i := range items {
+		item := &items[i]
+		if current := index[item.Name]; current == nil || !current.IsDir {
+			index[item.Name] = item
+		}
 	}
+	return index
+}
+
+// TargetNameConflicts 按计划顺序检查同名冲突。
+func TargetNameConflicts(items []domain.FileItem, actions []*PlanAction, overwrite bool) []TargetNameConflict {
+	nameIndex := IndexTargetNames(items)
 	claimed := make(map[string]struct{}, len(actions))
 	var conflicts []TargetNameConflict
 	for _, action := range actions {
@@ -28,12 +37,17 @@ func TargetNameConflicts(items []domain.FileItem, actions []*PlanAction, overwri
 			conflicts = append(conflicts, TargetNameConflict{Action: action, SkipReason: fmt.Sprintf("另一项也将生成同名「%s」", action.TargetName)})
 			continue
 		}
-		if existingID := nameIndex[action.TargetName]; existingID != "" && existingID != action.SourceID {
+		target := nameIndex[action.TargetName]
+		if target != nil && target.IsDir {
+			conflicts = append(conflicts, TargetNameConflict{Action: action, SkipReason: "目标已存在同名目录"})
+			continue
+		}
+		if target != nil && target.ID != "" && target.ID != action.SourceID {
 			if !overwrite {
 				conflicts = append(conflicts, TargetNameConflict{Action: action, SkipReason: "目标已存在同名（未开启覆盖）"})
 				continue
 			}
-			conflicts = append(conflicts, TargetNameConflict{Action: action, OverwriteID: existingID})
+			conflicts = append(conflicts, TargetNameConflict{Action: action, OverwriteID: target.ID})
 		}
 		claimed[action.TargetName] = struct{}{}
 	}

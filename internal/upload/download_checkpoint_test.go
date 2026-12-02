@@ -148,13 +148,19 @@ func waitCheckpointOffset(t *testing.T, path string, want int64) int64 {
 
 func TestCrossTransferUnknownSizeFailureDoesNotBecomeComplete(t *testing.T) {
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "" {
+			t.Error("只有修改时间时禁止续读残缺文件")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Last-Modified", "Wed, 02 Dec 2026 02:00:00 GMT")
 		w.Header().Set("Content-Length", "6")
 		if calls.Add(1) == 1 {
 			_, _ = w.Write([]byte("abc"))
 			return
 		}
-		_, _ = w.Write([]byte("abcdef"))
+		_, _ = w.Write([]byte("123456"))
 	}))
 	defer server.Close()
 	drv := &rangeDownloadDriver{serverURL: server.URL}
@@ -176,7 +182,7 @@ func TestCrossTransferUnknownSizeFailureDoesNotBecomeComplete(t *testing.T) {
 		t.Fatal("重试必须重新下载，不能将残缺临时文件直接上传")
 	}
 	data, err := os.ReadFile(path)
-	if err != nil || string(data) != "abcdef" {
+	if err != nil || string(data) != "123456" {
 		t.Fatalf("重试后内容错误：%q err=%v", data, err)
 	}
 }

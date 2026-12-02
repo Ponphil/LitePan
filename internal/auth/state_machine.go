@@ -38,10 +38,7 @@ func (s *Service) loadState(ctx context.Context, accountID int64) (*domain.AuthS
 	return nil, err
 }
 
-// markSuccess 记录一次认证成功。refreshed 为 true 表示本次确实完成了
-// 令牌/会话刷新或凭证回写；手动保存等"仅验证通过、未换发新凭据"的恢复
-// 必须传 false —— 此时不把 LastRefreshAt 置为当前时间，否则调度器误以为
-// "刚刷新过"命中复用窗口，而 TokenExpires 仍是旧值，导致约 20 秒空转。
+// markSuccess 仅在真正刷新或回写凭据时更新 LastRefreshAt。
 func (s *Service) markSuccess(ctx context.Context, accountID int64, st *domain.AuthState, refreshed bool) error {
 	wasBad := st.Status != domain.AuthActive
 	notifyRecovered := wasBad && s.bus != nil
@@ -74,11 +71,7 @@ func (s *Service) markSuccess(ctx context.Context, accountID int64, st *domain.A
 	return nil
 }
 
-// RecoverAccount 在账号保存且连接测试通过后清除负面状态，并发布恢复事件。
-// 连接测试通过只说明当前凭据可用：凭据未变化时并没有真正刷新，因此这里
-// 仅补齐缺失的调度基线（不覆盖已有到期时间），并把 refreshed 置 false，
-// 避免把"刚验证过"伪装成"刚刷新过"导致调度器空转（真正到期会由调度器
-// 触发一次实际刷新来推进 TokenExpires）。
+// RecoverAccount 在连接验证通过后恢复账号，只补齐缺失的续期时间。
 func (s *Service) RecoverAccount(ctx context.Context, accountID int64) error {
 	ctx, unlock, err := s.lockAccount(ctx, accountID)
 	if err != nil {

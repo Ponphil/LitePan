@@ -228,7 +228,7 @@ func (s *Service) recheckMediaInfoItems(ctx context.Context, base, apiKey string
 				completed[target.key.normalized()] = target.complete
 			}
 			if len(targets) == 1 {
-				// 兼容首次列表未返回 MediaSources、复查时补齐单一来源的服务端。
+				// 兼容只在复查时返回唯一媒体来源的服务端。
 				completed[mediaInfoKey{itemID: item.ID}] = targets[0].complete
 			}
 		}

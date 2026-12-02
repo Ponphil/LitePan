@@ -86,7 +86,7 @@ func (s *Server) servePut(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	webPath := resourcePath(r)
 	conditional := r.Header.Get("If-Match") != "" || r.Header.Get("If-None-Match") != "" || r.Header.Get("If-Unmodified-Since") != ""
-	// 同一路径的 PUT 串行判断前置条件并写入。账号名在解析时不区分大小写。
+	// 按路径串行执行 PUT，账号名忽略大小写。
 	parts := ParseWebDAVPath(webPath)
 	key := strings.ToLower(parts.AccountName) + webPathFromParts(parts.RelParts)
 	lock := &s.putLocks[maphash.String(putPathSeed, key)%uint64(len(s.putLocks))]

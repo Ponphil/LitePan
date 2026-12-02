@@ -160,7 +160,7 @@ func scanCleanup(ctx context.Context, root, folder string, scopes []cleanupScope
 			return plan, err
 		}
 	}
-	// 非递归的分支入口可能没覆盖远端已删除的子目录。
+	// 补查非递归入口漏掉的已删除目录。
 	for dir, visited := range missingDirs {
 		if visited {
 			continue
@@ -246,7 +246,7 @@ func (p scanCleanupPlan) apply(ctx context.Context) (int64, error) {
 	return removed, nil
 }
 
-// 只有共用元数据或刮削标记留下时，作品和季目录才可以收尾。
+// 目录只剩共用附件或刮削标记时可清理。
 func clearUnusedMediaDirectory(root *os.Root, dir string) (bool, error) {
 	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(dir))
 	if os.IsNotExist(err) {

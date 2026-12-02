@@ -191,7 +191,7 @@ func (m *Manager) persistAuth(ctx context.Context, accountID int64, creds domain
 	if m.authStates == nil {
 		return nil
 	}
-	// 网盘可能已经使旧令牌失效，即使发起请求的客户端取消也要尝试保存。
+	// 客户端取消后仍要保存已经轮换的令牌。
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	var existing *domain.AuthState
@@ -203,7 +203,7 @@ func (m *Manager) persistAuth(ctx context.Context, accountID int64, creds domain
 	}
 	st := domain.MergeAuthCredentials(existing, creds)
 	if creds.AccessToken != "" {
-		// 未提供新 Token 的到期时间时，不沿用旧 Token 的时间。
+		// 新令牌缺少有效期时清除旧值。
 		st.TokenExpires = creds.TokenExpires
 	}
 	st.AccountID = accountID

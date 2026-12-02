@@ -149,7 +149,7 @@ func (m *Manager) executeCrossTransferDownload(ctx context.Context, taskID strin
 		lastEmit = now
 	}}
 	copyFull := func() error {
-		// 整流续读只在本次请求内验证版本，任务重试时必须重新下载。
+		// 整流只在单次下载内安全续读。
 		prefix = 0
 		if err := saveCrossTransferCheckpoint(file, 0); err != nil {
 			return err

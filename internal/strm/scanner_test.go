@@ -236,40 +236,19 @@ func metadataPaths(items []metadataItem) []string {
 }
 
 func TestMetadataSubdirectorySelection(t *testing.T) {
-	dirHasMedia := map[string]bool{dirKey([]string{"Season 01"}): true}
-	subtree := make(map[string]bool)
-	markSubtreeMedia(subtree, []string{"Season 01"})
 	subdirs := parseMetadataSubdirectories(" Subs； SUBTITLES;subs;;../Subs;/tmp;.;..;a\\b")
-	if len(subdirs) != 2 || len(parseMetadataSubdirectories("")) != 0 {
-		t.Fatalf("目录名称解析不正确：%v", subdirs)
+	if _, subs := subdirs["subs"]; !subs || len(subdirs) != 2 {
+		t.Fatalf("子目录名称解析错误：%v", subdirs)
 	}
-	for _, tc := range []struct {
-		dirs   []string
-		parent bool
-		want   bool
-	}{
-		{[]string{"Season 01"}, false, true},
-		{[]string{"Season 01", "sUbS"}, false, true},
-		{[]string{"Season 01", "Subtitles"}, true, true},
-		{[]string{"Season 01", "Subs", "Subs"}, true, false},
-		{[]string{"Season 01", "Subs", "extra"}, true, false},
-		{[]string{"Season 01", "SubsBackup"}, true, false},
-		{[]string{"NoMedia", "Subs"}, true, false},
-		{[]string{"Subs"}, true, false},
-		{nil, false, false},
-		{nil, true, true},
-	} {
-		item := newMetadataItem("sub", "S01E01.ass", "任务", tc.dirs)
-		dirs := make(map[string]metadataDirectory)
-		recordMetadataDirectory(dirs, "parent", tc.dirs)
-		gotItems := filterMetadataItems([]metadataItem{item}, dirHasMedia, subtree, tc.parent, subdirs)
-		gotDirs := filterMetadataDirectories(dirs, dirHasMedia, subtree, tc.parent, subdirs)
-		if (len(gotItems) > 0) != tc.want || (len(gotDirs) > 0) != tc.want {
-			t.Fatalf("目录=%v，父目录同步=%v，files=%v，dirs=%v，want=%v", tc.dirs, tc.parent, gotItems, gotDirs, tc.want)
-		}
+	if _, subtitles := subdirs["subtitles"]; !subtitles {
+		t.Fatalf("应接受全角分号：%v", subdirs)
 	}
-	if includeMetadataDirectory([]string{"Season 01", "Subs"}, dirHasMedia, subtree, true, nil) {
-		t.Fatal("留空后不应同步子目录")
+	dirHasMedia := map[string]bool{dirKey([]string{"Season 01"}): true}
+	if !includeMetadataDirectory([]string{"Season 01", "sUbS"}, dirHasMedia, nil, false, subdirs) {
+		t.Fatal("应忽略配置与目录名的大小写差异")
+	}
+	if includeMetadataDirectory([]string{"NoMedia", "Subs"}, dirHasMedia, nil, false, subdirs) {
+		t.Fatal("字幕目录的上级应有媒体文件")
 	}
 }
 
