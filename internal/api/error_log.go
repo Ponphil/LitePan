@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 
 	"litepan/internal/domain"
@@ -48,12 +49,16 @@ func logAPIError(r *http.Request, err error) {
 		return
 	}
 	log := requestLogger(r.Context())
+	path, query := r.URL.Path, r.URL.RawQuery
+	if chi.URLParam(r, "token") != "" {
+		path, query = chi.RouteContext(r.Context()).RoutePattern(), ""
+	}
 	fields := []any{
 		"method", r.Method,
-		"path", r.URL.Path,
+		"path", path,
 		"raw_err", err.Error(),
 	}
-	if raw := strings.TrimSpace(r.URL.RawQuery); raw != "" {
+	if raw := strings.TrimSpace(query); raw != "" {
 		fields = append(fields, "query", raw)
 	}
 	if accountID := strings.TrimSpace(r.URL.Query().Get("account_id")); accountID != "" {

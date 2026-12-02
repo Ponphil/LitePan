@@ -34,6 +34,7 @@ const (
 	pathCopyFile         = "/userres/v1/file/copy_file"
 	pathTaskStatus       = "/userres/v1/get_task_status"
 
+	downloadSizeLimitCode   = 254
 	listPageSize            = 50
 	listOrderByDefault      = 3
 	listSortTypeDefault     = 1
@@ -221,6 +222,10 @@ func (d *Driver) rawAPIRequest(ctx context.Context, path, token string, body map
 		return domain.Wrap(domain.CodeDriverError, err)
 	}
 	if env.Code != 0 && !containsInt(allowedCodes, env.Code) {
+		if path == pathDownloadURL && env.Code == downloadSizeLimitCode {
+			message := strutil.FirstNonEmpty(env.Msg, "文件大小超过当前账号的网页下载限制")
+			return domain.Errorf(domain.CodePermissionDenied, "光鸭下载受限(%d)：%s", env.Code, message)
+		}
 		return mapAPIError(env.Code, strutil.FirstNonEmpty(env.Msg, "光鸭业务请求失败"))
 	}
 	if out != nil && len(env.Data) > 0 && string(env.Data) != "null" {

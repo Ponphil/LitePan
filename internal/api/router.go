@@ -195,9 +195,9 @@ func NewRouter(d Deps) http.Handler {
 	}
 
 	r := chi.NewRouter()
-	r.Use(trackResponseCommit)
 	r.Use(chimw.RequestID)
 	r.Use(h.attachRequestLogger)
+	r.Use(trackResponseCommit)
 	r.Use(h.logSlowDashboardRequests)
 	r.Use(chimw.Recoverer)
 
