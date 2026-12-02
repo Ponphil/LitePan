@@ -130,31 +130,7 @@ func (p *Planner) groupEntries(entries []batchEntry) (map[groupKey][]batchEntry,
 			return groups, pending
 		}
 		ancestors := cloneAncestors(entry.ancestors)
-		rawFileParsed := rules.NormalizeParsedMedia(rules.ParseFilenameStrict(entry.item.Name))
-		fileParsed := rawFileParsed
-		dirParsed := rules.ParsedMedia{}
-		rootParsed := rules.ParsedMedia{}
-		nonSpecial := make([]rules.Ancestor, 0, len(ancestors))
-		for _, anc := range ancestors {
-			if rules.IsGenericMediaDir(anc.Name) || rules.IsSeasonDirName(anc.Name) || rules.IsEpisodeRangeDirName(anc.Name) {
-				continue
-			}
-			if rules.IsCollectionContainerDir(anc.Name) {
-				continue
-			}
-			if rules.IsSpecialContentDirName(anc.Name) {
-				continue
-			}
-			nonSpecial = append(nonSpecial, anc)
-		}
-		if len(nonSpecial) > 0 {
-			dirParsed = rules.NormalizeParsedMedia(rules.ParseDirName(nonSpecial[len(nonSpecial)-1].Name))
-		}
-		if len(nonSpecial) >= 2 {
-			rootParsed = rules.NormalizeParsedMedia(rules.ParseDirName(nonSpecial[len(nonSpecial)-2].Name))
-		}
-		fileParsed = rules.MergeThreeLayerParsed(fileParsed, dirParsed, rootParsed)
-		fileParsed = rules.PrepareTVFileParsed(fileParsed, ancestors)
+		rawFileParsed, dirParsed, fileParsed := parseGroupFile(entry.item.Name, ancestors)
 		var rangeOK bool
 		fileParsed, rangeOK = rules.ApplyEpisodeRangeLayout(fileParsed, entry.item.Name, ancestors, rangeLayouts)
 		if !rangeOK {
@@ -164,15 +140,17 @@ func (p *Planner) groupEntries(entries []batchEntry) (map[groupKey][]batchEntry,
 			})
 			continue
 		}
-		partLabel := rules.ExtractPartLabel(entry.item.Name)
-		specialLabel := rules.ExtractSpecialLabel(entry.item.Name)
-
-		sourceDirID := p.parentID
-		sourceDirName := ""
+		entry.sourceDirID = p.parentID
 		if len(ancestors) > 0 {
-			sourceDirID = ancestors[len(ancestors)-1].ID
-			sourceDirName = ancestors[len(ancestors)-1].Name
+			entry.sourceDirID = ancestors[len(ancestors)-1].ID
+			entry.sourceDirName = ancestors[len(ancestors)-1].Name
+		} else {
+			entry.sourceDirName = ""
 		}
+		entry.fileParsed = fileParsed
+		entry.ancestors = ancestors
+		entry.partLabel = rules.ExtractPartLabel(entry.item.Name)
+		entry.specialLabel = rules.ExtractSpecialLabel(entry.item.Name)
 
 		showDirID, showDirName, showParsed := rules.PickTVShowInfo(ancestors, fileParsed)
 		if rules.IsAmbiguousRootTVScatter(ancestors, layout, showDirID) &&
@@ -192,8 +170,9 @@ func (p *Planner) groupEntries(entries []batchEntry) (map[groupKey][]batchEntry,
 		nestedMovieID, _ := rules.FindNearestStandaloneMovieDir(ancestors)
 		forceMovie := !hasEpisodeIdentity && (nestedMovieID != "" || shouldPreferStructuredMovieDir(rawFileParsed, dirParsed, ancestors, entry.item.Name))
 		isTV := !forceMovie && (p.taskMediaType == "tv" ||
-			(p.taskMediaType == "auto" && (tvRule.Matched || showIdentity || bareNumberedTVDirs[sourceDirID])))
+			(p.taskMediaType == "auto" && (tvRule.Matched || showIdentity || bareNumberedTVDirs[entry.sourceDirID])))
 
+		var key groupKey
 		if isTV {
 			if showDirID == "" {
 				showDirID, showDirName, showParsed = rules.PickTVShowInfo(ancestors, fileParsed)
@@ -205,103 +184,132 @@ func (p *Planner) groupEntries(entries []batchEntry) (map[groupKey][]batchEntry,
 				})
 				continue
 			}
-			title := strings.TrimSpace(showParsed.Title)
-			if title == "" {
-				title = strings.TrimSpace(fileParsed.Title)
-			}
-			year := rules.ResolveTVGroupYear(showParsed)
-			key := groupKey{mediaKind: "tv", dirID: showDirID, dirName: showDirName, title: title}
-			key.setYear(year)
-			entry.sourceDirID = sourceDirID
-			entry.sourceDirName = sourceDirName
-			entry.fileParsed = fileParsed
-			entry.ancestors = ancestors
-			entry.partLabel = partLabel
-			entry.specialLabel = specialLabel
-			groups[key] = append(groups[key], entry)
-			continue
-		}
-
-		movieDirID := ""
-		movieDirName := ""
-		movieParsed := rules.ParsedMedia{}
-		if forceMovie {
-			movieDirID = nestedMovieID
-			for _, anc := range ancestors {
-				if anc.ID == nestedMovieID {
-					movieDirName = anc.Name
-					break
-				}
-			}
-			movieParsed = rules.NormalizeParsedMedia(rules.ParseDirName(movieDirName))
+			key = tvGroupKey(showDirID, showDirName, showParsed, fileParsed)
 		} else {
-			for i := len(ancestors) - 1; i >= 0; i-- {
-				anc := ancestors[i]
-				if rules.IsGenericMediaDir(anc.Name) || rules.IsSeasonDirName(anc.Name) || rules.IsEpisodeRangeDirName(anc.Name) {
-					continue
-				}
-				if rules.IsCollectionContainerDir(anc.Name) {
-					continue
-				}
-				parsed := rules.NormalizeParsedMedia(rules.ParseDirName(anc.Name))
-				if parsed.Title != "" {
-					movieDirID = anc.ID
-					movieDirName = anc.Name
-					movieParsed = parsed
-					break
-				}
-			}
+			key = movieGroupKey(ancestors, fileParsed, forceMovie, nestedMovieID)
 		}
-		if movieDirID == "" && len(ancestors) > 0 {
-			anc := ancestors[len(ancestors)-1]
-			if !rules.IsGenericMediaDir(anc.Name) && !rules.IsSeasonDirName(anc.Name) && !rules.IsEpisodeRangeDirName(anc.Name) && !rules.IsCollectionContainerDir(anc.Name) {
-				parsed := rules.NormalizeParsedMedia(rules.ParseDirName(anc.Name))
-				if parsed.Title != "" {
-					movieDirID = anc.ID
-					movieDirName = anc.Name
-					movieParsed = parsed
-				}
-			}
-		}
-
-		var key groupKey
-		if movieDirID != "" {
-			groupTitle, groupYear := rules.ResolveMovieGroupIdentity(movieDirName, fileParsed)
-			title := groupTitle
-			if title == "" {
-				title = movieParsed.Title
-			}
-			year := groupYear
-			if year == nil {
-				year = movieParsed.Year
-			}
-			key = groupKey{
-				mediaKind: "movie",
-				dirID:     movieDirID,
-				dirName:   movieDirName,
-				title:     title,
-			}
-			key.setYear(year)
-			key.setSeason(movieParsed.Season)
-			key.setEpisode(movieParsed.Episode)
-		} else {
-			key = groupKey{
-				mediaKind: "movie",
-				title:     fileParsed.Title,
-			}
-			key.setYear(fileParsed.Year)
-			key.setSeason(fileParsed.Season)
-			key.setEpisode(fileParsed.Episode)
-		}
-		entry.sourceDirID = sourceDirID
-		entry.sourceDirName = sourceDirName
-		entry.fileParsed = fileParsed
-		entry.ancestors = ancestors
-		entry.partLabel = partLabel
-		entry.specialLabel = specialLabel
 		groups[key] = append(groups[key], entry)
 	}
 	return attachSingleTVWorkRoot(groups), pending
+}
+
+func parseGroupFile(fileName string, ancestors []rules.Ancestor) (rawFileParsed, dirParsed, fileParsed rules.ParsedMedia) {
+	rawFileParsed = rules.NormalizeParsedMedia(rules.ParseFilenameStrict(fileName))
+	fileParsed = rawFileParsed
+	rootParsed := rules.ParsedMedia{}
+	nonSpecial := make([]rules.Ancestor, 0, len(ancestors))
+	for _, anc := range ancestors {
+		if rules.IsGenericMediaDir(anc.Name) || rules.IsSeasonDirName(anc.Name) || rules.IsEpisodeRangeDirName(anc.Name) {
+			continue
+		}
+		if rules.IsCollectionContainerDir(anc.Name) {
+			continue
+		}
+		if rules.IsSpecialContentDirName(anc.Name) {
+			continue
+		}
+		nonSpecial = append(nonSpecial, anc)
+	}
+	if len(nonSpecial) > 0 {
+		dirParsed = rules.NormalizeParsedMedia(rules.ParseDirName(nonSpecial[len(nonSpecial)-1].Name))
+	}
+	if len(nonSpecial) >= 2 {
+		rootParsed = rules.NormalizeParsedMedia(rules.ParseDirName(nonSpecial[len(nonSpecial)-2].Name))
+	}
+	fileParsed = rules.MergeThreeLayerParsed(fileParsed, dirParsed, rootParsed)
+	fileParsed = rules.PrepareTVFileParsed(fileParsed, ancestors)
+	return rawFileParsed, dirParsed, fileParsed
+}
+
+func tvGroupKey(showDirID, showDirName string, showParsed, fileParsed rules.ParsedMedia) groupKey {
+	title := strings.TrimSpace(showParsed.Title)
+	if title == "" {
+		title = strings.TrimSpace(fileParsed.Title)
+	}
+	year := rules.ResolveTVGroupYear(showParsed)
+	key := groupKey{mediaKind: "tv", dirID: showDirID, dirName: showDirName, title: title}
+	key.setYear(year)
+	return key
+}
+
+func movieGroupKey(ancestors []rules.Ancestor, fileParsed rules.ParsedMedia, forceMovie bool, nestedMovieID string) groupKey {
+	movieDirID, movieDirName, movieParsed := movieGroupDirectory(ancestors, forceMovie, nestedMovieID)
+
+	var key groupKey
+	if movieDirID != "" {
+		groupTitle, groupYear := rules.ResolveMovieGroupIdentity(movieDirName, fileParsed)
+		title := groupTitle
+		if title == "" {
+			title = movieParsed.Title
+		}
+		year := groupYear
+		if year == nil {
+			year = movieParsed.Year
+		}
+		key = groupKey{
+			mediaKind: "movie",
+			dirID:     movieDirID,
+			dirName:   movieDirName,
+			title:     title,
+		}
+		key.setYear(year)
+		key.setSeason(movieParsed.Season)
+		key.setEpisode(movieParsed.Episode)
+	} else {
+		key = groupKey{
+			mediaKind: "movie",
+			title:     fileParsed.Title,
+		}
+		key.setYear(fileParsed.Year)
+		key.setSeason(fileParsed.Season)
+		key.setEpisode(fileParsed.Episode)
+	}
+	return key
+}
+
+func movieGroupDirectory(ancestors []rules.Ancestor, forceMovie bool, nestedMovieID string) (string, string, rules.ParsedMedia) {
+	movieDirID := ""
+	movieDirName := ""
+	movieParsed := rules.ParsedMedia{}
+	if forceMovie {
+		movieDirID = nestedMovieID
+		for _, anc := range ancestors {
+			if anc.ID == nestedMovieID {
+				movieDirName = anc.Name
+				break
+			}
+		}
+		movieParsed = rules.NormalizeParsedMedia(rules.ParseDirName(movieDirName))
+	} else {
+		for i := len(ancestors) - 1; i >= 0; i-- {
+			anc := ancestors[i]
+			if rules.IsGenericMediaDir(anc.Name) || rules.IsSeasonDirName(anc.Name) || rules.IsEpisodeRangeDirName(anc.Name) {
+				continue
+			}
+			if rules.IsCollectionContainerDir(anc.Name) {
+				continue
+			}
+			parsed := rules.NormalizeParsedMedia(rules.ParseDirName(anc.Name))
+			if parsed.Title != "" {
+				movieDirID = anc.ID
+				movieDirName = anc.Name
+				movieParsed = parsed
+				break
+			}
+		}
+	}
+	if movieDirID == "" && len(ancestors) > 0 {
+		anc := ancestors[len(ancestors)-1]
+		if !rules.IsGenericMediaDir(anc.Name) && !rules.IsSeasonDirName(anc.Name) && !rules.IsEpisodeRangeDirName(anc.Name) && !rules.IsCollectionContainerDir(anc.Name) {
+			parsed := rules.NormalizeParsedMedia(rules.ParseDirName(anc.Name))
+			if parsed.Title != "" {
+				movieDirID = anc.ID
+				movieDirName = anc.Name
+				movieParsed = parsed
+			}
+		}
+	}
+	return movieDirID, movieDirName, movieParsed
 }
 
 // analyzeBareNumberedTVDirs 识别无 SxxExx 标记的“作品目录/01.mp4”式剧集，同目录至少 3 个连续集号才算。

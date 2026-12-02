@@ -71,7 +71,7 @@ func TestMovePlanRefreshesSourceAndTargetDirectories(t *testing.T) {
 			continue
 		}
 		files++
-		if action.SourceID != media.ID || action.Metadata["_overwrite_target_id"] != "current" {
+		if action.SourceID != media.ID || action.Metadata["_resolved_target_parent_id"] != "work" || action.Status == "skipped" {
 			t.Fatalf("预览应使用当前源文件和当前同名目标：%+v", action)
 		}
 	}
@@ -1544,18 +1544,17 @@ func TestMovePlanAllowsOverwritingOnlyFiles(t *testing.T) {
 				t.Fatalf("expected file move action, actions=%+v", plan.Actions)
 			}
 			fileAction := plan.Actions[fileIdx]
+			if _, hasOverwrite := fileAction.Metadata["_overwrite_target_id"]; hasOverwrite {
+				t.Fatalf("新计划不应保存预览中的覆盖目标 ID：%+v", fileAction)
+			}
 			if tc.isDir {
-				_, hasOverwrite := fileAction.Metadata["_overwrite_target_id"]
-				if fileAction.Status != "skipped" || !strings.Contains(fileAction.Error, "同名目录") || hasOverwrite {
+				if fileAction.Status != "skipped" || !strings.Contains(fileAction.Error, "同名目录") {
 					t.Fatalf("预览应跳过同名目录：%+v", fileAction)
 				}
 				return
 			}
 			if fileAction.Status == "skipped" {
 				t.Fatalf("overwrite should keep action pending: %+v", fileAction)
-			}
-			if got := fmt.Sprint(fileAction.Metadata["_overwrite_target_id"]); got != "existing_ep01" {
-				t.Fatalf("overwrite target id = %q, want existing_ep01; action=%+v", got, fileAction)
 			}
 		})
 	}

@@ -261,21 +261,12 @@ func (c *Client) FetchTVSeason(ctx context.Context, tmdbID string, seasonNumber 
 	if seasonNumber < 0 {
 		return nil, fmt.Errorf("tmdb: invalid season %d", seasonNumber)
 	}
-	q := url.Values{}
-	q.Set("api_key", c.apiKey)
-	if c.language != "" {
-		q.Set("language", c.language)
-	}
-	return c.get(ctx, fmt.Sprintf("%s/tv/%d/season/%d", c.apiBaseURL(), id, seasonNumber), q)
+	return c.get(ctx, fmt.Sprintf("%s/tv/%d/season/%d", c.apiBaseURL(), id, seasonNumber), c.baseQuery())
 }
 
 func (c *Client) searchMovie(ctx context.Context, query string, year *int) ([]json.RawMessage, error) {
-	q := url.Values{}
-	q.Set("api_key", c.apiKey)
+	q := c.baseQuery()
 	q.Set("query", query)
-	if c.language != "" {
-		q.Set("language", c.language)
-	}
 	if year != nil && *year > 0 {
 		q.Set("year", strconv.Itoa(*year))
 	}
@@ -283,12 +274,8 @@ func (c *Client) searchMovie(ctx context.Context, query string, year *int) ([]js
 }
 
 func (c *Client) searchTV(ctx context.Context, query string, year *int) ([]json.RawMessage, error) {
-	q := url.Values{}
-	q.Set("api_key", c.apiKey)
+	q := c.baseQuery()
 	q.Set("query", query)
-	if c.language != "" {
-		q.Set("language", c.language)
-	}
 	if year != nil && *year > 0 {
 		q.Set("first_air_date_year", strconv.Itoa(*year))
 	}
@@ -296,23 +283,25 @@ func (c *Client) searchTV(ctx context.Context, query string, year *int) ([]json.
 }
 
 func (c *Client) lookupMovie(ctx context.Context, id int, appendTo []string) (json.RawMessage, error) {
-	q := url.Values{}
-	q.Set("api_key", c.apiKey)
-	if c.language != "" {
-		q.Set("language", c.language)
-	}
+	q := c.baseQuery()
 	setAppendToResponse(q, appendTo)
 	return c.getWithLimit(ctx, fmt.Sprintf("%s/movie/%d", c.apiBaseURL(), id), q, appendResponseLimit(appendTo))
 }
 
 func (c *Client) lookupTV(ctx context.Context, id int, appendTo []string) (json.RawMessage, error) {
+	q := c.baseQuery()
+	setAppendToResponse(q, appendTo)
+	return c.getWithLimit(ctx, fmt.Sprintf("%s/tv/%d", c.apiBaseURL(), id), q, appendResponseLimit(appendTo))
+}
+
+// baseQuery 返回 TMDB 请求共用的 api_key 与语言参数。
+func (c *Client) baseQuery() url.Values {
 	q := url.Values{}
 	q.Set("api_key", c.apiKey)
 	if c.language != "" {
 		q.Set("language", c.language)
 	}
-	setAppendToResponse(q, appendTo)
-	return c.getWithLimit(ctx, fmt.Sprintf("%s/tv/%d", c.apiBaseURL(), id), q, appendResponseLimit(appendTo))
+	return q
 }
 
 func appendResponseLimit(values []string) int64 {

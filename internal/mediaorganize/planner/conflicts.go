@@ -221,13 +221,12 @@ func (p *Planner) detectTargetNameConflicts() {
 		}
 		for _, conflict := range moplan.TargetNameConflicts(items, actions, p.overwriteExisting) {
 			action := conflict.Action
-			if conflict.SkipReason != "" {
-				action.Status = "skipped"
-				action.Error = conflict.SkipReason
-				p.addTargetConflictSkip(action, action.Error)
-			} else {
-				action.Metadata["_overwrite_target_id"] = conflict.OverwriteID
+			if conflict.SkipReason == "" {
+				continue
 			}
+			action.Status = "skipped"
+			action.Error = conflict.SkipReason
+			p.addTargetConflictSkip(action, action.Error)
 		}
 	}
 }
