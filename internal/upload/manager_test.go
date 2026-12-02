@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -26,6 +27,7 @@ type fakeDeleterDriver struct {
 	listed   map[string][]domain.FileItem
 	failIDs  map[string]error // 命中其中任一 ID 时 DeleteFiles 返回错误（nil 则全部成功）
 	listErrs map[string]error // 按 parent 返回 List 错误（可选）
+	onList   func(string)
 }
 
 func (d *fakeDeleterDriver) Config() driver.Config      { return driver.Config{Name: "x"} }
@@ -34,6 +36,9 @@ func (d *fakeDeleterDriver) Init(context.Context) error { return nil }
 func (d *fakeDeleterDriver) Drop(context.Context) error { return nil }
 func (d *fakeDeleterDriver) Ping(context.Context) error { return nil }
 func (d *fakeDeleterDriver) ListFiles(_ context.Context, parentID string) ([]domain.FileItem, error) {
+	if d.onList != nil {
+		d.onList(parentID)
+	}
 	if err := d.listErrs[parentID]; err != nil {
 		return nil, err
 	}
@@ -508,7 +513,7 @@ func TestBatchDeletePartialFolderFallsBackToFiles(t *testing.T) {
 	if len(result.FailedTaskIDs) != 0 || len(result.DeletedTaskIDs) != 1 {
 		t.Fatalf("batch delete result = %+v", result)
 	}
-	if len(drv.deleted) == 0 || len(drv.deleted[0]) != 1 || drv.deleted[0][0] != "task1-file" {
+	if len(drv.deleted) != 1 || !slices.Equal(drv.deleted[0], []string{"task1-file"}) {
 		t.Fatalf("deleted calls = %#v, partial batch must delete selected file only", drv.deleted)
 	}
 }
@@ -539,8 +544,84 @@ func TestBatchDeleteUnconfirmedFolderFallsBackToFiles(t *testing.T) {
 	if len(result.FailedTaskIDs) != 0 || len(result.DeletedTaskIDs) != 1 {
 		t.Fatalf("batch delete result = %+v", result)
 	}
-	if len(drv.deleted) == 0 || len(drv.deleted[0]) != 1 || drv.deleted[0][0] != "uploaded-file" {
+	if len(drv.deleted) != 1 || !slices.Equal(drv.deleted[0], []string{"uploaded-file"}) {
 		t.Fatalf("deleted calls = %#v, unconfirmed root must fall back to uploaded file", drv.deleted)
+	}
+}
+
+func TestBatchDeleteKeepsExistingTargetFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files bool
+		root  bool
+		owned bool
+	}{
+		{name: "只移除任务记录", root: true, owned: true},
+		{name: "逐文件删除", files: true, owned: true},
+		{name: "完整选中但复用了已有目录", files: true, root: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			drv := &fakeDeleterDriver{listed: map[string][]domain.FileItem{
+				"parent": {{ID: "existing", Name: "folder", IsDir: true}},
+			}}
+			exec := driverexec.New(fakeProvider{drv: drv}, nil)
+			m := NewManager(Options{Exec: exec, Files: file.NewService(exec, nil, nil, nil, nil, nil), DataDir: t.TempDir()})
+			m.tasks["selected"] = &taskState{Task: Task{
+				TaskID: "selected", BatchID: "batch", BatchName: "folder",
+				AccountID: 7, Status: StatusSuccess, TargetPath: "existing",
+				Result: map[string]any{
+					"file_id": "file", "batch_root_id": "existing",
+					"batch_root_parent_id": "parent", "batch_root_owned": tc.owned,
+				},
+			}}
+
+			result := m.BatchDelete(t.Context(), []string{"", " selected ", "selected", "missing"}, tc.files, tc.root)
+			if !slices.Equal(result.DeletedTaskIDs, []string{"selected"}) || !slices.Equal(result.MissingTaskIDs, []string{"missing"}) || len(result.FailedTaskIDs) != 0 {
+				t.Fatalf("删除结果不正确：%+v", result)
+			}
+			if tc.files {
+				if len(drv.deleted) != 1 || !slices.Equal(drv.deleted[0], []string{"file"}) {
+					t.Fatalf("只应删除选中的文件，实际调用：%v", drv.deleted)
+				}
+			} else if len(drv.deleted) != 0 {
+				t.Fatalf("只移除记录时不应删除网盘文件，实际调用：%v", drv.deleted)
+			}
+		})
+	}
+}
+
+func TestBatchDeleteRechecksSelectionAfterListingBatchRoot(t *testing.T) {
+	drv := &fakeDeleterDriver{listed: map[string][]domain.FileItem{
+		"parent": {{ID: "root", Name: "folder", IsDir: true}},
+	}}
+	exec := driverexec.New(fakeProvider{drv: drv}, nil)
+	m := NewManager(Options{Exec: exec, Files: file.NewService(exec, nil, nil, nil, nil, nil), DataDir: t.TempDir()})
+	m.tasks["selected"] = &taskState{Task: Task{
+		TaskID: "selected", BatchID: "batch", BatchName: "folder",
+		AccountID: 7, Status: StatusSuccess, TargetPath: "root",
+		Result: map[string]any{
+			"file_id": "file", "batch_root_id": "root",
+			"batch_root_parent_id": "parent", "batch_root_owned": true,
+		},
+	}}
+	var added string
+	drv.onList = func(parentID string) {
+		if parentID != "parent" {
+			return
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		task := m.newTaskStateLocked(CreateParams{BatchID: "batch", AccountID: 7, TargetPath: "root"})
+		m.addTaskLocked(task)
+		added = task.TaskID
+	}
+
+	result := m.BatchDelete(t.Context(), []string{"selected"}, true, true)
+	if !slices.Equal(result.DeletedTaskIDs, []string{"selected"}) || len(result.FailedTaskIDs) != 0 {
+		t.Fatalf("删除结果不正确：%+v", result)
+	}
+	if _, found := m.Get(t.Context(), added); !found || len(drv.deleted) != 1 || !slices.Equal(drv.deleted[0], []string{"file"}) {
+		t.Fatalf("批次新增任务时应保留目录，实际删除调用：%v", drv.deleted)
 	}
 }
 
