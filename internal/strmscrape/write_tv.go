@@ -62,69 +62,68 @@ func (s *Service) writeOptionalArtwork(ctx context.Context, client tmdbImageDown
 	return true, nil
 }
 
-func (s *Service) writeTVExtras(ctx context.Context, client *tmdb.Client, g workGroup, info tmdbInfo, overwrite bool) error {
-	if g.flatFile != "" || strings.TrimSpace(info.TMDBID) == "" {
-		return nil
+// tvSeasonData 仅复用本次刮削中成功取回的季数据。
+type tvSeasonData struct {
+	client    *tmdb.Client
+	tmdbID    string
+	summaries []json.RawMessage
+	details   map[int]*tmdbSeasonDetail
+}
+
+func (d *tvSeasonData) seasonSummaries(ctx context.Context) ([]json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
+	if d.summaries != nil {
+		return d.summaries, nil
+	}
+	seasons, err := d.client.FetchTVSeasons(ctx, d.tmdbID)
+	if err == nil {
+		d.summaries = seasons
+	}
+	return seasons, err
+}
+
+func (d *tvSeasonData) seasonDetail(ctx context.Context, season int) (*tmdbSeasonDetail, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if detail := d.details[season]; detail != nil {
+		return detail, nil
+	}
+	detail, err := fetchSeasonDetail(ctx, d.client, d.tmdbID, season)
+	if err == nil && detail != nil {
+		if d.details == nil {
+			d.details = make(map[int]*tmdbSeasonDetail)
+		}
+		d.details[season] = detail
+	}
+	return detail, err
+}
+
+func (s *Service) writeTVExtras(ctx context.Context, data *tvSeasonData, g workGroup, title string, overwrite bool) error {
 	interval := time.Duration(s.GetSettings().TmdbRequestIntervalMS) * time.Millisecond
 	if interval < 200*time.Millisecond {
 		interval = 300 * time.Millisecond
 	}
-
 	seasonDirs := listLocalSeasonDirs(g.absDir)
-	// 剧集根季海报（seasonXX-poster.jpg）
-	if err := s.writeSeasonPosters(ctx, client, g, info.TMDBID, overwrite, seasonDirs); err != nil {
+	if err := s.writeSeasonPosters(ctx, data, g, overwrite, seasonDirs); err != nil {
 		return err
 	}
-
-	// 无 Season 目录时，按分集文件名里的季号补齐
-	seasonNums := map[int]string{} // season -> abs season dir (可空表示写在剧集根旁的虚拟季，仅写 seasonXX-poster)
-	for _, d := range seasonDirs {
-		seasonNums[d.number] = d.absPath
-	}
-	for _, e := range g.entries {
-		sn, _ := parseStrmSeasonEpisode(e.absPath)
-		if sn == nil {
-			continue
-		}
-		if _, ok := seasonNums[*sn]; !ok {
-			seasonNums[*sn] = ""
-		}
-	}
-	if len(seasonNums) == 0 {
-		return nil
-	}
-
-	// 按 strm 建立 (s,e) -> path；目录季号与文件名冲突的跳过；同 key 先到先得
-	episodeFiles := map[[2]int]string{}
-	for _, e := range g.entries {
-		sn, en := parseStrmSeasonEpisode(e.absPath)
-		if sn == nil || en == nil {
-			continue
-		}
-		if seasonDirConflictsFilename(e.absPath, *sn) {
-			continue
-		}
-		key := [2]int{*sn, *en}
-		if _, exists := episodeFiles[key]; exists {
-			continue
-		}
-		episodeFiles[key] = e.absPath
-	}
-
-	nums := make([]int, 0, len(seasonNums))
-	for n := range seasonNums {
+	seasonPaths, episodeFiles := indexLocalTVFiles(g, seasonDirs)
+	nums := make([]int, 0, len(seasonPaths))
+	for n := range seasonPaths {
 		nums = append(nums, n)
 	}
 	sort.Ints(nums)
 
+	show := strings.TrimSpace(title)
+	if show == "" {
+		show = workDisplayName(g)
+	}
 	for i, season := range nums {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		show := strings.TrimSpace(info.Title)
-		if show == "" {
-			show = workDisplayName(g)
 		}
 		s.setProgress(func(p *Progress) {
 			p.Message = fmt.Sprintf("正在刮削：%s · 第 %d 季", show, season)
@@ -132,58 +131,145 @@ func (s *Service) writeTVExtras(ctx context.Context, client *tmdb.Client, g work
 		if i > 0 {
 			time.Sleep(interval)
 		}
-		detail, err := fetchSeasonDetail(ctx, client, info.TMDBID, season)
+		detail, err := data.seasonDetail(ctx, season)
 		if err != nil {
 			return fmt.Errorf("获取第 %d 季详情：%w", season, err)
 		}
 		if detail == nil {
 			return fmt.Errorf("获取第 %d 季详情：返回为空", season)
 		}
-		seasonDir := seasonNums[season]
-		if seasonDir != "" {
-			seasonNFO := filepath.Join(seasonDir, "season.nfo")
-			if overwrite || !fileExists(seasonNFO) {
-				if err := writeSeasonNFO(seasonNFO, season, detail.Name, detail.Overview, detail.AirDate); err != nil {
-					return fmt.Errorf("写入第 %d 季 NFO：%w", season, err)
-				}
-			}
-			seasonPoster := filepath.Join(seasonDir, "poster.jpg")
-			if (overwrite || !fileExists(seasonPoster)) && detail.PosterPath != "" {
-				if _, err := s.writeOptionalArtwork(ctx, client, detail.PosterPath, "original", seasonPoster, fmt.Sprintf("第 %d 季目录海报", season)); err != nil {
-					return err
-				}
+		if dir := seasonPaths[season]; dir != "" {
+			if err := s.writeSeasonMetadata(ctx, data.client, dir, season, detail, overwrite); err != nil {
+				return err
 			}
 		}
+		if err := s.writeSeasonEpisodes(ctx, data.client, title, season, detail.Episodes, episodeFiles, overwrite, interval); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-		for _, ep := range detail.Episodes {
-			strmPath, ok := episodeFiles[[2]int{season, ep.EpisodeNumber}]
-			if !ok {
-				continue
+func indexLocalTVFiles(g workGroup, seasonDirs []seasonDir) (map[int]string, map[[2]int]string) {
+	seasonPaths := make(map[int]string, len(seasonDirs))
+	for _, dir := range seasonDirs {
+		seasonPaths[dir.number] = dir.absPath
+	}
+	episodeFiles := map[[2]int]string{}
+	for _, entry := range g.entries {
+		season, episode := parseStrmSeasonEpisode(entry.absPath)
+		if season == nil {
+			continue
+		}
+		if _, ok := seasonPaths[*season]; !ok {
+			seasonPaths[*season] = ""
+		}
+		if episode == nil || seasonDirConflictsFilename(entry.absPath, *season) {
+			continue
+		}
+		key := [2]int{*season, *episode}
+		if _, exists := episodeFiles[key]; !exists {
+			episodeFiles[key] = entry.absPath
+		}
+	}
+	return seasonPaths, episodeFiles
+}
+
+func (s *Service) writeSeasonMetadata(ctx context.Context, client *tmdb.Client, seasonDir string, season int, detail *tmdbSeasonDetail, overwrite bool) error {
+	seasonNFO := filepath.Join(seasonDir, "season.nfo")
+	if overwrite || !fileExists(seasonNFO) {
+		if err := writeSeasonNFO(seasonNFO, season, detail.Name, detail.Overview, detail.AirDate); err != nil {
+			return fmt.Errorf("写入第 %d 季 NFO：%w", season, err)
+		}
+	}
+	seasonPoster := filepath.Join(seasonDir, "poster.jpg")
+	if (overwrite || !fileExists(seasonPoster)) && detail.PosterPath != "" {
+		if _, err := s.writeOptionalArtwork(ctx, client, detail.PosterPath, "original", seasonPoster, fmt.Sprintf("第 %d 季目录海报", season)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) writeSeasonEpisodes(
+	ctx context.Context,
+	client *tmdb.Client,
+	title string,
+	season int,
+	episodes []tmdbEpisodeDetail,
+	episodeFiles map[[2]int]string,
+	overwrite bool,
+	interval time.Duration,
+) error {
+	for _, ep := range episodes {
+		strmPath, ok := episodeFiles[[2]int{season, ep.EpisodeNumber}]
+		if !ok {
+			continue
+		}
+		stem := strings.TrimSuffix(strmPath, filepath.Ext(strmPath))
+		epNFO := stem + ".nfo"
+		if overwrite || !fileExists(epNFO) {
+			tmdbEpID := ""
+			if ep.ID > 0 {
+				tmdbEpID = fmt.Sprintf("%d", ep.ID)
 			}
-			stem := strings.TrimSuffix(strmPath, filepath.Ext(strmPath))
-			epNFO := stem + ".nfo"
-			if overwrite || !fileExists(epNFO) {
-				tmdbEpID := ""
-				if ep.ID > 0 {
-					tmdbEpID = fmt.Sprintf("%d", ep.ID)
-				}
-				title := ep.Name
-				if title == "" {
-					title = fmt.Sprintf("第 %d 集", ep.EpisodeNumber)
-				}
-				if err := writeEpisodeNFO(epNFO, title, info.Title, ep.Overview, ep.AirDate, tmdbEpID, season, ep.EpisodeNumber); err != nil {
-					return fmt.Errorf("写入 S%02dE%02d NFO：%w", season, ep.EpisodeNumber, err)
-				}
+			episodeTitle := ep.Name
+			if episodeTitle == "" {
+				episodeTitle = fmt.Sprintf("第 %d 集", ep.EpisodeNumber)
 			}
-			thumb := stem + "-thumb.jpg"
-			if (overwrite || !fileExists(thumb)) && ep.StillPath != "" {
-				if _, err := s.writeOptionalArtwork(ctx, client, ep.StillPath, "w500", thumb, fmt.Sprintf("S%02dE%02d 缩略图", season, ep.EpisodeNumber)); err != nil {
-					return err
-				}
-				time.Sleep(interval)
+			if err := writeEpisodeNFO(epNFO, episodeTitle, title, ep.Overview, ep.AirDate, tmdbEpID, season, ep.EpisodeNumber); err != nil {
+				return fmt.Errorf("写入 S%02dE%02d NFO：%w", season, ep.EpisodeNumber, err)
 			}
 		}
-		// TMDB 未收录的本地集不写占位 nfo：短剧等保持「缺失」，由用户「设为完结」结束
+		thumb := stem + "-thumb.jpg"
+		if (overwrite || !fileExists(thumb)) && ep.StillPath != "" {
+			if _, err := s.writeOptionalArtwork(ctx, client, ep.StillPath, "w500", thumb, fmt.Sprintf("S%02dE%02d 缩略图", season, ep.EpisodeNumber)); err != nil {
+				return err
+			}
+			time.Sleep(interval)
+		}
+	}
+	return nil
+}
+
+func (s *Service) writeSeasonPosters(ctx context.Context, data *tvSeasonData, g workGroup, overwrite bool, seasonDirs []seasonDir) error {
+	showDir := g.absDir
+	seasons := seasonNumbersFromDirs(seasonDirs)
+	if len(seasons) == 0 {
+		return nil
+	}
+	rawSeasons, err := data.seasonSummaries(ctx)
+	if err != nil {
+		return err
+	}
+	byNum := map[int]string{}
+	for _, raw := range rawSeasons {
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			continue
+		}
+		num := asInt(m["season_number"])
+		if num == nil {
+			continue
+		}
+		poster := strings.TrimSpace(anyString(m["poster_path"]))
+		if poster == "" {
+			continue
+		}
+		byNum[*num] = poster
+	}
+	for _, season := range seasons {
+		posterPath := byNum[season]
+		if posterPath == "" {
+			continue
+		}
+		out := seasonPosterPath(showDir, season)
+		if !overwrite && fileExists(out) {
+			continue
+		}
+		if _, err := s.writeOptionalArtwork(ctx, data.client, posterPath, "original", out, fmt.Sprintf("第 %d 季海报", season)); err != nil {
+			return err
+		}
 	}
 	return nil
 }

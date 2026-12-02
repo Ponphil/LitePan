@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"litepan/internal/mediaorganize/tmdb"
@@ -279,6 +280,73 @@ func TestWriteMatchedPropagatesTVExtrasError(t *testing.T) {
 	}, true, true)
 	if err == nil || !strings.Contains(err.Error(), "补写季/集元数据失败") {
 		t.Fatalf("季集补写失败必须向上返回，实际 err=%v", err)
+	}
+}
+
+func TestWriteMatchedReusesSuccessfulTVSeasonData(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		failSummary, failDetail   bool
+		summaryCalls, detailCalls int32
+		wantEpisodes              int
+	}{
+		{name: "成功响应每季只请求一次", summaryCalls: 1, detailCalls: 1, wantEpisodes: 1},
+		{name: "季列表出错后写入阶段重新请求", failSummary: true, summaryCalls: 2, detailCalls: 1, wantEpisodes: 7},
+		{name: "季详情出错后写入阶段重新请求", failDetail: true, summaryCalls: 1, detailCalls: 2, wantEpisodes: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var summaries, details atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/3/tv/123":
+					if summaries.Add(1) == 1 && tc.failSummary {
+						w.WriteHeader(http.StatusBadGateway)
+						return
+					}
+					_, _ = fmt.Fprint(w, `{"seasons":[{"season_number":1,"episode_count":2,"poster_path":"/season.jpg"}]}`)
+				case "/3/tv/123/season/1":
+					if details.Add(1) == 1 && tc.failDetail {
+						w.WriteHeader(http.StatusBadGateway)
+						return
+					}
+					_, _ = fmt.Fprint(w, `{"name":"第一季","poster_path":"/season.jpg","episodes":[{"episode_number":1,"name":"开端","episode_type":"finale"}]}`)
+				case "/t/p/original/season.jpg":
+					_, _ = fmt.Fprint(w, "image")
+				default:
+					t.Errorf("意外的刮削请求 %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			root := t.TempDir()
+			show := filepath.Join(root, "三体 (2023)")
+			season := filepath.Join(show, "Season 01")
+			mustMkdir(t, season)
+			mustWrite(t, filepath.Join(season, "三体.S01E01.strm"), "x")
+			works, err := scanWorks(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc := &Service{}
+			client := tmdb.NewClient(tmdb.Options{APIKey: "test-key", APIBaseHost: server.URL, ImageBaseHost: server.URL})
+			episodes, err := svc.writeMatchedOpts(t.Context(), client, works[0], tmdbInfo{
+				TMDBID: "123", Title: "三体", MediaType: MediaTypeTV, EpisodeCount: 7,
+			}, true, true)
+			if err != nil || episodes != tc.wantEpisodes || summaries.Load() != tc.summaryCalls || details.Load() != tc.detailCalls {
+				t.Fatalf("集数=%d 季列表请求=%d 季详情请求=%d 错误=%v", episodes, summaries.Load(), details.Load(), err)
+			}
+			for _, path := range []string{
+				filepath.Join(show, "season01-poster.jpg"), filepath.Join(season, "poster.jpg"),
+				filepath.Join(season, "season.nfo"), filepath.Join(season, "三体.S01E01.nfo"),
+			} {
+				if !fileExists(path) {
+					t.Errorf("缺少刮削产物 %s", path)
+				}
+			}
+			if fileExists(filepath.Join(season, "三体.S01E01-thumb.jpg")) {
+				t.Error("TMDB 无缩略图路径时不应生成缩略图")
+			}
+		})
 	}
 }
 
