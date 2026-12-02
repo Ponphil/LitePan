@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -640,6 +642,63 @@ func TestValidateRuleAcceptsClassifiedOrganizeTarget(t *testing.T) {
 	}
 }
 
+func TestValidateRuleReusesTasksAndKeepsIssueOrder(t *testing.T) {
+	t.Parallel()
+
+	organizeRepo := newMediaOrganizeTaskRepo(&domain.MediaOrganizeTask{
+		ID: "org-tv", AccountID: 1,
+		Config: mustJSON(map[string]any{"target_root": "/影视", "action_type": "move", "media_type": "tv"}),
+	})
+	organizeRepo.getCalls = map[string]int{}
+	strmRepo := newStrmTaskRepo(
+		&domain.StrmTask{ID: 10, AccountID: 1, Path: "/影视/电视剧"},
+		&domain.StrmTask{ID: 11, AccountID: 2, Path: "/影视/电视剧"},
+		&domain.StrmTask{ID: 12, AccountID: 1, Path: "/影视/电视剧2"},
+	)
+	strmRepo.getCalls = map[int64]int{}
+	service := New(Options{
+		Organize: mediaorganize.NewService(mediaorganize.ServiceOptions{
+			Repo: organizeRepo, Classification: classificationRootStub{"tv": {"电视剧"}},
+		}),
+		Strm: strm.NewService(strm.ServiceOptions{Repo: strmRepo}),
+	})
+	result, err := service.ValidateRule(t.Context(), []RuleAction{
+		{Type: domain.AutomationActionCacheClear},
+		{Type: domain.AutomationActionOrganize, Params: map[string]any{"task_id": "org-tv"}},
+		{Type: domain.AutomationActionStrm, Params: map[string]any{"task_id": "10"}},
+		{Type: domain.AutomationActionOrganize, Params: map[string]any{"task_id": "org-tv"}},
+		{Type: domain.AutomationActionStrmScrape, Params: map[string]any{"task_id": 10}},
+		{Type: domain.AutomationActionStrm, Params: map[string]any{"task_id": 11}},
+		{Type: domain.AutomationActionStrm, Params: map[string]any{"task_id": 12}},
+		{Type: domain.AutomationActionStrm, Params: map[string]any{"task_id": 99}},
+		{Type: domain.AutomationActionStrmScrape, Params: map[string]any{"task_id": 99}},
+		{Type: domain.AutomationActionOrganize, Params: map[string]any{"task_id": "missing"}},
+		{Type: domain.AutomationActionOrganize, Params: map[string]any{"task_id": "missing"}},
+		{Type: domain.AutomationActionCacheClear},
+	})
+	if err != nil || result.OK {
+		t.Fatalf("校验应返回动作错误，结果=%+v，错误=%v", result, err)
+	}
+	want := []ValidationIssue{
+		{Level: "error", Message: "STRM 任务不存在", ActionIndex: 7, ActionType: domain.AutomationActionStrm},
+		{Level: "error", Message: "STRM 任务不存在", ActionIndex: 8, ActionType: domain.AutomationActionStrmScrape},
+		{Level: "error", Message: "整理任务不存在", ActionIndex: 9, ActionType: domain.AutomationActionOrganize},
+		{Level: "error", Message: "整理任务不存在", ActionIndex: 10, ActionType: domain.AutomationActionOrganize},
+		{Level: "error", Message: "刷新目录后面需要有整理任务或 STRM 任务", ActionIndex: 11, ActionType: domain.AutomationActionCacheClear},
+		{Level: "error", Message: "第 2 个整理动作与第 6 个 STRM 动作不兼容：整理任务与 STRM 任务账号不一致", ActionIndex: 5, ActionType: domain.AutomationActionStrm},
+		{Level: "error", Message: "第 2 个整理动作与第 7 个 STRM 动作不兼容：整理目标目录不在 STRM 扫描目录内", ActionIndex: 6, ActionType: domain.AutomationActionStrm},
+		{Level: "error", Message: "第 4 个整理动作与第 6 个 STRM 动作不兼容：整理任务与 STRM 任务账号不一致", ActionIndex: 5, ActionType: domain.AutomationActionStrm},
+		{Level: "error", Message: "第 4 个整理动作与第 7 个 STRM 动作不兼容：整理目标目录不在 STRM 扫描目录内", ActionIndex: 6, ActionType: domain.AutomationActionStrm},
+	}
+	if !slices.Equal(result.Issues, want) {
+		t.Fatalf("校验提示或顺序不一致，实际=%+v", result.Issues)
+	}
+	if !maps.Equal(organizeRepo.getCalls, map[string]int{"org-tv": 1, "missing": 1}) ||
+		!maps.Equal(strmRepo.getCalls, map[int64]int{10: 1, 11: 1, 12: 1, 99: 1}) {
+		t.Fatalf("每个任务只应读取一次，整理=%v，STRM=%v", organizeRepo.getCalls, strmRepo.getCalls)
+	}
+}
+
 type classificationRootStub map[string][]string
 
 var _ classification.RootDirectoryProvider = classificationRootStub{}
@@ -934,7 +993,8 @@ func newTestStrmService(t *testing.T, repo domain.StrmTaskRepository) *strm.Serv
 }
 
 type mediaOrganizeTaskRepo struct {
-	tasks map[string]*domain.MediaOrganizeTask
+	tasks    map[string]*domain.MediaOrganizeTask
+	getCalls map[string]int
 }
 
 func newMediaOrganizeTaskRepo(tasks ...*domain.MediaOrganizeTask) *mediaOrganizeTaskRepo {
@@ -956,6 +1016,9 @@ func (r *mediaOrganizeTaskRepo) ListByAccount(context.Context, int64) ([]*domain
 	return nil, nil
 }
 func (r *mediaOrganizeTaskRepo) Get(_ context.Context, id string) (*domain.MediaOrganizeTask, error) {
+	if r.getCalls != nil {
+		r.getCalls[id]++
+	}
 	task, ok := r.tasks[id]
 	if !ok {
 		return nil, errors.New("not found")
@@ -968,6 +1031,7 @@ type strmTaskRepo struct {
 	mu                  sync.Mutex
 	tasks               map[int64]*domain.StrmTask
 	failManualUpdateFor map[int64]error
+	getCalls            map[int64]int
 }
 
 func newStrmTaskRepo(tasks ...*domain.StrmTask) *strmTaskRepo {
@@ -994,6 +1058,9 @@ func (r *strmTaskRepo) UpdateScan(context.Context, int64, domain.StrmScanPatch) 
 func (r *strmTaskRepo) Get(_ context.Context, id int64) (*domain.StrmTask, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.getCalls != nil {
+		r.getCalls[id]++
+	}
 	task, ok := r.tasks[id]
 	if !ok {
 		return nil, errors.New("not found")

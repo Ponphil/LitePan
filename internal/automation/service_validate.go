@@ -9,15 +9,18 @@ import (
 	"litepan/internal/strmscrape"
 )
 
-type indexedTaskID[T string | int64] struct {
+type indexedValidationTask[T any] struct {
 	index int
-	id    T
+	task  *T
 }
 
 func (s *Service) ValidateRule(ctx context.Context, actions []RuleAction) (ValidationResult, error) {
 	issues := make([]ValidationIssue, 0)
-	organizeActions := make([]indexedTaskID[string], 0)
-	strmActions := make([]indexedTaskID[int64], 0)
+	organizeTasks := map[string]*domain.MediaOrganizeTask{}
+	strmTasks := map[int64]*domain.StrmTask{}
+	var organizeActions []indexedValidationTask[domain.MediaOrganizeTask]
+	var strmActions []indexedValidationTask[domain.StrmTask]
+	lastScanAction := lastDirectoryScanAction(actions)
 	for index, action := range actions {
 		switch action.Type {
 		case domain.AutomationActionOrganize:
@@ -26,22 +29,24 @@ func (s *Service) ValidateRule(ctx context.Context, actions []RuleAction) (Valid
 				issues = append(issues, ValidationIssue{Level: "error", Message: "未选择整理任务", ActionIndex: index, ActionType: action.Type})
 				continue
 			}
-			if _, err := s.organize.GetTask(ctx, taskID); err != nil {
+			task := loadValidationTask(ctx, organizeTasks, taskID, s.organize.GetTask)
+			if task == nil {
 				issues = append(issues, ValidationIssue{Level: "error", Message: "整理任务不存在", ActionIndex: index, ActionType: action.Type})
 				continue
 			}
-			organizeActions = append(organizeActions, indexedTaskID[string]{index: index, id: taskID})
+			organizeActions = append(organizeActions, indexedValidationTask[domain.MediaOrganizeTask]{index: index, task: task})
 		case domain.AutomationActionStrm:
 			taskID := parseStrmScanParams(action.Params).taskID
 			if taskID <= 0 {
 				issues = append(issues, ValidationIssue{Level: "error", Message: "未选择 STRM 任务", ActionIndex: index, ActionType: action.Type})
 				continue
 			}
-			if _, err := s.strm.GetTask(ctx, taskID); err != nil {
+			task := loadValidationTask(ctx, strmTasks, taskID, s.strm.GetTask)
+			if task == nil {
 				issues = append(issues, ValidationIssue{Level: "error", Message: "STRM 任务不存在", ActionIndex: index, ActionType: action.Type})
 				continue
 			}
-			strmActions = append(strmActions, indexedTaskID[int64]{index: index, id: taskID})
+			strmActions = append(strmActions, indexedValidationTask[domain.StrmTask]{index: index, task: task})
 		case domain.AutomationActionStrmScrape:
 			params := parseStrmScrapeActionParams(action.Params)
 			taskID := params.taskID
@@ -49,7 +54,7 @@ func (s *Service) ValidateRule(ctx context.Context, actions []RuleAction) (Valid
 				issues = append(issues, ValidationIssue{Level: "error", Message: "未选择 STRM 任务", ActionIndex: index, ActionType: action.Type})
 				continue
 			}
-			if _, err := s.strm.GetTask(ctx, taskID); err != nil {
+			if loadValidationTask(ctx, strmTasks, taskID, s.strm.GetTask) == nil {
 				issues = append(issues, ValidationIssue{Level: "error", Message: "STRM 任务不存在", ActionIndex: index, ActionType: action.Type})
 				continue
 			}
@@ -61,14 +66,7 @@ func (s *Service) ValidateRule(ctx context.Context, actions []RuleAction) (Valid
 				issues = append(issues, ValidationIssue{Level: "error", Message: "联动中断条件无效", ActionIndex: index, ActionType: action.Type})
 			}
 		case domain.AutomationActionCacheClear:
-			hasFollowingTask := false
-			for _, next := range actions[index+1:] {
-				if next.Type == domain.AutomationActionOrganize || next.Type == domain.AutomationActionStrm {
-					hasFollowingTask = true
-					break
-				}
-			}
-			if !hasFollowingTask {
+			if index >= lastScanAction {
 				issues = append(issues, ValidationIssue{Level: "error", Message: "刷新目录后面需要有整理任务或 STRM 任务", ActionIndex: index, ActionType: action.Type})
 			}
 		case domain.AutomationActionEmbyRefresh, domain.AutomationActionEmbyCompleteMediaInfo:
@@ -100,22 +98,57 @@ func (s *Service) ValidateRule(ctx context.Context, actions []RuleAction) (Valid
 			}
 		}
 	}
-	if len(organizeActions) > 0 && len(strmActions) > 0 {
-		for _, organizeAction := range organizeActions {
-			for _, strmAction := range strmActions {
-				ok, msg := s.validateOrganizeToStrm(ctx, organizeAction.id, strmAction.id)
-				if !ok {
-					issues = append(issues, ValidationIssue{
-						Level:       "error",
-						Message:     fmt.Sprintf("第 %d 个整理动作与第 %d 个 STRM 动作不兼容：%s", organizeAction.index+1, strmAction.index+1, msg),
-						ActionIndex: strmAction.index,
-						ActionType:  domain.AutomationActionStrm,
-					})
-				}
+	issues = s.appendOrganizeStrmIssues(issues, organizeActions, strmActions)
+	return ValidationResult{OK: len(issues) == 0, Issues: issues}, nil
+}
+
+func loadValidationTask[ID comparable, T any](ctx context.Context, loaded map[ID]*T, id ID, get func(context.Context, ID) (*T, error)) *T {
+	if task, ok := loaded[id]; ok {
+		return task
+	}
+	task, err := get(ctx, id)
+	if err != nil {
+		task = nil
+	}
+	loaded[id] = task
+	return task
+}
+
+func lastDirectoryScanAction(actions []RuleAction) int {
+	for i := len(actions) - 1; i >= 0; i-- {
+		kind := actions[i].Type
+		if kind == domain.AutomationActionOrganize || kind == domain.AutomationActionStrm {
+			return i
+		}
+	}
+	return -1
+}
+
+type organizeValidationPaths struct {
+	paths []string
+	err   error
+}
+
+func (s *Service) appendOrganizeStrmIssues(
+	issues []ValidationIssue,
+	organizeActions []indexedValidationTask[domain.MediaOrganizeTask],
+	strmActions []indexedValidationTask[domain.StrmTask],
+) []ValidationIssue {
+	candidates := map[*domain.MediaOrganizeTask]organizeValidationPaths{}
+	for _, organizeAction := range organizeActions {
+		for _, strmAction := range strmActions {
+			message := s.organizeStrmConflict(organizeAction.task, strmAction.task, candidates)
+			if message != "" {
+				issues = append(issues, ValidationIssue{
+					Level:       "error",
+					Message:     fmt.Sprintf("第 %d 个整理动作与第 %d 个 STRM 动作不兼容：%s", organizeAction.index+1, strmAction.index+1, message),
+					ActionIndex: strmAction.index,
+					ActionType:  domain.AutomationActionStrm,
+				})
 			}
 		}
 	}
-	return ValidationResult{OK: len(issues) == 0, Issues: issues}, nil
+	return issues
 }
 
 func (s *Service) hasEmbyConfig(id string) bool {
@@ -131,30 +164,33 @@ func (s *Service) hasEmbyConfig(id string) bool {
 	return false
 }
 
-func (s *Service) validateOrganizeToStrm(ctx context.Context, organizeTaskID string, strmTaskID int64) (bool, string) {
-	organizeTask, err := s.organize.GetTask(ctx, organizeTaskID)
-	if err != nil {
-		return false, "整理任务不存在"
-	}
-	strmTask, err := s.strm.GetTask(ctx, strmTaskID)
-	if err != nil {
-		return false, "STRM 任务不存在"
-	}
+func (s *Service) organizeStrmConflict(
+	organizeTask *domain.MediaOrganizeTask,
+	strmTask *domain.StrmTask,
+	candidates map[*domain.MediaOrganizeTask]organizeValidationPaths,
+) string {
 	if organizeTask.AccountID != strmTask.AccountID {
-		return false, "整理任务与 STRM 任务账号不一致"
+		return "整理任务与 STRM 任务账号不一致"
+	}
+	target, ok := candidates[organizeTask]
+	if !ok {
+		target.paths, target.err = s.organize.TargetPathCandidates(organizeTask)
+		for i, path := range target.paths {
+			target.paths[i] = normalizePath(path)
+		}
+		candidates[organizeTask] = target
+	}
+	if target.err != nil {
+		return target.err.Error()
 	}
 	strmPath := normalizePath(strmTask.Path)
-	organizePaths, err := s.organize.TargetPathCandidates(organizeTask)
-	if err != nil {
-		return false, err.Error()
-	}
-	for _, candidate := range organizePaths {
-		organizePath := normalizePath(candidate)
-		if organizePath == strmPath || strings.HasPrefix(organizePath, strings.TrimRight(strmPath, "/")+"/") {
-			return true, "可联动"
+	strmPrefix := strings.TrimRight(strmPath, "/") + "/"
+	for _, organizePath := range target.paths {
+		if organizePath == strmPath || strings.HasPrefix(organizePath, strmPrefix) {
+			return ""
 		}
 	}
-	return false, "整理目标目录不在 STRM 扫描目录内"
+	return "整理目标目录不在 STRM 扫描目录内"
 }
 
 func (s *Service) normalizeInput(ctx context.Context, in RuleInput) (RuleInput, error) {
