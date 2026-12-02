@@ -35,6 +35,7 @@ type Planner struct {
 	scanFailures      []map[string]any
 	diagnostics       map[string]any
 	scannedDirs       int
+	refreshedDirs     map[string]struct{}
 	scannedDirNames   map[string]string
 	scannedDirParents map[string]string
 	scannedFiles      int
@@ -110,6 +111,7 @@ func New(
 		actions:           make([]moplan.PlanAction, 0),
 		skippedItems:      make([]map[string]any, 0),
 		diagnostics:       map[string]any{"groups": []map[string]any{}},
+		refreshedDirs:     map[string]struct{}{},
 		scannedDirNames:   map[string]string{},
 		scannedDirParents: map[string]string{},
 		tvSeasonsCache:    map[string][]map[string]any{},
@@ -378,12 +380,21 @@ func (p *Planner) isCategoryDir(name string, items []domain.FileItem) bool {
 	return workDirs >= 2 && float64(workDirs)/float64(childDirs) >= 0.5
 }
 
-// listWithRetry 列出目录内容，失败时返回错误，不要吞掉退化成空列表。
-func (p *Planner) listWithRetry(dirID, label string) ([]domain.FileItem, error) {
+// listDir 规划时首次读取目录先刷新，其余查询沿用文件服务的缓存和失效规则。
+func (p *Planner) listDir(dirID string) ([]domain.FileItem, error) {
+	_, refreshed := p.refreshedDirs[dirID]
+	items, err := p.files.List(p.ctx, p.accountID, dirID, !refreshed)
+	if err == nil && !refreshed {
+		p.refreshedDirs[dirID] = struct{}{}
+	}
+	return items, err
+}
+
+func (p *Planner) scanDir(dirID, label string) ([]domain.FileItem, error) {
 	if err := p.checkStop(); err != nil {
 		return nil, err
 	}
-	items, err := p.files.List(p.ctx, p.accountID, dirID, false)
+	items, err := p.listDir(dirID)
 	if err != nil {
 		if label == "" {
 			label = "目录"
@@ -411,7 +422,7 @@ func (p *Planner) recordScanFailure(dirID, label string, err error) {
 }
 
 func (p *Planner) scanAndPlan(rootID string) error {
-	items, err := p.listWithRetry(rootID, "根目录")
+	items, err := p.scanDir(rootID, "根目录")
 	if err != nil {
 		// 根目录读不到时直接报错，不产出空计划。
 		return domain.Errorf(domain.CodeDriverError, "扫描整理目录失败，请确认账号状态正常、目录仍然存在：%v", err)
@@ -454,7 +465,7 @@ func (p *Planner) walkForBatches(dirID string, ancestors []rules.Ancestor) error
 	if len(ancestors) > 0 {
 		dirName = ancestors[len(ancestors)-1].Name
 	}
-	items, err := p.listWithRetry(dirID, dirName)
+	items, err := p.scanDir(dirID, dirName)
 	if err != nil {
 		p.recordScanFailure(dirID, dirName, err)
 		return nil
@@ -521,7 +532,7 @@ func (p *Planner) collectDescendants(dirID string, ancestors []rules.Ancestor, o
 	if len(ancestors) > 0 {
 		dirName = ancestors[len(ancestors)-1].Name
 	}
-	items, err := p.listWithRetry(dirID, dirName)
+	items, err := p.scanDir(dirID, dirName)
 	if err != nil {
 		p.recordScanFailure(dirID, dirName, err)
 		return nil

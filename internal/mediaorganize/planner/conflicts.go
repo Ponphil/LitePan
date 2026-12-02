@@ -214,39 +214,20 @@ func (p *Planner) detectTargetNameConflicts() {
 		targetsByDir[targetParentID] = append(targetsByDir[targetParentID], action)
 	}
 	for parentID, actions := range targetsByDir {
-		items, err := p.files.List(p.ctx, p.accountID, parentID, false)
+		items, err := p.listDir(parentID)
 		if err != nil {
 			p.log(fmt.Sprintf("[计划] 目标目录同名预检失败: %s - %v（执行时将再次检查）", parentID, err))
 			continue
 		}
-		nameIndex := map[string]string{}
-		for _, item := range items {
-			nameIndex[item.Name] = item.ID
-		}
-		claimed := map[string]*moplan.PlanAction{}
-		for _, action := range actions {
-			if action.Status == "done" || action.Status == "skipped" || action.Status == "failed" {
-				continue
-			}
-			if prev := claimed[action.TargetName]; prev != nil {
+		for _, conflict := range moplan.TargetNameConflicts(items, actions, p.overwriteExisting) {
+			action := conflict.Action
+			if conflict.SkipReason != "" {
 				action.Status = "skipped"
-				action.Error = fmt.Sprintf("另一项也将生成同名「%s」", action.TargetName)
+				action.Error = conflict.SkipReason
 				p.addTargetConflictSkip(action, action.Error)
-				continue
+			} else {
+				action.Metadata["_overwrite_target_id"] = conflict.OverwriteID
 			}
-			existingID := nameIndex[action.TargetName]
-			if existingID != "" && existingID != action.SourceID {
-				if p.overwriteExisting {
-					action.Metadata = ensurePlanMeta(action.Metadata)
-					action.Metadata["_overwrite_target_id"] = existingID
-				} else {
-					action.Status = "skipped"
-					action.Error = "目标已存在同名（未开启覆盖）"
-					p.addTargetConflictSkip(action, action.Error)
-					continue
-				}
-			}
-			claimed[action.TargetName] = action
 		}
 	}
 }
@@ -284,7 +265,7 @@ func (p *Planner) resolveExistingTargetParent(parentRef string) (string, bool) {
 }
 
 func (p *Planner) findExistingChild(parentID, name string, dirOnly bool) (string, error) {
-	items, err := p.files.List(p.ctx, p.accountID, parentID, false)
+	items, err := p.listDir(parentID)
 	if err != nil {
 		return "", err
 	}
