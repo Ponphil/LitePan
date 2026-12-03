@@ -427,6 +427,15 @@ func (p *Planner) scanAndPlan(rootID string) error {
 		// 根目录读不到时直接报错，不产出空计划。
 		return domain.Errorf(domain.CodeDriverError, "扫描整理目录失败，请确认账号状态正常、目录仍然存在：%v", err)
 	}
+	if p.actionType == "rename" && p.cfg.SourceParentID != "" {
+		name, err := p.selectedDirectoryName(rootID)
+		if err != nil {
+			return err
+		}
+		if p.isSelectedWork(name, items) {
+			return p.planDirectoryBatches([]rules.Ancestor{{ID: rootID, Name: name}}, items)
+		}
+	}
 	rootEntries := make([]batchEntry, 0)
 	for _, item := range items {
 		if p.isMedia(item) {
@@ -457,6 +466,41 @@ func (p *Planner) scanAndPlan(rootID string) error {
 	return nil
 }
 
+func (p *Planner) selectedDirectoryName(dirID string) (string, error) {
+	items, err := p.listDir(p.cfg.SourceParentID)
+	if err != nil {
+		return "", fmt.Errorf("读取整理目录的上级目录失败: %w", err)
+	}
+	for _, item := range items {
+		if item.IsDir && item.ID == dirID {
+			return item.Name, nil
+		}
+	}
+	return "", domain.Errorf(domain.CodeNotFound, "所选整理目录已移动或不存在，请重新选择")
+}
+
+func (p *Planner) isSelectedWork(name string, items []domain.FileItem) bool {
+	if !rules.LooksLikeWorkDirName(name) || p.isCategoryDir(name, items) {
+		return false
+	}
+	dir := rules.NormalizeParsedMedia(rules.ParseDirName(name))
+	if dir.Year != nil || rules.FindTMDBIDInName(name) != "" {
+		return true
+	}
+	for _, item := range items {
+		if item.IsDir && (rules.IsSeasonDirName(item.Name) || rules.IsEpisodeRangeDirName(item.Name)) {
+			return true
+		}
+		if p.isMedia(item) {
+			title := rules.NormalizeParsedMedia(rules.ParseFilenameStrict(item.Name)).Title
+			if title != "" && rules.IsTMDBTitleCompatible(dir.Title, title, "") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (p *Planner) walkForBatches(dirID string, ancestors []rules.Ancestor) error {
 	if p.quotaReached {
 		return nil
@@ -470,9 +514,14 @@ func (p *Planner) walkForBatches(dirID string, ancestors []rules.Ancestor) error
 		p.recordScanFailure(dirID, dirName, err)
 		return nil
 	}
+	return p.planDirectoryBatches(ancestors, items)
+}
+
+func (p *Planner) planDirectoryBatches(ancestors []rules.Ancestor, items []domain.FileItem) error {
 	if err := p.checkStop(); err != nil {
 		return err
 	}
+	dirName := ancestors[len(ancestors)-1].Name
 	p.recordDirMeta(ancestors)
 	if p.isCategoryDir(dirName, items) {
 		scatter := make([]batchEntry, 0)
@@ -562,7 +611,7 @@ func (p *Planner) recordDirMeta(ancestors []rules.Ancestor) {
 	p.scannedDirNames[cur.ID] = cur.Name
 	if len(ancestors) >= 2 {
 		p.scannedDirParents[cur.ID] = ancestors[len(ancestors)-2].ID
-	} else {
+	} else if cur.ID != p.parentID {
 		p.scannedDirParents[cur.ID] = p.parentID
 	}
 }

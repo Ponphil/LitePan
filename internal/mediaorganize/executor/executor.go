@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -74,12 +75,17 @@ func (e *Executor) Apply() (map[string]any, error) {
 	ensureActions := make([]*moplan.PlanAction, 0)
 	relocateActions := make([]*moplan.PlanAction, 0)
 	deleteActions := make([]*moplan.PlanAction, 0)
+	var directoryRenames []*moplan.PlanAction
 	for _, a := range ordered {
 		switch a.Kind {
 		case moplan.ActionKindEnsureDir, moplan.ActionKindMoveAndRenameDir:
 			ensureActions = append(ensureActions, a)
 		case moplan.ActionKindRelocate:
-			relocateActions = append(relocateActions, a)
+			if moplan.IsSameDirRename(a) {
+				directoryRenames = append(directoryRenames, a)
+			} else {
+				relocateActions = append(relocateActions, a)
+			}
 		case moplan.ActionKindDeleteEmptyDir:
 			deleteActions = append(deleteActions, a)
 		}
@@ -114,6 +120,19 @@ func (e *Executor) Apply() (map[string]any, error) {
 		}
 		err := e.execDeleteEmptyDir(action)
 		e.finishAction(action, err, "delete_empty_dir")
+	}
+	// 先完成媒体、元数据和空目录清理，再由内向外改名，避免路径型 ID 提前失效。
+	slices.SortStableFunc(directoryRenames, func(a, b *moplan.PlanAction) int {
+		return cmp.Compare(len(b.SourceID), len(a.SourceID))
+	})
+	for _, action := range directoryRenames {
+		if action.Status == "skipped" || action.Status == "failed" || action.Status == "done" {
+			continue
+		}
+		if err := e.checkStop(); err != nil {
+			return nil, err
+		}
+		e.finishAction(action, e.execDirectoryRename(action), "rename_dir")
 	}
 	return map[string]any{
 		"task_id": e.plan.TaskID,
@@ -348,6 +367,36 @@ func confirmOverwriteSource(action *moplan.PlanAction, targetParentID, overwrite
 		return fmt.Errorf("无法复核覆盖源文件: %w", err)
 	}
 	return fmt.Errorf("源文件不存在: %s", action.SourceID)
+}
+
+func (e *Executor) execDirectoryRename(action *moplan.PlanAction) error {
+	items, err := e.listDir(action.SourceParentID, true)
+	if err != nil {
+		return err
+	}
+	current := findItem(items, action.SourceID, "", "")
+	if current == nil || !current.IsDir {
+		return fmt.Errorf("源目录不存在: %s", action.SourceID)
+	}
+	if current.Name == action.TargetName {
+		action.Status = "skipped"
+		action.Error = "已是目标名"
+		return nil
+	}
+	if current.Name != action.SourceName {
+		return fmt.Errorf("源目录名称已变化，请重新生成计划: %s", current.Name)
+	}
+	if findItemByName(items, action.TargetName) != nil {
+		action.Status = "skipped"
+		action.Error = "目标已存在同名项目"
+		return nil
+	}
+	if err := e.renameWithVerify(current.ID, action.TargetName, action.SourceParentID, current.Name); err != nil {
+		return err
+	}
+	e.finishRename(action, current.ID)
+	e.log(fmt.Sprintf("[执行] 目录改名 %s → %s", current.Name, action.TargetName))
+	return nil
 }
 
 func (e *Executor) execSameDirRename(action *moplan.PlanAction) error {

@@ -26,18 +26,19 @@ type mediaOrganizeTaskDTO struct {
 }
 
 type mediaOrganizeTaskCreateDTO struct {
-	TaskName          string `json:"task_name"`
-	AccountID         int64  `json:"account_id"`
-	TargetDirectory   string `json:"target_directory"`
-	TargetDirectoryID string `json:"target_directory_id"`
-	ActionType        string `json:"action_type"`
-	TargetRoot        string `json:"target_root"`
-	TargetRootID      string `json:"target_root_id"`
-	MediaType         string `json:"media_type"`
-	RenameMarker      string `json:"rename_marker"`
-	UseTmdb           bool   `json:"use_tmdb"`
-	OverwriteExisting bool   `json:"overwrite_existing"`
-	Recursive         bool   `json:"recursive"`
+	SourceParentID    *string `json:"source_parent_id"`
+	TaskName          string  `json:"task_name"`
+	AccountID         int64   `json:"account_id"`
+	TargetDirectory   string  `json:"target_directory"`
+	TargetDirectoryID string  `json:"target_directory_id"`
+	ActionType        string  `json:"action_type"`
+	TargetRoot        string  `json:"target_root"`
+	TargetRootID      string  `json:"target_root_id"`
+	MediaType         string  `json:"media_type"`
+	RenameMarker      string  `json:"rename_marker"`
+	UseTmdb           bool    `json:"use_tmdb"`
+	OverwriteExisting bool    `json:"overwrite_existing"`
+	Recursive         bool    `json:"recursive"`
 }
 
 type mediaOrganizeTaskUpdateDTO struct {
@@ -80,6 +81,34 @@ func (h *Handler) createMediaOrganizeTask(w http.ResponseWriter, r *http.Request
 		writeErr(w, err)
 		return
 	}
+	task, err := h.mediaOrganize.CreateTask(r.Context(), in.task())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w, toMediaOrganizeTaskDTO(task, false))
+}
+
+func (h *Handler) createQuickMediaOrganizeTask(w http.ResponseWriter, r *http.Request) {
+	if !ensureServiceReady(w, h.mediaOrganize != nil) {
+		return
+	}
+	var in mediaOrganizeTaskCreateDTO
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+
+	in.Recursive = true
+	task, err := h.mediaOrganize.CreateQuickTask(in.task(), in.SourceParentID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w, toMediaOrganizeTaskDTO(task, false))
+}
+
+func (in mediaOrganizeTaskCreateDTO) task() *domain.MediaOrganizeTask {
 	actionType := strings.ToLower(strings.TrimSpace(in.ActionType))
 	if actionType == "" {
 		actionType = "move"
@@ -99,17 +128,12 @@ func (h *Handler) createMediaOrganizeTask(w http.ResponseWriter, r *http.Request
 		"recursive":           in.Recursive,
 	})
 	cfgBytes, _ := json.Marshal(cfg)
-	task, err := h.mediaOrganize.CreateTask(r.Context(), &domain.MediaOrganizeTask{
+	return &domain.MediaOrganizeTask{
 		TaskName:  strings.TrimSpace(in.TaskName),
 		AccountID: in.AccountID,
 		Config:    cfgBytes,
 		Status:    domain.MediaOrganizeStatusIdle,
-	})
-	if err != nil {
-		writeErr(w, err)
-		return
 	}
-	writeOK(w, toMediaOrganizeTaskDTO(task, false))
 }
 
 func (h *Handler) updateMediaOrganizeTask(w http.ResponseWriter, r *http.Request) {
@@ -327,6 +351,7 @@ func (h *Handler) getMediaOrganizeLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	writeOK(w, map[string]any{
 		"logs":            h.mediaOrganize.GetLogs(taskID),
+		"is_running":      h.mediaOrganize.IsRunning(taskID),
 		"status":          task.Status,
 		"last_run_result": lastRunResult,
 	})

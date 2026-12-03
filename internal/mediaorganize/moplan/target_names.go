@@ -24,6 +24,14 @@ func IndexTargetNames(items []domain.FileItem) map[string]*domain.FileItem {
 	return index
 }
 
+func IsSameDirRename(action *PlanAction) bool {
+	if action.Kind != ActionKindRelocate || action.SourceParentID != action.TargetParentID {
+		return false
+	}
+	label, _ := action.Metadata["kind_label"].(string)
+	return label == "dir_rename" || label == "season_dir_rename"
+}
+
 // TargetNameConflicts 按计划顺序检查同名冲突。
 func TargetNameConflicts(items []domain.FileItem, actions []*PlanAction, overwrite bool) []TargetNameConflict {
 	nameIndex := IndexTargetNames(items)
@@ -43,6 +51,10 @@ func TargetNameConflicts(items []domain.FileItem, actions []*PlanAction, overwri
 			continue
 		}
 		if target != nil && target.ID != "" && target.ID != action.SourceID {
+			if IsSameDirRename(action) {
+				conflicts = append(conflicts, TargetNameConflict{Action: action, SkipReason: "目标已存在同名文件"})
+				continue
+			}
 			if !overwrite {
 				conflicts = append(conflicts, TargetNameConflict{Action: action, SkipReason: "目标已存在同名（未开启覆盖）"})
 				continue

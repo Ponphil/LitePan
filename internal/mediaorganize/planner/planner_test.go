@@ -2155,3 +2155,57 @@ func TestDirSeasonFallbackFromDirName(t *testing.T) {
 		t.Fatalf("expected relocate action for f1, actions=%+v", plan.Actions)
 	}
 }
+
+func TestQuickRenameIncludesSelectedTVWork(t *testing.T) {
+	for _, tc := range []struct {
+		name, episode string
+		useTMDB       bool
+	}{
+		{name: "自动匹配", episode: "剥茧.2025.S01E01.1080p.mkv", useTMDB: true},
+		{name: "分集已整理", episode: "剥茧 (2025) S01E01 {tmdb-123456}.mkv"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := &stalePlanFS{
+				mockFS: mockFS{dirs: map[string][]domain.FileItem{
+					"library": {
+						{ID: "show", Name: "剥茧 (2025)", IsDir: true},
+						{ID: "other", Name: "其他作品 (2025)", IsDir: true},
+					},
+					"show": {{ID: "s1", Name: "Season 01", IsDir: true}},
+					"s1":   {{ID: "ep1", Name: tc.episode}},
+				}},
+				cached:    map[string][]domain.FileItem{},
+				refreshes: map[string]int{},
+			}
+			tmdb := &mockTMDB{
+				searchFn: func(query string, _ *int) []map[string]any {
+					if query != "剥茧" {
+						return nil
+					}
+					return []map[string]any{{"id": 123456, "name": "剥茧", "original_name": "剥茧", "first_air_date": "2025-12-29"}}
+				},
+			}
+			p := planner.New(t.Context(), fs, 1, planner.TaskConfig{
+				SourceParentID: "library", TargetDirectoryID: "show", ActionType: "rename",
+				MediaType: "auto", RenameMarker: "tmdb", UseTMDB: tc.useTMDB, Recursive: true,
+			}, planner.Settings{"mo_tmdb_api_key": "test-key"}, "quick-tv", tmdb, nil, nil, nil)
+			plan, err := p.Build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, a := range plan.Actions {
+				if a.SourceID != "show" || a.Metadata["kind_label"] != "dir_rename" {
+					continue
+				}
+				if a.TargetName != "剥茧 (2025) {tmdb-123456}" || a.SourceParentID != "library" || a.TargetParentID != "library" {
+					t.Fatalf("作品目录改名动作不正确: %+v", a)
+				}
+				if fs.refreshes["other"] != 0 {
+					t.Fatal("一次性整理不应扫描同级作品")
+				}
+				return
+			}
+			t.Fatalf("计划缺少所选作品目录改名: %+v", plan.Actions)
+		})
+	}
+}

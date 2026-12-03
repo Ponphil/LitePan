@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { storeToRefs } from "pinia";
 import { useBrowserStore, type Crumb } from "@/stores/browser";
@@ -14,6 +14,7 @@ import CloudLocalUploadPanel from "@/components/file/CloudLocalUploadPanel.vue";
 import { useOfflineDownloads } from "@/composables/useOfflineDownloads";
 import { toast } from "@/composables/useToast";
 import { filesApi } from "@/api/files";
+import type { QuickMediaOrganizeSource } from "@/api/mediaOrganize";
 import { coverExtractApi } from "@/api/coverExtract";
 import type { Account, BrowserFavoriteItem, FileItem, FileNameAlignPreviewResult } from "@/api/types";
 import type { OfflineDownloadTask } from "@/types/offline-download";
@@ -166,6 +167,26 @@ function getRootId(config: Record<string, unknown>) {
 
 function getCurrentBreadcrumbNameParts() {
   return breadcrumb.value.map((item) => item.name).filter((name) => name && name !== "根目录");
+}
+
+const MediaOrganizePanel = defineAsyncComponent(() => import("@/components/admin/MediaOrganizePanel.vue"));
+const quickOrganizeSource = ref<QuickMediaOrganizeSource | null>(null);
+
+function openQuickOrganize(file: FileItem) {
+  if (!isAdmin.value || currentAccountId.value == null || !file.is_dir || !file.id) return;
+  quickOrganizeSource.value = {
+    accountId: currentAccountId.value,
+    directoryId: file.id,
+    parentId: currentParentId.value,
+    path: "/" + [...breadcrumb.value.slice(1).map((item) => item.name), file.name].join("/"),
+    name: file.name,
+  };
+}
+
+function refreshAfterQuickOrganize() {
+  if (quickOrganizeSource.value?.accountId === currentAccountId.value) {
+    void store.loadFiles({ forceRefresh: true, silent: true });
+  }
 }
 
 const fileActions = useFileActions({
@@ -1188,6 +1209,7 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
             :drag-lock-progress="dragMove.lockProgress"
             :can-drop-on-folder="canDropOnFolder"
             @open="onOpen"
+            @organize-directory="openQuickOrganize"
             @sort-by="sortBy"
             @set-sort="({ key, order }) => sortBy(key, order)"
             @generate-current-directory-strm="handleGenerateCurrentDirectoryStrm"
@@ -1287,6 +1309,13 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
       @close="uploadEntry.closeLocalUploadPanel"
       @pick-file="uploadFileInput?.click()"
       @pick-folder="uploadFolderInput?.click()"
+    />
+
+    <MediaOrganizePanel
+      v-if="isAdmin && quickOrganizeSource"
+      :quick-source="quickOrganizeSource"
+      @quick-close="quickOrganizeSource = null"
+      @quick-complete="refreshAfterQuickOrganize"
     />
 
     <OfflineDownloadModal

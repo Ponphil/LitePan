@@ -21,6 +21,7 @@ export function useFileTableInline(options: {
   createFolderRequest: Ref<number>;
   // 外部（批量删除/移动/复制）下发的行内操作状态，与内部重命名/单删状态合并展示。
   externalRowOps?: Ref<Record<string, FileRowOperation> | undefined>;
+  organizeDirectory: (file: FileItem) => void;
   renameFile: (file: FileItem, newName: string) => Promise<boolean>;
   createFolder: (name: string) => Promise<boolean>;
   deleteFile: (file: FileItem, hooks?: DeleteFileHooks) => Promise<boolean>;
@@ -143,7 +144,11 @@ export function useFileTableInline(options: {
   function contextMenuItemsFor(file: FileItem): ContextMenuItem[] {
     if (!options.isAdmin.value) return [];
     const items: ContextMenuItem[] = [];
-    if (!file.is_dir) items.push({ action: "download", label: "下载" });
+    if (file.is_dir) {
+      items.push({ action: "organize-directory", label: "整理此目录" });
+    } else {
+      items.push({ action: "download", label: "下载" });
+    }
     if (options.coverExtractEnabled.value && !file.is_dir && /\.(mp4|mkv|mov|webm)$/i.test(file.name)) {
       items.push({ action: "cover-extract", label: "生成视频海报" });
     }
@@ -270,6 +275,7 @@ export function useFileTableInline(options: {
     closeContextMenu();
     if (!file) return;
 
+    if (action === "organize-directory" && file.is_dir) options.organizeDirectory(file);
     if (action === "download") options.downloadFile(file);
     if (action === "name-align") options.nameAlignFile(file);
     if (action === "cover-extract") options.coverExtractFile(file);

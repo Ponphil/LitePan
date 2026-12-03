@@ -16,6 +16,7 @@ import {
   applyMediaOrganizeTask,
   batchDeleteMediaOrganizePlanActions,
   createMediaOrganizeTask,
+  createQuickMediaOrganizeTask,
   deleteMediaOrganizePlanAction,
   deleteMediaOrganizeTask,
   fetchMediaOrganizeLogs,
@@ -35,6 +36,7 @@ import {
   type MediaOrganizeTask,
   type MediaOrganizeTaskInput,
   type MediaOrganizeTmdbSearchHit,
+  type QuickMediaOrganizeSource,
 } from "@/api/mediaOrganize";
 import AccountFolderField from "@/components/admin/AccountFolderField.vue";
 import AdminEmptyState from "@/components/admin/AdminEmptyState.vue";
@@ -121,6 +123,12 @@ const emptyForm = (): TaskForm => ({
   recursive: true,
 });
 
+const props = defineProps<{ quickSource?: QuickMediaOrganizeSource }>();
+
+const quickTask = ref<MediaOrganizeTask | null>(null);
+const quickRunning = ref(false);
+const quickStopping = ref(false);
+
 const tasks = ref<MediaOrganizeTask[]>([]);
 const organizeTaskList = ref<HTMLElement | null>(null);
 const { removeWithDust } = useDustRemoval();
@@ -128,12 +136,23 @@ const refreshing = ref(false);
 const listReady = ref(false);
 useAdminPageLoading(
   "tasks",
-  computed(() => (!listReady.value || refreshing.value) && !tasks.value.length),
+  computed(() => !props.quickSource && (!listReady.value || refreshing.value) && !tasks.value.length),
 );
 const dialogOpen = ref(false);
 const editingId = ref<string | null>(null);
 const submitting = ref(false);
 const form = reactive(emptyForm());
+if (props.quickSource) {
+  Object.assign(form, {
+    task_name: props.quickSource.name,
+    account_id: props.quickSource.accountId,
+    target_directory: props.quickSource.path,
+    target_directory_id: props.quickSource.directoryId,
+    action_type: "rename",
+    rename_marker: "off",
+  });
+  dialogOpen.value = true;
+}
 const sourcePickerOpen = ref(false);
 const rootPickerOpen = ref(false);
 
@@ -141,6 +160,7 @@ const logTaskId = ref<string | null>(null);
 const logTaskName = ref("");
 const logs = ref<MediaOrganizeLogEntry[]>([]);
 const logBodyRef = ref<HTMLElement | null>(null);
+const quickLogBodyRef = ref<HTMLElement | null>(null);
 const logAutoCloseOnFinish = ref(false);
 let logPollTimer: number | null = null;
 let logAutoCloseTimer: number | null = null;
@@ -351,6 +371,8 @@ const organizeSuccessRate = computed<number | null>(() => {
 
 // 任务统计上报给页面顶部的仪表带（目录整理页用仪表带替代了原来的三张统计卡）。
 const emit = defineEmits<{
+  "quick-close": [];
+  "quick-complete": [];
   stats: [
     {
       total: number;
@@ -494,7 +516,9 @@ function openEdit(task: MediaOrganizeTask) {
 
 function switchActionType(type: string) {
   form.action_type = type;
-  if (type === "rename" && !form.rename_marker.trim()) form.rename_marker = "tmdb";
+  if (type === "rename" && !form.rename_marker.trim()) {
+    form.rename_marker = props.quickSource ? "off" : "tmdb";
+  }
 }
 
 function openRootPicker() {
@@ -513,6 +537,14 @@ function onSourceFolderPicked(payload: { accountId: number; parentId: string; pa
 }
 
 function onRootFolderPicked(payload: { accountId: number; parentId: string; path: string }) {
+  if (props.quickSource) {
+    const source = props.quickSource;
+    if (payload.accountId !== source.accountId) return;
+    if (payload.parentId === source.directoryId || payload.path === source.path || payload.path.startsWith(source.path + "/")) {
+      toast.error("目标目录不能是整理目录或其中的子目录");
+      return;
+    }
+  }
   form.account_id = payload.accountId;
   form.target_root = payload.path || "/";
   form.target_root_id = payload.parentId;
@@ -555,6 +587,16 @@ async function submitTask() {
   submitting.value = true;
   try {
     const body = buildPayload();
+    if (props.quickSource) {
+      const task = await createQuickMediaOrganizeTask({ ...body, source_parent_id: props.quickSource.parentId });
+      quickTask.value = task;
+      dialogOpen.value = false;
+      planTaskId.value = task.id;
+      planTaskName.value = task.task_name;
+      planOpen.value = true;
+      await runPlanGeneration(task.id);
+      return;
+    }
     if (editingId.value) {
       await updateMediaOrganizeTask(editingId.value, body);
       toast.success("任务已更新");
@@ -565,7 +607,7 @@ async function submitTask() {
     dialogOpen.value = false;
     await loadTasks();
   } catch (e) {
-    toast.error(getApiErrorMessage(e, "保存任务失败"));
+    toast.error(getApiErrorMessage(e, props.quickSource ? "无法开始整理" : "保存任务失败"));
   } finally {
     submitting.value = false;
   }
@@ -648,11 +690,14 @@ function patchTaskFromLogs(taskId: string, status?: string, lastRunResult?: Medi
 async function loadLogs(taskId: string) {
   try {
     const data = await fetchMediaOrganizeLogs(taskId);
+    if (logTaskId.value !== taskId) return;
+    if (quickTask.value?.id === taskId && quickRunning.value && !data.is_running) {
+      quickRunning.value = false;
+      emit("quick-complete");
+    }
     logs.value = data.logs || [];
     patchTaskFromLogs(taskId, data.status, data.last_run_result);
-    await nextTick();
-    if (logBodyRef.value) logBodyRef.value.scrollTop = logBodyRef.value.scrollHeight;
-    if (!["running", "planning", "stopping"].includes(data.status)) {
+    if (!data.is_running && !["running", "planning", "stopping"].includes(data.status)) {
       stopLogPolling();
       if (logAutoCloseOnFinish.value && logTaskId.value === taskId) {
         scheduleLogPanelAutoClose();
@@ -791,7 +836,47 @@ async function refreshPlan() {
   if (planTaskId.value) await runPlanGeneration(planTaskId.value, "计划已重新生成", "生成失败");
 }
 
+function closeConfigDialog() {
+  if (props.quickSource && submitting.value) return;
+  dialogOpen.value = false;
+  if (props.quickSource) emit("quick-close");
+}
+
+async function closeQuickOrganize(returnToSettings = false) {
+  if (planLoading.value || planApplying.value || quickRunning.value) return;
+  const task = quickTask.value;
+  if (!task) return;
+  quickTask.value = null;
+  resetPlanDialog();
+  closeLogPanel();
+  void deleteMediaOrganizeTask(task.id).catch(() => {});
+  if (returnToSettings) {
+    dialogOpen.value = true;
+  } else {
+    emit("quick-close");
+  }
+}
+
+async function stopQuickOrganize() {
+  if (!quickTask.value || quickStopping.value) return;
+  quickStopping.value = true;
+  try {
+    await stopMediaOrganizeTask(quickTask.value.id);
+  } catch (e) {
+    quickStopping.value = false;
+    toast.error(getApiErrorMessage(e, "停止整理失败"));
+  }
+}
+
 function closePlanDialog() {
+  if (props.quickSource) {
+    void closeQuickOrganize();
+    return;
+  }
+  resetPlanDialog();
+}
+
+function resetPlanDialog() {
   planOpen.value = false;
   planTaskId.value = null;
   planTaskName.value = "";
@@ -806,6 +891,13 @@ async function applyPlan() {
   planApplying.value = true;
   try {
     await applyMediaOrganizeTask(planTaskId.value);
+    if (quickTask.value) {
+      quickRunning.value = true;
+      quickStopping.value = false;
+      resetPlanDialog();
+      openLogPanel(quickTask.value, { autoCloseOnFinish: false });
+      return;
+    }
     toast.success("计划已开始执行，可在日志中查看进度");
     const taskId = planTaskId.value;
     closePlanDialog();
@@ -917,11 +1009,15 @@ async function removePlanGroup(group: PlanGroup) {
 
 watch(logs, async () => {
   await nextTick();
-  if (logBodyRef.value) logBodyRef.value.scrollTop = logBodyRef.value.scrollHeight;
+  const body = quickLogBodyRef.value ?? logBodyRef.value;
+  if (body) body.scrollTop = body.scrollHeight;
 });
 
 onMounted(async () => {
-  await Promise.all([loadTasks(), accountsStore.loadAccounts()]);
+  await Promise.all([
+    accountsStore.loadAccounts(),
+    props.quickSource ? undefined : loadTasks(),
+  ]);
 });
 
 let activatedOnce = false;
@@ -962,9 +1058,9 @@ defineExpose({
 </script>
 
 <template>
-  <div class="organize-panel">
+  <div :class="{ 'organize-panel': !quickSource }">
     <AdminEmptyState
-      v-if="listReady && !refreshing && !tasks.length"
+      v-if="!quickSource && listReady && !refreshing && !tasks.length"
       icon="hand-folder"
       title="还没有整理任务"
       description="添加整理任务后，可以预览整理目标，并在确认无误后手动执行。"
@@ -1056,7 +1152,7 @@ defineExpose({
       </table>
     </div>
 
-    <div v-if="logTaskId" class="organize-log-panel">
+    <div v-if="logTaskId && !quickSource" class="organize-log-panel">
       <header class="organize-log-panel__head">
         <div class="organize-log-panel__title">
           <span>整理日志</span>
@@ -1073,10 +1169,39 @@ defineExpose({
       </div>
     </div>
 
-    <AppModal :open="dialogOpen" :title="editingId ? '修改任务' : '新建整理任务'" size="md" @close="dialogOpen = false">
+    <AppModal
+      :open="Boolean(quickSource && logTaskId)"
+      title="整理日志"
+      size="md"
+      @close="closeQuickOrganize()"
+    >
+      <div class="organize-log-panel">
+        <div ref="quickLogBodyRef" class="organize-log-panel__body">
+          <div v-if="!logs.length" class="organize-log-panel__empty">等待任务输出…</div>
+          <div v-for="(line, index) in logs" :key="index" class="organize-log-line">
+            <span class="organize-log-time">[{{ line.time }}]</span>
+            <span>{{ line.message }}</span>
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <AppButton v-if="quickRunning" variant="secondary" :disabled="quickStopping" @click="stopQuickOrganize">
+          {{ quickStopping ? "正在停止…" : "停止整理" }}
+        </AppButton>
+        <AppButton v-else variant="secondary" @click="closeQuickOrganize()">关闭</AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
+      :open="dialogOpen"
+      :title="quickSource ? '整理此目录' : editingId ? '修改任务' : '新建整理任务'"
+      size="md"
+      @close="closeConfigDialog"
+    >
       <div class="modal-form">
-        <div class="modal-form__row">
-          <FormField label="任务名称">
+        <div v-if="quickSource" class="organize-quick-path" :title="sourceDirTitle">{{ sourceDirDisplay }}</div>
+        <div :class="{ 'modal-form__row': !quickSource }">
+          <FormField v-if="!quickSource" label="任务名称">
             <AppInput v-model="form.task_name" maxlength="10" placeholder="例如：电影整理" />
           </FormField>
           <FormField label="操作方式">
@@ -1087,7 +1212,7 @@ defineExpose({
                 :class="{ 'mo-toggle-btn--active': form.action_type === 'rename' }"
                 @click="switchActionType('rename')"
               >
-                原地重命名
+                {{ quickSource ? "原地整理" : "原地重命名" }}
               </button>
               <button
                 type="button"
@@ -1095,13 +1220,13 @@ defineExpose({
                 :class="{ 'mo-toggle-btn--active': form.action_type === 'move' }"
                 @click="switchActionType('move')"
               >
-                移动到新目录
+                {{ quickSource ? "整理到其他目录" : "移动到新目录" }}
               </button>
             </div>
           </FormField>
         </div>
 
-        <FormField label="整理目录">
+        <FormField v-if="!quickSource" label="整理目录">
           <AccountFolderField
             :display="sourceDirDisplay"
             :title="sourceDirTitle"
@@ -1147,8 +1272,13 @@ defineExpose({
         </div>
 
         <div class="modal-form__footer">
-          <AppButton type="button" variant="primary" :disabled="submitting" @click="submitTask">
-            {{ submitting ? "保存中…" : editingId ? "更新任务" : "保存任务" }}
+          <AppButton
+            type="button"
+            variant="primary"
+            :disabled="submitting || Boolean(quickSource && form.action_type === 'move' && !form.target_root)"
+            @click="submitTask"
+          >
+            {{ quickSource ? "预览整理" : submitting ? "保存中…" : editingId ? "更新任务" : "保存任务" }}
           </AppButton>
         </div>
       </div>
@@ -1162,6 +1292,9 @@ defineExpose({
         </h3>
       </template>
 
+      <div v-if="quickSource && form.action_type === 'move'" class="organize-quick-path">
+        {{ form.target_directory }} → {{ form.target_root }}
+      </div>
       <div class="organize-plan-content">
         <div v-if="planLoading" class="organize-plan-loading">
         <BusySpinner variant="notch" :size="40" color="var(--brand)" />
@@ -1463,6 +1596,9 @@ defineExpose({
       </div>
 
       <template #footer>
+          <AppButton v-if="quickSource" variant="secondary" :disabled="planLoading || planApplying" @click="closeQuickOrganize(true)">
+            返回设置
+          </AppButton>
           <AppButton type="button" variant="secondary" :disabled="planLoading || planApplying" @click="refreshPlan">重新生成</AppButton>
           <AppButton
             type="button"
@@ -1549,6 +1685,7 @@ defineExpose({
       :account-id="form.account_id || null"
       :accounts="activeAccounts"
       :initial-path="form.target_root"
+      :excluded-folder-ids="quickSource ? [quickSource.directoryId] : []"
       title="选择目标根目录"
       @close="rootPickerOpen = false"
       @resolve="onRootFolderPicked"
@@ -1557,6 +1694,12 @@ defineExpose({
 </template>
 
 <style scoped>
+.organize-quick-path {
+  color: var(--text-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 .organize-panel {
   padding-bottom: 24px;
 }

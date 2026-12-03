@@ -406,6 +406,7 @@ func NewRouter(d Deps) http.Handler {
 				r.Route("/media-organize", func(r chi.Router) {
 					r.Get("/tasks", h.listMediaOrganizeTasks)
 					r.Post("/tasks", h.createMediaOrganizeTask)
+					r.Post("/quick-tasks", h.createQuickMediaOrganizeTask)
 					r.Put("/tasks/{id}", h.updateMediaOrganizeTask)
 					r.Delete("/tasks/{id}", h.deleteMediaOrganizeTask)
 					r.Post("/tasks/{id}/plan", h.planMediaOrganizeTask)

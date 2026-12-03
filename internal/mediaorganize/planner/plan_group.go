@@ -59,7 +59,9 @@ func (p *Planner) resolveGroupMatch(
 	knownMatch *tmdbMatchResult,
 	allowRecognition bool,
 ) (tmdbMatchResult, bool, error) {
-	if p.isAlreadyOrganizedRenameGroup(key, items) {
+	needsSelectedID := key.dirID == p.parentID && p.cfg.SourceParentID != "" &&
+		rules.FindTMDBIDInName(key.dirName) == "" && (knownMatch != nil || p.findExistingTMDBIDInGroup(items) != "")
+	if !needsSelectedID && p.isAlreadyOrganizedRenameGroup(key, items) {
 		for _, entry := range items {
 			p.skip(entry.item, "已整理")
 		}
@@ -231,6 +233,10 @@ func (p *Planner) planGroupDirectory(
 				break
 			}
 		}
+	}
+
+	if key.dirID == p.parentID && p.cfg.SourceParentID != "" {
+		parentOfDir = p.cfg.SourceParentID
 	}
 
 	promotedMoveTarget := ""
@@ -600,7 +606,7 @@ func (p *Planner) renameEntryNeedsPlacement(key groupKey, entry batchEntry) bool
 
 // renameNeedsWorkFolder 为根目录、通用媒体目录和合集中的散落文件建立作品目录。
 func (p *Planner) renameNeedsWorkFolder(entry batchEntry) bool {
-	if entry.sourceDirID == p.parentID {
+	if entry.sourceDirID == p.parentID && (p.cfg.SourceParentID == "" || entry.sourceDirName == "") {
 		return true
 	}
 	name := entry.sourceDirName

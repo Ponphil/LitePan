@@ -17,6 +17,12 @@ import (
 // ApplyBindingToPlan 用用户选择的 TMDB 影片替换当前计划中该组的旧动作，
 // 仅对这一组局部重规划，不影响计划里其他组。
 func (s *Service) ApplyBindingToPlan(ctx context.Context, taskID, groupUID, tmdbID, selectedMediaKind string) (*Plan, error) {
+	release, err := s.claimQuickPlanEdit(taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	plan, err := s.loadPlan(taskID)
 	if err != nil {
 		return nil, err

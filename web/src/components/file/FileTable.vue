@@ -52,6 +52,7 @@ const LIST_RENDER_CHUNK_SIZE = 150;
 
 const emit = defineEmits<{
   open: [file: FileItem];
+  "organize-directory": [file: FileItem];
   "update:selectedIds": [ids: string[]];
   "sort-by": [key: SortKey];
   "set-sort": [payload: { key: SortKey; order: SortOrder }];
@@ -70,6 +71,7 @@ const inline = useFileTableInline({
   loading: toRef(props, "loading"),
   createFolderRequest: toRef(props, "createFolderRequest"),
   externalRowOps: toRef(props, "rowOperations"),
+  organizeDirectory: (file) => emit("organize-directory", file),
   renameFile: (file, name) => props.renameFile(file, name),
   createFolder: (name) => props.createFolder(name),
   deleteFile: (file, hooks) => props.deleteFile(file, hooks),

@@ -24,5 +24,8 @@ func NormalizeTaskConfig(config map[string]any) map[string]any {
 			defaults[key] = val
 		}
 	}
+	if parentID, ok := config["source_parent_id"].(string); ok {
+		defaults["source_parent_id"] = parentID
+	}
 	return defaults
 }

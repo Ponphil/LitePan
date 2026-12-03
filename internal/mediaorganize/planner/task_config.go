@@ -12,6 +12,7 @@ func TaskConfigFromMap(cfg map[string]any) TaskConfig {
 		return TaskConfig{}
 	}
 	return TaskConfig{
+		SourceParentID:       strings.TrimSpace(strMap(cfg, "source_parent_id")),
 		TargetDirectoryID:    strings.TrimSpace(strMap(cfg, "target_directory_id")),
 		TargetRootID:         strings.TrimSpace(strMap(cfg, "target_root_id")),
 		ActionType:           strings.TrimSpace(strMap(cfg, "action_type")),

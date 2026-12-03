@@ -41,6 +41,7 @@ type Progress struct {
 }
 
 type TaskConfig struct {
+	SourceParentID       string
 	TargetDirectoryID    string
 	TargetRootID         string
 	ActionType           string
