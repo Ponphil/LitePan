@@ -14,6 +14,7 @@ type createCloudShareReq struct {
 	Name               string   `json:"name"`
 	FileIDs            []string `json:"file_ids"`
 	ExpireDays         int      `json:"expire_days"`
+	ShareMode          string   `json:"share_mode"`
 	Password           string   `json:"password"`
 	PayAmount          int64    `json:"pay_amount"`
 	RewardEnabled      bool     `json:"reward_enabled"`
@@ -48,6 +49,7 @@ func (h *Handler) cloudShareCapabilities(w http.ResponseWriter, r *http.Request)
 		writeErr(w, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, Resp{Success: true, Message: "获取分享能力成功", Data: result})
 }
 
@@ -62,7 +64,7 @@ func (h *Handler) createCloudShare(w http.ResponseWriter, r *http.Request) {
 		Password: req.Password, PayAmount: req.PayAmount, RewardEnabled: req.RewardEnabled,
 		ResourceDesc: req.ResourceDesc, TrafficSwitch: req.TrafficSwitch,
 		TrafficLimitSwitch: req.TrafficLimitSwitch, TrafficLimit: req.TrafficLimit,
-	})
+	}, req.ShareMode)
 	if err != nil {
 		writeErr(w, err)
 		return

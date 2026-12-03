@@ -9,17 +9,21 @@ import (
 	"litepan/internal/driver"
 )
 
-type shareTestProvider struct{ drv driver.Driver }
+type shareTestProvider map[int64]driver.Driver
 
-func (p shareTestProvider) Get(context.Context, int64) (driver.Driver, error) { return p.drv, nil }
+func (p shareTestProvider) Get(_ context.Context, accountID int64) (driver.Driver, error) {
+	return p[accountID], nil
+}
 
 type shareTestDriver struct {
+	name      string
+	createErr error
 	created   driver.CreateShareRequest
 	updated   driver.UpdateShareRequest
 	cancelled []string
 }
 
-func (*shareTestDriver) Config() driver.Config      { return driver.Config{Name: "share-test"} }
+func (d *shareTestDriver) Config() driver.Config    { return driver.Config{Name: d.name} }
 func (*shareTestDriver) GetAddition() any           { return &struct{}{} }
 func (*shareTestDriver) Init(context.Context) error { return nil }
 func (*shareTestDriver) Drop(context.Context) error { return nil }
@@ -35,6 +39,9 @@ func (*shareTestDriver) ShareCapabilities() driver.ShareCapabilities {
 }
 func (d *shareTestDriver) CreateShare(_ context.Context, req driver.CreateShareRequest) (*driver.ShareItem, error) {
 	d.created = req
+	if d.createErr != nil {
+		return nil, d.createErr
+	}
 	return &driver.ShareItem{ID: "9", Kind: req.Kind, Name: req.Name}, nil
 }
 func (*shareTestDriver) ListShares(_ context.Context, req driver.ListSharesRequest) (*driver.SharePage, error) {
@@ -50,7 +57,7 @@ func (d *shareTestDriver) CancelShares(_ context.Context, shareIDs []string) err
 }
 
 func newShareTestService(drv driver.Driver) *Service {
-	return New(driverexec.New(shareTestProvider{drv: drv}, nil))
+	return New(driverexec.New(shareTestProvider{1: drv}, nil))
 }
 
 func TestCreateNormalizesAndDispatches(t *testing.T) {
@@ -58,7 +65,7 @@ func TestCreateNormalizesAndDispatches(t *testing.T) {
 	svc := newShareTestService(drv)
 	got, err := svc.Create(context.Background(), 1, driver.CreateShareRequest{
 		Kind: "PAID", Name: " 测试分享 ", FileIDs: []string{"11", "11", " 12 "}, PayAmount: 8,
-	})
+	}, "")
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -74,10 +81,46 @@ func TestCreateHonorsDriverItemLimit(t *testing.T) {
 	svc := newShareTestService(&shareTestDriver{})
 	_, err := svc.Create(context.Background(), 1, driver.CreateShareRequest{
 		Name: "too many", FileIDs: []string{"1", "2", "3"},
-	})
+	}, "")
 	if ae, ok := domain.AsAppError(err); !ok || ae.Code != domain.CodeValidation {
 		t.Fatalf("want validation error, got %v", err)
 	}
+}
+
+func TestCreateRemembersShareModeByDriver(t *testing.T) {
+	ctx := t.Context()
+	first := &shareTestDriver{name: "first"}
+	exec := driverexec.New(shareTestProvider{
+		1: first, 2: &shareTestDriver{name: "first"}, 3: &shareTestDriver{name: "second"},
+	}, nil)
+	svc := New(exec)
+	check := func(service *Service, accountID int64, want *CreatePreference) {
+		t.Helper()
+		caps, err := service.Capabilities(ctx, accountID)
+		if err != nil || (caps.LastPreference == nil) != (want == nil) || want != nil && *caps.LastPreference != *want {
+			t.Fatalf("账号 %d 分享偏好不符: got=%+v want=%+v err=%v", accountID, caps.LastPreference, want, err)
+		}
+	}
+	check(svc, 1, nil)
+	req := driver.CreateShareRequest{Name: "测试分享", FileIDs: []string{"11"}}
+	if _, err := svc.Create(ctx, 1, req, "none"); err != nil {
+		t.Fatal(err)
+	}
+	check(svc, 2, &CreatePreference{Mode: "none", ExpireDays: 0})
+	check(svc, 3, nil)
+
+	req.Password, req.ExpireDays = "B2H8", 30
+	first.createErr = domain.Errorf(domain.CodeDriverError, "测试创建失败")
+	if _, err := svc.Create(ctx, 1, req, "custom"); err == nil {
+		t.Fatal("预期创建失败")
+	}
+	check(svc, 1, &CreatePreference{Mode: "none", ExpireDays: 0})
+	first.createErr = nil
+	if _, err := svc.Create(ctx, 1, req, "custom"); err != nil {
+		t.Fatal(err)
+	}
+	check(svc, 2, &CreatePreference{Mode: "custom", ExpireDays: 30})
+	check(New(exec), 1, nil)
 }
 
 func TestListAndUpdate(t *testing.T) {

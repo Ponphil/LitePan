@@ -1,4 +1,10 @@
 export type CloudShareKind = "free" | "paid";
+export type CloudShareMode = "none" | "random" | "custom" | "paid";
+
+export interface CloudSharePreference {
+  expire_days: number;
+  mode: CloudShareMode;
+}
 
 export interface CloudShareCapabilities {
   supported: boolean;
@@ -10,6 +16,8 @@ export interface CloudShareCapabilities {
   supports_cancel: boolean;
   max_items: number;
   expire_days: number[];
+  driver_type?: string;
+  last_preference?: CloudSharePreference | null;
 }
 
 export interface CloudShareItem {
@@ -44,6 +52,7 @@ export interface CreateCloudSharePayload {
   name: string;
   file_ids: string[];
   expire_days: number;
+  share_mode?: CloudShareMode;
   password?: string;
   pay_amount?: number;
   reward_enabled?: boolean;

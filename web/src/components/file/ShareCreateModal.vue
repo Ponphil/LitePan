@@ -10,7 +10,7 @@ import { getApiErrorMessage } from "@/api/client";
 import { copyTextToClipboard, toast } from "@/composables/useToast";
 import { shareURLWithPassword, shareTrafficSwitch } from "@/utils/cloudShare";
 import type { FileItem } from "@/api/types";
-import type { CloudShareCapabilities, CloudShareItem, CloudShareKind } from "@/types/cloud-share";
+import type { CloudShareCapabilities, CloudShareItem, CloudShareMode, CloudSharePreference } from "@/types/cloud-share";
 
 const props = defineProps<{
   open: boolean;
@@ -20,10 +20,10 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: [] }>();
 
-const kind = ref<CloudShareKind>("free");
+const shareMode = ref<CloudShareMode>("random");
+const kind = computed(() => shareMode.value === "paid" ? "paid" : "free");
 const name = ref("");
 const expireDays = ref(7);
-const passwordMode = ref<"none" | "random" | "custom">("random");
 const password = ref("");
 const payAmount = ref("10");
 const resourceDesc = ref("");
@@ -31,11 +31,16 @@ const guestTraffic = ref(false);
 const overTraffic = ref(false);
 const submitting = ref(false);
 const created = ref<CloudShareItem | null>(null);
+let formVersion = 0;
 
 const canPaid = computed(() => Boolean(props.capability?.supports_paid));
 const canPassword = computed(() => Boolean(props.capability?.supports_password));
+const expirationOptions = computed(() => {
+  const days = props.capability?.expire_days;
+  return days?.length ? days : [1, 7, 30, 0];
+});
 const overLimit = computed(() => Boolean(props.capability?.max_items && props.files.length > props.capability.max_items));
-const customPasswordInvalid = computed(() => passwordMode.value === "custom" && !/^[A-Za-z0-9]{4}$/.test(password.value));
+const customPasswordInvalid = computed(() => shareMode.value === "custom" && !/^[A-Za-z0-9]{4}$/.test(password.value));
 const submitDisabled = computed(() => {
   if (submitting.value || !props.accountId || !name.value.trim() || !props.files.length || overLimit.value) return true;
   if (kind.value === "paid") {
@@ -46,23 +51,46 @@ const submitDisabled = computed(() => {
 });
 
 watch(() => props.open, (open) => {
+  formVersion++;
   if (!open) return;
-  kind.value = "free";
+  const preference = props.capability?.last_preference ?? browserPreference(props.capability?.driver_type);
+  const savedDays = preference?.expire_days;
   name.value = props.files.length === 1 ? (props.files[0]?.name || "") : `${props.files[0]?.name || "批量文件"}等 ${props.files.length} 项`;
-  expireDays.value = props.capability?.expire_days?.includes(7) ? 7 : (props.capability?.expire_days?.[0] ?? 0);
-  passwordMode.value = canPassword.value ? "random" : "none";
-  password.value = canPassword.value ? randomPassword() : "";
+  expireDays.value = savedDays !== undefined && preference?.mode !== "paid" && expirationOptions.value.includes(savedDays)
+    ? savedDays : expirationOptions.value.includes(7) ? 7 : (expirationOptions.value[0] ?? 0);
+  setShareMode(availableMode(preference?.mode), true);
   payAmount.value = "10";
   resourceDesc.value = "";
   guestTraffic.value = false;
   overTraffic.value = false;
   created.value = null;
+  submitting.value = false;
 });
 
-watch(passwordMode, (mode) => {
-  if (mode === "none") password.value = "";
-  if (mode === "random") password.value = randomPassword();
-});
+function preferenceKey(driverType: string) {
+  return `litepan:cloud-share:last-options:${driverType}`;
+}
+
+function browserPreference(driverType?: string): CloudSharePreference | null {
+  if (!driverType) return null;
+  try {
+    return JSON.parse(localStorage.getItem(preferenceKey(driverType)) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+function availableMode(mode?: CloudShareMode): CloudShareMode {
+  if (mode === "paid" && canPaid.value) return mode;
+  if (mode === "none" || (canPassword.value && (mode === "custom" || mode === "random"))) return mode;
+  return canPassword.value ? "random" : "none";
+}
+
+function setShareMode(mode: CloudShareMode, reset = false) {
+  if (!reset && shareMode.value === mode) return;
+  shareMode.value = mode;
+  password.value = mode === "random" ? randomPassword() : "";
+}
 
 function randomPassword() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -76,14 +104,18 @@ function updateCustomPassword(value: string | number | null) {
 
 async function submit() {
   if (!props.accountId || submitDisabled.value) return;
+  const version = formVersion;
+  const driverType = props.capability?.driver_type;
+  const preference = { expire_days: kind.value === "free" ? expireDays.value : 0, mode: shareMode.value };
   submitting.value = true;
   try {
-    created.value = await cloudShareApi.create({
+    const result = await cloudShareApi.create({
       account_id: props.accountId,
       kind: kind.value,
       name: name.value.trim(),
       file_ids: props.files.map((file) => file.id),
-      expire_days: kind.value === "free" ? expireDays.value : 0,
+      expire_days: preference.expire_days,
+      share_mode: preference.mode,
       password: kind.value === "free" ? password.value.trim() : undefined,
       pay_amount: kind.value === "paid" ? Number(payAmount.value) : undefined,
       reward_enabled: kind.value === "paid" ? true : undefined,
@@ -92,11 +124,15 @@ async function submit() {
       traffic_limit_switch: 1,
       traffic_limit: 0,
     });
+    if (driverType) {
+      try { localStorage.setItem(preferenceKey(driverType), JSON.stringify(preference)); } catch {}
+    }
+    if (version === formVersion) created.value = result;
     toast.success("分享创建成功");
   } catch (error) {
     toast.error(getApiErrorMessage(error, "创建分享失败"));
   } finally {
-    submitting.value = false;
+    if (version === formVersion) submitting.value = false;
   }
 }
 
@@ -126,7 +162,7 @@ async function copyResult() {
         <div class="share-field">
           <span>有效期</span>
           <div class="share-segments">
-            <button v-for="days in capability?.expire_days || [1, 7, 30, 0]" :key="days" type="button" :class="{ active: expireDays === days }" @click="expireDays = days">
+            <button v-for="days in expirationOptions" :key="days" type="button" :class="{ active: expireDays === days }" @click="expireDays = days">
               {{ days === 0 ? "永久" : `${days}天` }}
             </button>
           </div>
@@ -134,16 +170,16 @@ async function copyResult() {
         <div class="share-field">
           <span>分享形式</span>
           <div class="share-segments">
-            <button type="button" :class="{ active: passwordMode === 'none' }" @click="passwordMode = 'none'">无提取码</button>
-            <button v-if="canPassword" type="button" :class="{ active: passwordMode === 'random' }" @click="passwordMode = 'random'">随机生成</button>
-            <button v-if="canPassword" type="button" :class="{ active: passwordMode === 'custom' }" @click="passwordMode = 'custom'">自定义</button>
-            <button v-if="canPaid" type="button" @click="kind = 'paid'">付费提取</button>
+            <button type="button" :class="{ active: shareMode === 'none' }" @click="setShareMode('none')">无提取码</button>
+            <button v-if="canPassword" type="button" :class="{ active: shareMode === 'random' }" @click="setShareMode('random')">随机生成</button>
+            <button v-if="canPassword" type="button" :class="{ active: shareMode === 'custom' }" @click="setShareMode('custom')">自定义</button>
+            <button v-if="canPaid" type="button" @click="setShareMode('paid')">付费提取</button>
           </div>
-          <div v-if="passwordMode === 'custom'" class="share-inline-field" :class="{ 'share-inline-field--error': customPasswordInvalid && password.length > 0 }">
+          <div v-if="shareMode === 'custom'" class="share-inline-field" :class="{ 'share-inline-field--error': customPasswordInvalid && password.length > 0 }">
             <span>自定义提取码</span>
             <AppInput :model-value="password" maxlength="4" placeholder="请输入4位字母或数字" @update:model-value="updateCustomPassword" />
           </div>
-          <div v-else-if="passwordMode === 'random'" class="share-inline-field">
+          <div v-else-if="shareMode === 'random'" class="share-inline-field">
             <span>随机提取码</span>
             <strong>{{ password }}</strong>
             <button type="button" @click="password = randomPassword()">换一个</button>
@@ -155,9 +191,9 @@ async function copyResult() {
         <div class="share-field">
           <span>分享形式</span>
           <div class="share-segments">
-            <button type="button" @click="kind = 'free'; passwordMode = 'none'">无提取码</button>
-            <button v-if="canPassword" type="button" @click="kind = 'free'; passwordMode = 'random'">随机提取码</button>
-            <button v-if="canPassword" type="button" @click="kind = 'free'; passwordMode = 'custom'">自定义提取码</button>
+            <button type="button" @click="setShareMode('none')">无提取码</button>
+            <button v-if="canPassword" type="button" @click="setShareMode('random')">随机提取码</button>
+            <button v-if="canPassword" type="button" @click="setShareMode('custom')">自定义提取码</button>
             <button type="button" class="active">付费提取</button>
           </div>
         </div>

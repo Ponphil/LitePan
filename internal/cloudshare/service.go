@@ -2,35 +2,61 @@ package cloudshare
 
 import (
 	"context"
+	"slices"
 	"strings"
+	"sync"
 
 	"litepan/internal/core/driverexec"
 	"litepan/internal/domain"
 	"litepan/internal/driver"
 )
 
-type Service struct{ exec *driverexec.Executor }
+type CreatePreference struct {
+	ExpireDays int    `json:"expire_days"`
+	Mode       string `json:"mode"`
+}
 
-func New(exec *driverexec.Executor) *Service { return &Service{exec: exec} }
+type Capabilities struct {
+	driver.ShareCapabilities
+	DriverType     string            `json:"driver_type,omitempty"`
+	LastPreference *CreatePreference `json:"last_preference"`
+}
 
-func (s *Service) Capabilities(ctx context.Context, accountID int64) (driver.ShareCapabilities, error) {
+type Service struct {
+	exec *driverexec.Executor
+	mu   sync.RWMutex
+	last map[string]CreatePreference
+}
+
+func New(exec *driverexec.Executor) *Service {
+	return &Service{exec: exec, last: make(map[string]CreatePreference)}
+}
+
+func (s *Service) Capabilities(ctx context.Context, accountID int64) (Capabilities, error) {
 	if accountID <= 0 {
-		return driver.ShareCapabilities{}, domain.Errorf(domain.CodeValidation, "非法 account_id")
+		return Capabilities{}, domain.Errorf(domain.CodeValidation, "非法 account_id")
 	}
-	var capabilities driver.ShareCapabilities
+	var capabilities Capabilities
 	err := s.exec.Run(ctx, accountID, func(drv driver.Driver) error {
 		provider, ok := drv.(driver.ShareCapabilityProvider)
 		if !ok {
 			return nil
 		}
-		capabilities = provider.ShareCapabilities()
+		capabilities.ShareCapabilities = provider.ShareCapabilities()
 		capabilities.Supported = capabilities.SupportsFree || capabilities.SupportsPaid
+		capabilities.DriverType = drv.Config().Name
+		s.mu.RLock()
+		last, hasLast := s.last[capabilities.DriverType]
+		s.mu.RUnlock()
+		if hasLast {
+			capabilities.LastPreference = &last
+		}
 		return nil
 	})
 	return capabilities, err
 }
 
-func (s *Service) Create(ctx context.Context, accountID int64, req driver.CreateShareRequest) (*driver.ShareItem, error) {
+func (s *Service) Create(ctx context.Context, accountID int64, req driver.CreateShareRequest, shareMode string) (*driver.ShareItem, error) {
 	if accountID <= 0 {
 		return nil, domain.Errorf(domain.CodeValidation, "非法 account_id")
 	}
@@ -66,9 +92,32 @@ func (s *Service) Create(ctx context.Context, accountID int64, req driver.Create
 			return domain.Errorf(domain.CodeNotImplement, "当前网盘不支持创建分享")
 		}
 		result, err = creator.CreateShare(ctx, req)
+		if err == nil && result != nil {
+			s.rememberCreation(drv.Config().Name, capabilities, req, shareMode)
+		}
 		return err
 	})
 	return result, err
+}
+
+func (s *Service) rememberCreation(driverType string, caps driver.ShareCapabilities, req driver.CreateShareRequest, mode string) {
+	var valid bool
+	if req.Kind == driver.ShareKindPaid {
+		valid = mode == "paid"
+	} else if len(caps.ExpireDays) == 0 || slices.Contains(caps.ExpireDays, req.ExpireDays) {
+		switch mode {
+		case "none":
+			valid = req.Password == ""
+		case "random", "custom":
+			valid = caps.SupportsPassword && req.Password != ""
+		}
+	}
+	if !valid || driverType == "" {
+		return
+	}
+	s.mu.Lock()
+	s.last[driverType] = CreatePreference{Mode: mode, ExpireDays: req.ExpireDays}
+	s.mu.Unlock()
 }
 
 func (s *Service) List(ctx context.Context, accountID int64, req driver.ListSharesRequest) (*driver.SharePage, error) {

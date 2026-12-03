@@ -120,9 +120,9 @@ const nameAlignApplyTotal = ref(0);
 const nameAlignApplyProgress = ref(0);
 const activePreview = ref<ActiveFilePreview | null>(null);
 const shareCapability = ref<CloudShareCapabilities | null>(null);
-const shareCreateOpen = ref(false);
+const shareCreate = ref<{ accountId: number; capability: CloudShareCapabilities; files: FileItem[] } | null>(null);
 const shareManageOpen = ref(false);
-const shareFiles = ref<FileItem[]>([]);
+let shareCreateRequest = 0;
 let nameAlignApplyTimer: number | undefined;
 
 // 悬浮账号列表与简约模式不冲突：简约模式下左侧仍保留悬浮图标，账号下拉选择则不渲染。
@@ -290,16 +290,20 @@ async function loadShareCapability(accountId = currentAccountId.value) {
   shareCapability.value = null;
   if (!isAdmin.value || accountId == null) return;
   try {
-    shareCapability.value = await cloudShareApi.capabilities(accountId);
-  } catch {
-    shareCapability.value = null;
-  }
+    const capability = await cloudShareApi.capabilities(accountId);
+    if (isAdmin.value && accountId === currentAccountId.value) shareCapability.value = capability;
+  } catch {}
 }
 
-function openCreateShare(nextFiles: FileItem[]) {
-  if (!shareCapability.value?.supported || !nextFiles.length) return;
-  shareFiles.value = [...nextFiles];
-  shareCreateOpen.value = true;
+async function openCreateShare(nextFiles: FileItem[]) {
+  const accountId = currentAccountId.value;
+  const cachedCapability = shareCapability.value;
+  if (!isAdmin.value || accountId == null || !cachedCapability?.supported || !nextFiles.length) return;
+  const request = ++shareCreateRequest;
+  const files = [...nextFiles];
+  const capability = await cloudShareApi.capabilities(accountId).catch(() => ({ ...cachedCapability, last_preference: null }));
+  if (request !== shareCreateRequest || accountId !== currentAccountId.value || !capability.supported) return;
+  shareCreate.value = { accountId, capability, files };
 }
 
 function openShareManagement() {
@@ -951,6 +955,8 @@ watch([currentAccountId, breadcrumb], () => {
 }, { deep: true });
 
 watch([currentAccountId, isAdmin], ([, admin]) => {
+  shareCreateRequest++;
+  shareCreate.value = null;
   mobileFavoritesOpen.value = false;
   void offline.loadCapability(admin ? currentAccountId.value : null);
   void loadShareCapability(admin ? currentAccountId.value : null);
@@ -1331,11 +1337,11 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
     />
 
     <ShareCreateModal
-      :open="shareCreateOpen"
-      :account-id="currentAccountId"
-      :files="shareFiles"
-      :capability="shareCapability"
-      @close="shareCreateOpen = false"
+      :open="Boolean(shareCreate)"
+      :account-id="shareCreate?.accountId ?? null"
+      :files="shareCreate?.files ?? []"
+      :capability="shareCreate?.capability ?? null"
+      @close="shareCreate = null"
     />
 
     <ShareManageModal
