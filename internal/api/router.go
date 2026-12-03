@@ -437,6 +437,8 @@ func NewRouter(d Deps) http.Handler {
 					r.Post("/stop", h.stopStrmScrape)
 					r.Get("/progress", h.getStrmScrapeProgress)
 					r.Get("/items", h.listStrmScrapeItems)
+					r.Get("/featured", h.listStrmScrapeFeatured)
+					r.Get("/detail", h.getStrmScrapeWorkDetail)
 					r.Post("/refresh-index", h.refreshStrmScrapeIndex)
 					r.Post("/rematch", h.rematchStrmScrapeItem)
 					r.Post("/rescrape", h.rescrapeStrmScrapeItem)

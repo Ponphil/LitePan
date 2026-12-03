@@ -434,25 +434,30 @@ func (s *Service) prepareRematchTarget(ctx context.Context, taskID int64, itemID
 	return root, g, err
 }
 
-func (s *Service) ResolvePosterFile(ctx context.Context, strmTaskID int64, rel string) (string, error) {
-	_, root, err := s.resolveTask(ctx, strmTaskID)
+func (s *Service) OpenArtwork(ctx context.Context, strmTaskID int64, rel string) (*os.File, error) {
+	_, rootPath, err := s.resolveTask(ctx, strmTaskID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	rel = filepath.Clean("/" + strings.TrimSpace(rel))
-	rel = strings.TrimPrefix(rel, "/")
-	full := filepath.Join(root, rel)
-	if !isInside(root, full) {
-		return "", domain.Errorf(domain.CodeValidation, "非法路径")
+	rel = filepath.FromSlash(strings.TrimSpace(rel))
+	if !filepath.IsLocal(rel) || !supportedArtwork(rel) {
+		return nil, domain.Errorf(domain.CodeValidation, "图片路径无效")
 	}
-	base := strings.ToLower(filepath.Base(full))
-	if !strings.HasSuffix(base, ".jpg") && !strings.HasSuffix(base, ".png") && !strings.HasSuffix(base, ".webp") {
-		return "", domain.Errorf(domain.CodeValidation, "仅允许图片文件")
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil, domain.Errorf(domain.CodeNotFound, "图片不存在")
 	}
-	if !fileExists(full) {
-		return "", domain.Errorf(domain.CodeNotFound, "海报不存在")
+	defer root.Close()
+	art, err := root.Open(rel)
+	if err != nil {
+		return nil, domain.Errorf(domain.CodeNotFound, "图片不存在")
 	}
-	return full, nil
+	info, err := art.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		_ = art.Close()
+		return nil, domain.Errorf(domain.CodeNotFound, "图片不存在")
+	}
+	return art, nil
 }
 
 func (s *Service) run(ctx context.Context, req RunRequest) error {

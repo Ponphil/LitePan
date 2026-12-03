@@ -371,13 +371,20 @@ func readIndexStats(db *sql.DB) (ItemListStats, error) {
 	err := db.QueryRow(`
 SELECT
   COUNT(*),
-  SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END),
-  SUM(CASE WHEN status = 'miss' THEN 1 ELSE 0 END),
-  SUM(CASE WHEN status = 'doubt' THEN 1 ELSE 0 END)
+  COUNT(CASE WHEN status = 'ok' THEN 1 END),
+  COUNT(CASE WHEN status = 'miss' THEN 1 END),
+  COUNT(CASE WHEN status = 'doubt' THEN 1 END)
 FROM items
 `).Scan(&stats.Total, &stats.OK, &stats.Miss, &stats.Doubt)
 	return stats, err
 }
+
+const selectIndexItems = `
+SELECT id, rel_dir, strm_name, title, year, media_type, status,
+       has_nfo, has_poster, has_pending, manual_done, tmdb_id, poster_rel, folder_name,
+       file_count, ep_local, ep_tmdb, ep_scraped, tv_state, added_at
+FROM items
+`
 
 func (s *Service) listIndexItems(strmTaskID int64, query ItemListQuery) (ItemListResult, error) {
 	db, err := openTaskIndexDB(s.indexPath(strmTaskID))
@@ -399,12 +406,7 @@ func (s *Service) listIndexItems(strmTaskID int64, query ItemListQuery) (ItemLis
 	if err := db.QueryRow(countSQL, whereArgs...).Scan(&total); err != nil {
 		return ItemListResult{}, err
 	}
-	querySQL := `
-SELECT id, rel_dir, strm_name, title, year, media_type, status,
-       has_nfo, has_poster, has_pending, manual_done, tmdb_id, poster_rel, folder_name,
-       file_count, ep_local, ep_tmdb, ep_scraped, tv_state, added_at
-FROM items
-`
+	querySQL := selectIndexItems
 	if whereSQL != "" {
 		querySQL += whereSQL + "\n"
 	}
@@ -427,6 +429,36 @@ FROM items
 		HasMore: query.Offset+len(items) < total,
 		Stats:   stats,
 	}, nil
+}
+
+func (s *Service) indexedDetailItems(ctx context.Context, taskID int64, itemID string) (string, []Item, error) {
+	_, root, err := s.resolveTask(ctx, taskID)
+	if err != nil {
+		return "", nil, err
+	}
+	var items []Item
+	err = s.withTaskIndexLock(taskID, func() error {
+		if err := s.ensureIndexLocked(ctx, taskID, root); err != nil {
+			return err
+		}
+		db, err := openTaskIndexDB(s.indexPath(taskID))
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		query, arg := "WHERE id = ?", itemID
+		if itemID == "" {
+			query, arg = "WHERE status = ? AND has_poster = 1 ORDER BY added_at DESC, title COLLATE NOCASE ASC LIMIT 3", ItemStatusOK
+		}
+		rows, err := db.QueryContext(ctx, selectIndexItems+query, arg)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		items, err = scanIndexItems(rows, taskID)
+		return err
+	})
+	return root, items, err
 }
 
 func (s *Service) ensureIndexLocked(ctx context.Context, strmTaskID int64, root string) error {

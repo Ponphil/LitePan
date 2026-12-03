@@ -6,16 +6,32 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 type workNFO struct {
 	XMLName xml.Name
-	Title   string     `xml:"title"`
-	Year    string     `xml:"year,omitempty"`
-	TMDBID  string     `xml:"tmdbid,omitempty"`
-	Plot    string     `xml:"plot,omitempty"`
-	Actors  []nfoActor `xml:"actor,omitempty"`
+	Title   string      `xml:"title"`
+	Year    string      `xml:"year,omitempty"`
+	TMDBID  string      `xml:"tmdbid,omitempty"`
+	Plot    string      `xml:"plot,omitempty"`
+	Rating  string      `xml:"rating,omitempty"`
+	Ratings *nfoRatings `xml:"ratings,omitempty"`
+	Genres  []string    `xml:"genre,omitempty"`
+	Tags    []string    `xml:"tag,omitempty"`
+	Actors  []nfoActor  `xml:"actor,omitempty"`
+}
+
+type nfoRatings struct {
+	Entries []nfoRating `xml:"rating"`
+}
+
+type nfoRating struct {
+	Name    string `xml:"name,attr"`
+	Max     string `xml:"max,attr,omitempty"`
+	Default string `xml:"default,attr,omitempty"`
+	Value   string `xml:"value"`
 }
 
 type nfoActor struct {
@@ -168,13 +184,21 @@ func workFanartPath(g workGroup) string {
 	return filepath.Join(g.absDir, "fanart.jpg")
 }
 
-func workHasFanart(g workGroup) bool {
+func workFanartCandidates(g workGroup) []string {
 	if g.flatFile != "" {
 		stem := primaryStrmStem(g)
-		return fileExists(stem+"-fanart.jpg") || fileExists(stem+"-fanart.png")
+		return []string{stem + "-fanart.jpg", stem + "-fanart.png"}
 	}
-	for _, name := range []string{"fanart.jpg", "fanart.png", "backdrop.jpg", "backdrop.png", "background.jpg", "background.png"} {
-		if fileExists(filepath.Join(g.absDir, name)) {
+	names := []string{"fanart.jpg", "fanart.png", "backdrop.jpg", "backdrop.png", "background.jpg", "background.png"}
+	for i, name := range names {
+		names[i] = filepath.Join(g.absDir, name)
+	}
+	return names
+}
+
+func workHasFanart(g workGroup) bool {
+	for _, candidate := range workFanartCandidates(g) {
+		if fileExists(candidate) {
 			return true
 		}
 	}
@@ -219,24 +243,24 @@ func seasonNumbersFromDirs(dirs []seasonDir) []int {
 	return out
 }
 
-func writeMovieNFO(path, title, tmdbID, plot string, year *int, actors ...nfoActor) error {
-	return writeWorkNFO(path, "movie", title, tmdbID, plot, year, actors)
-}
-
-func writeTVShowNFO(path, title, tmdbID, plot string, year *int, actors ...nfoActor) error {
-	return writeWorkNFO(path, "tvshow", title, tmdbID, plot, year, actors)
-}
-
-func writeWorkNFO(path, root, title, tmdbID, plot string, year *int, actors []nfoActor) error {
+func writeWorkNFO(path, mediaType string, info tmdbInfo, actors []nfoActor) error {
+	root := "movie"
+	if mediaType == MediaTypeTV {
+		root = "tvshow"
+	}
 	nfo := workNFO{
 		XMLName: xml.Name{Local: root},
-		Title:   strings.TrimSpace(title),
-		TMDBID:  strings.TrimSpace(tmdbID),
-		Plot:    strings.TrimSpace(plot),
+		Title:   strings.TrimSpace(info.Title),
+		TMDBID:  strings.TrimSpace(info.TMDBID),
+		Plot:    strings.TrimSpace(info.Plot),
+		Genres:  info.Genres,
 		Actors:  actors,
 	}
-	if year != nil && *year > 0 {
-		nfo.Year = fmt.Sprintf("%d", *year)
+	if info.Year != nil && *info.Year > 0 {
+		nfo.Year = strconv.Itoa(*info.Year)
+	}
+	if info.Rating > 0 && info.Rating <= 10 {
+		nfo.Ratings = &nfoRatings{Entries: []nfoRating{{Name: "tmdb", Max: "10", Default: "true", Value: strconv.FormatFloat(info.Rating, 'f', -1, 64)}}}
 	}
 	return writeXML(path, nfo)
 }

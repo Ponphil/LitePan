@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"litepan/internal/mediaorganize/tmdb"
 )
@@ -309,8 +310,17 @@ func TestNFOOverwriteNonStandard(t *testing.T) {
 	if !nfoWriteNeeded(false, nfo) {
 		t.Fatal("非标准 NFO 应重写")
 	}
-	if err := writeMovieNFO(nfo, "天龙八部之乔峰传", "22488024", "剧情", &year); err != nil {
+	info, err := decodeTMDBInfo([]byte(`{"id":22488024,"title":"天龙八部之乔峰传","overview":"剧情","vote_average":8.2,"genres":[{"name":"动作"}]}`), MediaTypeMovie)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info.Year = &year
+	if err := writeWorkNFO(nfo, MediaTypeMovie, info, nil); err != nil {
 		t.Fatalf("写 NFO 失败: %v", err)
+	}
+	var written workNFO
+	if !readDetailNFO(os.DirFS(dir), filepath.Base(nfo), &written) || workDetailRating(written) != 8.2 || len(written.Genres) != 1 || written.Genres[0] != "动作" {
+		t.Fatalf("重写后缺少评分或类型: %+v", written)
 	}
 	if !nfoLooksStandard(nfo) {
 		t.Fatal("重写后应为标准 NFO")
@@ -432,5 +442,124 @@ func TestWriteOptionalArtworkPreservesCancellation(t *testing.T) {
 	_, err := svc.writeOptionalArtwork(ctx, stubImageDownloader{err: fmt.Errorf("请求失败")}, "/cancel.jpg", "w500", filepath.Join(t.TempDir(), "thumb.jpg"), "S01E275 缩略图")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("任务取消不能被降级为警告，err=%v", err)
+	}
+}
+
+func TestReadWorkDetailUsesLocalSeasonAndArtwork(t *testing.T) {
+	dir := t.TempDir()
+	work := "电视剧/示例剧集 (2025)"
+	files := map[string]string{
+		"tvshow.nfo": `<tvshow><plot>本地简介</plot>
+<ratings><rating name="imdb" max="10"><value>8.2</value></rating><rating name="tmdb" max="100" default="true"><value>90</value></rating></ratings>
+<genre> 剧情 </genre><tag>经典</tag>
+<actor><name>演员甲</name><role>角色甲</role><thumb>.actors/actor.jpg</thumb></actor>
+<actor><name>演员乙</name><thumb>https://image.tmdb.org/t/p/h632/actor.jpg</thumb></actor>
+<actor><name>演员丙</name><thumb>https://untrusted.example/actor.jpg</thumb></actor></tvshow>`,
+		"fanart.png":                      "backdrop",
+		"clearlogo.png":                   "logo",
+		".actors/actor.jpg":               "portrait",
+		"Season 01/示例剧集.S01E01.strm":      "first",
+		"Season 02/示例剧集.S02E01.strm":      "/api/strm/play/1/episode/t/token/n/示例剧集.S02E01.strm",
+		"Season 02/示例剧集.S02E01.nfo":       "<episodedetails><title>第二季第一集</title></episodedetails>",
+		"Season 02/示例剧集.S02E01-thumb.jpg": "thumbnail",
+		"独立作品 (2024)/独立作品.S06E01.strm":    "unrelated",
+	}
+	for name, content := range files {
+		fullPath := filepath.Join(dir, work, name)
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fullPath, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	item := Item{ID: pathToItemID(work), RelDir: work, MediaType: MediaTypeTV, HasNFO: true}
+	season := 2
+	got, err := readWorkDetail(t.Context(), root, 1, item, &season, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Plot != "本地简介" || got.BackdropURL == "" || got.LogoURL == "" {
+		t.Fatalf("作品简介或图片缺失: %+v", got)
+	}
+	if got.Rating != 9 || len(got.Genres) != 1 || got.Genres[0] != "剧情" || len(got.Tags) != 1 || got.Tags[0] != "经典" {
+		t.Fatalf("评分或作品标签不正确: %+v", got)
+	}
+	if len(got.Actors) != 3 || got.Actors[0].ThumbURL == "" || got.Actors[1].ThumbURL == "" || got.Actors[2].ThumbURL != "" {
+		t.Fatalf("演员资料或图片来源不正确: %+v", got.Actors)
+	}
+	if len(got.Seasons) != 2 || got.Season == nil || *got.Season != 2 || len(got.Episodes) != 1 {
+		t.Fatalf("季度或分集不正确: %+v", got)
+	}
+	episode := got.Episodes[0]
+	if episode.Title != "第二季第一集" || !episode.Scraped || episode.ThumbURL == "" {
+		t.Fatalf("分集元数据不正确: %+v", episode)
+	}
+	if episode.PlayURL != "/api/strm/play/1/episode/t/token/n/示例剧集.S02E01.strm" {
+		t.Fatalf("分集播放地址不正确: %+v", episode)
+	}
+}
+
+func TestReadStrmPlayURL(t *testing.T) {
+	fsys := fstest.MapFS{
+		"relative.strm": {Data: []byte("\n  /api/strm/play/1/abc/t/token/n/movie.mkv  \n")},
+		"absolute.strm": {Data: []byte("https://litepan.test/api/strm/play/1/abc/t/token/n/movie.mkv")},
+		"bom.strm":      {Data: []byte("\ufeff/api/strm/play/1/abc/t/token/n/other.mkv")},
+		"plain.strm":    {Data: []byte("movies/other.mkv")},
+		"unsafe.strm":   {Data: []byte("../../etc/passwd")},
+		"no-host.strm":  {Data: []byte("https://")},
+		"net-path.strm": {Data: []byte("//example.test/movie.mkv")},
+	}
+	cases := []struct {
+		name string
+		want string
+	}{
+		{"relative.strm", "/api/strm/play/1/abc/t/token/n/movie.mkv"},
+		{"absolute.strm", "https://litepan.test/api/strm/play/1/abc/t/token/n/movie.mkv"},
+		{"bom.strm", "/api/strm/play/1/abc/t/token/n/other.mkv"},
+		{"plain.strm", ""},
+		{"unsafe.strm", ""},
+		{"no-host.strm", ""},
+		{"net-path.strm", "//example.test/movie.mkv"},
+	}
+	for _, tc := range cases {
+		if got := readStrmPlayURL(fsys, tc.name); got != tc.want {
+			t.Errorf("readStrmPlayURL(%s) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestWorkDetailReturnsPlayableMovieVersions(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const title = "电影 (2025)"
+	if err := root.Mkdir(title, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	item := Item{ID: pathToItemID(title), RelDir: title, MediaType: MediaTypeMovie}
+	for i, file := range []struct{ name, link string }{
+		{"A 无效", "https://"},
+		{"B 1080p", "/api/strm/play/1/first/t/token/n/movie.mkv"},
+		{"C 2160p", "https://litepan.test/api/strm/play/1/second/t/token/n/movie.mkv"},
+	} {
+		if err := root.WriteFile(filepath.Join(title, file.name+".strm"), []byte(file.link), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readWorkDetail(t.Context(), root, 1, item, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.PlayFiles) != i || i > 0 && (got.PlayURL != got.PlayFiles[0].PlayURL || got.PlayFiles[i-1] != (WorkPlayFile{Name: file.name, PlayURL: file.link})) {
+			t.Fatalf("有效播放版本不符: %+v", got)
+		}
 	}
 }

@@ -22,11 +22,11 @@ function viewBounds(scrollParent: HTMLElement | Window): { top: number; bottom: 
 
 /** 跟随页面（或后台主区）滚动的虚拟海报墙，不另开内部滚动条。 */
 export function useVirtualPosterWall<T>(items: Ref<readonly T[]>) {
-  const MIN_COL = 140;
+  const MIN_COL = 155;
   const GAP = 14;
-  const PAD = 16;
-  // 海报 2:3 + 标题区 + 卡片 1px 边框；略留余量避免 phantom 偏短底行被裁切
-  const META_H = 62;
+  const Y_PAD = 16;
+  // 与卡片标题区高度一致。
+  const META_H = 49;
   const ASPECT = 3 / 2;
   const OVERSCAN = 2;
   const BOTTOM_SLACK = 12;
@@ -37,16 +37,13 @@ export function useVirtualPosterWall<T>(items: Ref<readonly T[]>) {
   const localBottom = ref(0);
 
   const cols = computed(() => {
-    const inner = Math.max(0, viewportW.value - PAD * 2);
-    if (inner <= 0) return 1;
-    return Math.max(1, Math.floor((inner + GAP) / (MIN_COL + GAP)));
+    const minWidth = viewportW.value < 570 ? 96 : MIN_COL;
+    return Math.max(1, Math.min(6, Math.floor((viewportW.value + GAP) / (minWidth + GAP))));
   });
 
   const colW = computed(() => {
-    const inner = Math.max(0, viewportW.value - PAD * 2);
     const c = cols.value;
-    if (c <= 0) return MIN_COL;
-    return Math.max(MIN_COL, (inner - GAP * (c - 1)) / c);
+    return (viewportW.value - GAP * (c - 1)) / c;
   });
 
   const rowH = computed(() => colW.value * ASPECT + META_H);
@@ -56,7 +53,7 @@ export function useVirtualPosterWall<T>(items: Ref<readonly T[]>) {
   const totalHeight = computed(() => {
     if (totalRows.value <= 0) return 0;
     return (
-      PAD * 2 +
+      Y_PAD * 2 +
       totalRows.value * rowH.value +
       Math.max(0, totalRows.value - 1) * GAP +
       BOTTOM_SLACK
@@ -64,17 +61,17 @@ export function useVirtualPosterWall<T>(items: Ref<readonly T[]>) {
   });
 
   const startRow = computed(() => {
-    const y = Math.max(0, localTop.value - PAD);
+    const y = Math.max(0, localTop.value - Y_PAD);
     return Math.max(0, Math.floor(y / rowStride.value) - OVERSCAN);
   });
 
   const endRow = computed(() => {
     const y = Math.max(localBottom.value, localTop.value + rowStride.value);
-    const last = Math.ceil(Math.max(0, y - PAD) / rowStride.value) + OVERSCAN;
+    const last = Math.ceil(Math.max(0, y - Y_PAD) / rowStride.value) + OVERSCAN;
     return Math.min(totalRows.value, Math.max(startRow.value + 1, last));
   });
 
-  const offsetY = computed(() => PAD + startRow.value * rowStride.value);
+  const offsetY = computed(() => Y_PAD + startRow.value * rowStride.value);
 
   const visibleItems = computed(() => {
     const c = cols.value;

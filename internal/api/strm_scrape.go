@@ -2,8 +2,9 @@ package api
 
 import (
 	"io"
+	"mime"
 	"net/http"
-	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -159,6 +160,50 @@ func (h *Handler) listStrmScrapeItems(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, items)
 }
 
+func (h *Handler) listStrmScrapeFeatured(w http.ResponseWriter, r *http.Request) {
+	if !ensureServiceReady(w, h.strmScrape != nil) {
+		return
+	}
+	taskID, err := strmTaskIDQuery(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	works, err := h.strmScrape.FeaturedWorks(r.Context(), taskID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w, works)
+}
+
+func (h *Handler) getStrmScrapeWorkDetail(w http.ResponseWriter, r *http.Request) {
+	if !ensureServiceReady(w, h.strmScrape != nil) {
+		return
+	}
+	taskID, err := strmTaskIDQuery(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	query := r.URL.Query()
+	var season *int
+	if raw := query.Get("season"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			writeErr(w, domain.Errorf(domain.CodeValidation, "季度无效"))
+			return
+		}
+		season = &n
+	}
+	detail, err := h.strmScrape.GetWorkDetail(r.Context(), taskID, strings.TrimSpace(query.Get("item_id")), season)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w, detail)
+}
+
 func (h *Handler) refreshStrmScrapeIndex(w http.ResponseWriter, r *http.Request) {
 	if !ensureServiceReady(w, h.strmScrape != nil) {
 		return
@@ -262,18 +307,14 @@ func (h *Handler) getStrmScrapePoster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rel := strings.TrimSpace(r.URL.Query().Get("rel"))
-	path, err := h.strmScrape.ResolvePosterFile(r.Context(), taskID, rel)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	f, err := os.Open(path)
+	f, err := h.strmScrape.OpenArtwork(r.Context(), taskID, rel)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	defer f.Close()
-	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Content-Type", mime.TypeByExtension(strings.ToLower(filepath.Ext(rel))))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	_, _ = io.Copy(w, f)
 }
