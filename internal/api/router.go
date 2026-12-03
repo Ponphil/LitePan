@@ -229,6 +229,8 @@ func NewRouter(d Deps) http.Handler {
 			r.Use(h.requireAdmin)
 			r.Route("/cross-transfer", func(r chi.Router) {
 				r.Get("/routes", h.crossTransferRoutes)
+				r.Get("/last-route", h.crossTransferLastRoute)
+				r.Put("/last-route", h.crossTransferRememberRoute)
 				r.Post("/scan", h.crossTransferScan)
 				r.Post("/scan/stream", h.crossTransferScanStream)
 				r.Post("/probe", h.crossTransferProbe)

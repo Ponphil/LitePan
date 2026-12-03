@@ -18,6 +18,30 @@ func (h *Handler) crossTransferRoutes(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, routes)
 }
 
+func (h *Handler) crossTransferLastRoute(w http.ResponseWriter, r *http.Request) {
+	if !ensureServiceReady(w, h.crossTransfer != nil) {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeOK(w, h.crossTransfer.LastRoute())
+}
+
+func (h *Handler) crossTransferRememberRoute(w http.ResponseWriter, r *http.Request) {
+	if !ensureServiceReady(w, h.crossTransfer != nil) {
+		return
+	}
+	var direction crosstransfer.RouteDirection
+	if err := decodeJSON(r, &direction); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := h.crossTransfer.RememberRoute(direction); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w, nil)
+}
+
 type crossTransferScanReq struct {
 	SourceAccountID   int64                     `json:"source_account_id"`
 	SourceParentID    string                    `json:"source_parent_id"`

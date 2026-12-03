@@ -16,6 +16,7 @@
             type="button"
             class="tb-swap"
             title="交换源与目标"
+            :disabled="!!running"
             @click="swap"
           >
             <SvgIcon name="right-left" size="1em" />
@@ -310,8 +311,10 @@ import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
 import { accountsApi } from "@/api/accounts";
 import {
   executeCrossTransferStream,
+  getCrossTransferLastRoute,
   listCrossTransferRoutes,
   probeCrossTransferStream,
+  saveCrossTransferLastRoute,
   scanCrossTransferSourceStream,
 } from "@/api/crossTransfer";
 import { useConfirm } from "@/composables/useConfirm";
@@ -324,6 +327,7 @@ const SOFT_FOLDER_LIMIT = 10
 const router = useRouter()
 
 const CT_SETTINGS_STORAGE_KEY = 'litepan:cross-transfer:settings'
+const CT_LAST_ROUTE_STORAGE_KEY = 'litepan:cross-transfer:last-route'
 const CT_PROBE_NOTICE_KEY = 'litepan:cross-transfer:probe-notice-dismissed'
 const FOOTER_TIP_INTERVAL_MS = 6000
 const footerScrollTips = [
@@ -335,6 +339,7 @@ const footerScrollTips = [
 const routes = ref([])
 const activeId = ref('')
 const swapped = ref(false)
+let pendingRouteSave = Promise.resolve()
 
 const src = ref(null)
 const dst = ref(null)
@@ -391,6 +396,8 @@ const accounts = ref([])
 const srcTreeRef = ref(null)
 
 const curRoute = computed(() => routes.value.find(r => r.id === activeId.value) || null)
+const hasRoute = computed(() => Boolean(curRoute.value))
+const routeBusy = computed(() => Boolean(running.value))
 const routeBidirectional = computed(() => !!curRoute.value?.bidirectional)
 const srcDriver = computed(() => {
   if (!curRoute.value) return ''
@@ -640,8 +647,8 @@ const selectedView = computed(() => {
     : { from: r.from, to: r.to, method_label: r.method_label }
 })
 function openMatrix() {
-  // 打开时不预设线路：由用户在配线架中选择
-  mxSelected.value = null
+  if (running.value) return
+  mxSelected.value = curRoute.value ? { route: curRoute.value, reversed: swapped.value } : null
   matrixOpen.value = true
 }
 function onMatrixPatchSelect(route, reversed) {
@@ -649,18 +656,20 @@ function onMatrixPatchSelect(route, reversed) {
 }
 function applyMatrixSelection() {
   const sel = mxSelected.value
-  if (!sel) return
-  // 直接按所选方向落位（双向线路若选的是反向，则以反向进入主界面，不做“交换”提示）
+  if (!sel || running.value) return
+  const reversed = Boolean(sel.route.bidirectional && sel.reversed)
+  if (activeId.value !== sel.route.id || swapped.value !== reversed) reset()
   activeId.value = sel.route.id
-  swapped.value = Boolean(sel.route.bidirectional && sel.reversed)
-  reset()
+  swapped.value = reversed
+  rememberCurrentRoute()
   matrixOpen.value = false
 }
-defineExpose({ openMatrix })
+defineExpose({ openMatrix, hasRoute, routeBusy })
 function swap() {
-  if (!curRoute.value || !curRoute.value.bidirectional) return
+  if (running.value || !routeBidirectional.value) return
   swapped.value = !swapped.value
   reset()
+  rememberCurrentRoute()
   notify('success', `已交换方向：${srcPan.value.name} → ${dstPan.value.name}`)
 }
 
@@ -1144,13 +1153,55 @@ function normalizeRouteDirection(route) {
 }
 
 async function loadRoutes() {
+  const savedRoute = getCrossTransferLastRoute().catch(() => null)
   try {
     routes.value = (await listCrossTransferRoutes()).map(normalizeRouteDirection)
-    // 默认不选中线路：先让用户在矩阵/配线架中选择
   } catch (e) {
     notify('error', '获取线路失败: ' + (e instanceof Error ? e.message : String(e)))
+    return
   }
+  const direction = (await savedRoute) ?? readCachedRoute()
+  if (!direction || hasRoute.value || matrixOpen.value) return
+
+  const { source_driver: source, target_driver: target } = direction
+  const route = routes.value.find(({ from, to, bidirectional }) => (
+    (from.driver === source && to.driver === target)
+    || (bidirectional && to.driver === source && from.driver === target)
+  ))
+  if (!route) {
+    cacheRoute(null)
+    notify('warning', '上次使用的线路已不可用，请重新选择')
+    return
+  }
+  activeId.value = route.id
+  swapped.value = route.from.driver !== source
+  cacheRoute(direction)
 }
+
+function readCachedRoute() {
+  try {
+    const direction = JSON.parse(localStorage.getItem(CT_LAST_ROUTE_STORAGE_KEY) || 'null')
+    if (direction && typeof direction.source_driver === 'string' && typeof direction.target_driver === 'string') {
+      return direction
+    }
+  } catch {}
+  return null
+}
+
+function cacheRoute(direction) {
+  try {
+    if (direction) localStorage.setItem(CT_LAST_ROUTE_STORAGE_KEY, JSON.stringify(direction))
+    else localStorage.removeItem(CT_LAST_ROUTE_STORAGE_KEY)
+  } catch {}
+}
+
+function rememberCurrentRoute() {
+  const direction = { source_driver: srcDriver.value, target_driver: dstDriver.value }
+  cacheRoute(direction)
+  // 按确认顺序提交，避免快速切换时较早的请求覆盖后续选择。
+  pendingRouteSave = pendingRouteSave.then(() => saveCrossTransferLastRoute(direction)).catch(() => {})
+}
+
 async function loadAccounts() {
   try {
     accounts.value = await accountsApi.list()

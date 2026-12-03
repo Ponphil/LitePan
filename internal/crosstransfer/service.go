@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"litepan/internal/core/driverexec"
@@ -16,10 +17,11 @@ import (
 )
 
 type Service struct {
-	exec    *driverexec.Executor
-	files   *file.Service
-	uploads *upload.Manager
-	log     *slog.Logger
+	exec      *driverexec.Executor
+	files     *file.Service
+	uploads   *upload.Manager
+	log       *slog.Logger
+	lastRoute atomic.Pointer[RouteDirection]
 }
 
 type Options struct {

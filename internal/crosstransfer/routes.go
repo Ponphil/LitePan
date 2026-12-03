@@ -3,6 +3,7 @@ package crosstransfer
 import (
 	"sort"
 
+	"litepan/internal/domain"
 	"litepan/internal/driver"
 )
 
@@ -21,6 +22,30 @@ type Route struct {
 	Method        string  `json:"method"`
 	MethodLabel   string  `json:"method_label"`
 	Bidirectional bool    `json:"bidirectional"`
+}
+
+type RouteDirection struct {
+	SourceDriver string `json:"source_driver"`
+	TargetDriver string `json:"target_driver"`
+}
+
+func (s *Service) LastRoute() *RouteDirection {
+	stored := s.lastRoute.Load()
+	if stored == nil {
+		return nil
+	}
+	direction := *stored
+	return &direction
+}
+
+func (s *Service) RememberRoute(direction RouteDirection) error {
+	source, hasSource := driver.Lookup(direction.SourceDriver)
+	target, hasTarget := driver.Lookup(direction.TargetDriver)
+	if !hasSource || !hasTarget || len(feasibleMethods(source, target)) == 0 {
+		return domain.Errorf(domain.CodeValidation, "当前秒传线路不可用")
+	}
+	s.lastRoute.Store(&direction)
+	return nil
 }
 
 func BuildRoutes() []Route {

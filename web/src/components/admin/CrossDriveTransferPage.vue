@@ -25,7 +25,7 @@ const tabs = [
 const { activeTab, setActiveTab } = useSectionTabRoute(PLAIN_TAB, [PLAIN_TAB, RAPID_TAB]);
 
 // 秒传子组件实例：用于调用其矩阵弹层
-const rapidViewRef = ref<{ openMatrix?: () => void } | null>(null);
+const rapidViewRef = ref<{ openMatrix: () => void; hasRoute: boolean; routeBusy: boolean } | null>(null);
 function openRapidMatrix() {
   rapidViewRef.value?.openMatrix?.();
 }
@@ -39,9 +39,10 @@ function openRapidMatrix() {
           v-if="activeTab === RAPID_TAB"
           type="button"
           variant="primary"
+          :disabled="!rapidViewRef || rapidViewRef.routeBusy"
           @click="openRapidMatrix"
         >
-          线路选择
+          {{ rapidViewRef?.hasRoute ? "更换线路" : "线路选择" }}
         </AppButton>
       </template>
     </SectionTabBar>
