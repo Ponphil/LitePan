@@ -928,8 +928,8 @@
 
 @media (max-width: 768px) {
   .task-row {
-    height: 82px;
-    min-height: 82px;
+    height: 64px;
+    min-height: 64px;
   }
 
   .upload-task-panel,
@@ -998,12 +998,12 @@
 
   .task-row-main {
     grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 28px 18px;
     grid-template-areas:
       "file tail"
-      "source source"
       "status status";
-    gap: 6px 10px;
-    padding: 10px 12px 8px;
+    gap: 2px 10px;
+    padding: 6px 12px;
   }
 
   .file-cell {
@@ -1011,25 +1011,26 @@
     gap: 10px;
   }
 
-  .driver-chip {
+  .driver-chip,
+  .folder-task-chip {
     width: 28px;
     height: 28px;
     border-radius: var(--radius-sm);
   }
 
   .file-name {
+    display: block;
     font-size: 13px;
   }
 
   .source-cell {
-    grid-area: source;
-    font-size: 11px;
-    padding-left: 38px;
+    display: none;
   }
 
   .status-cell {
     grid-area: status;
     font-size: 12px;
+    line-height: 18px;
     padding-left: 38px;
   }
 

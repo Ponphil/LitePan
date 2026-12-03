@@ -795,8 +795,10 @@ const virtualBottomSpace = computed(() =>
 );
 
 function updateTaskListViewport() {
-  taskListViewportHeight.value = taskListRef.value?.clientHeight || 480;
-  virtualRowHeight.value = typeof window !== "undefined" && window.innerWidth <= 768 ? 82 : 53;
+  const list = taskListRef.value;
+  taskListViewportHeight.value = list?.clientHeight || 480;
+  const rowHeight = list?.querySelector<HTMLElement>(".task-row")?.offsetHeight;
+  if (rowHeight) virtualRowHeight.value = rowHeight;
 }
 
 function onTaskListScroll() {
