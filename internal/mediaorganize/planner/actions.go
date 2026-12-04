@@ -146,6 +146,9 @@ func (p *Planner) buildTargetCategoryParentRef(categoryAncestors []rules.Ancesto
 	if parentRef == "" {
 		parentRef = p.parentID
 	}
+	if p.cfg.DirectToTarget {
+		return parentRef
+	}
 	for _, anc := range categoryAncestors {
 		name := strings.TrimSpace(anc.Name)
 		if name == "" {

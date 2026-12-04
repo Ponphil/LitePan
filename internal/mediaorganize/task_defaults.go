@@ -27,5 +27,8 @@ func NormalizeTaskConfig(config map[string]any) map[string]any {
 	if parentID, ok := config["source_parent_id"].(string); ok {
 		defaults["source_parent_id"] = parentID
 	}
+	if direct, ok := config["direct_to_target"].(bool); ok && direct {
+		defaults["direct_to_target"] = true
+	}
 	return defaults
 }

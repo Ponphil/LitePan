@@ -28,7 +28,7 @@ func isQuickTaskID(id string) bool {
 	return strings.HasPrefix(id, quickTaskPrefix)
 }
 
-func (s *Service) CreateQuickTask(task *domain.MediaOrganizeTask, sourceParentID *string) (*domain.MediaOrganizeTask, error) {
+func (s *Service) CreateQuickTask(task *domain.MediaOrganizeTask, sourceParentID *string, directToTarget bool) (*domain.MediaOrganizeTask, error) {
 	if err := s.validateTaskForSave(task); err != nil {
 		return nil, err
 	}
@@ -43,28 +43,39 @@ func (s *Service) CreateQuickTask(task *domain.MediaOrganizeTask, sourceParentID
 	}
 	switch stringFromAny(cfg["action_type"]) {
 	case "rename":
-		if sourceParentID != nil {
-			parentID := strings.TrimSpace(*sourceParentID)
-			if parentID == "" {
-				parentID = "0"
-			}
-			cfg["source_parent_id"] = parentID
-			task.Config, err = json.Marshal(cfg)
-			if err != nil {
-				return nil, err
-			}
-		}
 	case "move":
 		target := stringFromAny(cfg["target_root"])
 		if !strings.HasPrefix(target, "/") {
 			return nil, domain.Errorf(domain.CodeValidation, "请选择整理的目标目录")
 		}
 		source, target = path.Clean(source), path.Clean(target)
-		if sourceID == stringFromAny(cfg["target_root_id"]) || target == source || strings.HasPrefix(target, source+"/") {
+		targetID := strings.TrimSpace(stringFromAny(cfg["target_root_id"]))
+		if targetID == "" {
+			if target != "/" {
+				return nil, domain.Errorf(domain.CodeValidation, "请选择整理的目标目录")
+			}
+			targetID = "0"
+		}
+		if sourceID == targetID || target == source || strings.HasPrefix(target, source+"/") {
 			return nil, domain.Errorf(domain.CodeValidation, "目标目录不能是整理目录或其中的子目录")
+		}
+		cfg["target_root_id"] = targetID
+		if directToTarget {
+			cfg["direct_to_target"] = true
 		}
 	default:
 		return nil, domain.Errorf(domain.CodeValidation, "不支持的整理方式")
+	}
+	if sourceParentID != nil {
+		parentID := strings.TrimSpace(*sourceParentID)
+		if parentID == "" {
+			parentID = "0"
+		}
+		cfg["source_parent_id"] = parentID
+	}
+	task.Config, err = json.Marshal(cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	s.mu.Lock()

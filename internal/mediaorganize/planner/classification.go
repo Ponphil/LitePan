@@ -11,7 +11,7 @@ import (
 )
 
 func (p *Planner) classifyGroup(mediaType, tmdbID string, raw map[string]any) classification.Decision {
-	if p.actionType != "move" || p.classification == nil || !p.classification.Available() {
+	if p.actionType != "move" || p.cfg.DirectToTarget || p.classification == nil || !p.classification.Available() {
 		return classification.Decision{}
 	}
 	decision, err := p.classification.Classify(p.ctx, classification.Request{

@@ -93,14 +93,17 @@ func (h *Handler) createQuickMediaOrganizeTask(w http.ResponseWriter, r *http.Re
 	if !ensureServiceReady(w, h.mediaOrganize != nil) {
 		return
 	}
-	var in mediaOrganizeTaskCreateDTO
+	var in struct {
+		mediaOrganizeTaskCreateDTO
+		DirectToTarget bool `json:"direct_to_target"`
+	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
 
 	in.Recursive = true
-	task, err := h.mediaOrganize.CreateQuickTask(in.task(), in.SourceParentID)
+	task, err := h.mediaOrganize.CreateQuickTask(in.task(), in.SourceParentID, in.DirectToTarget)
 	if err != nil {
 		writeErr(w, err)
 		return

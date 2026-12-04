@@ -15,6 +15,7 @@ func TaskConfigFromMap(cfg map[string]any) TaskConfig {
 		SourceParentID:       strings.TrimSpace(strMap(cfg, "source_parent_id")),
 		TargetDirectoryID:    strings.TrimSpace(strMap(cfg, "target_directory_id")),
 		TargetRootID:         strings.TrimSpace(strMap(cfg, "target_root_id")),
+		DirectToTarget:       rules.SettingBool(cfg["direct_to_target"], false),
 		ActionType:           strings.TrimSpace(strMap(cfg, "action_type")),
 		MediaType:            strings.TrimSpace(strMap(cfg, "media_type")),
 		RenameMarker:         strings.TrimSpace(strMap(cfg, "rename_marker")),

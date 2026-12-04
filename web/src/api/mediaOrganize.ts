@@ -143,7 +143,7 @@ export function createMediaOrganizeTask(input: MediaOrganizeTaskInput) {
   return http.post<MediaOrganizeTask>("/admin/media-organize/tasks", input);
 }
 
-export function createQuickMediaOrganizeTask(input: MediaOrganizeTaskInput & { source_parent_id: string }) {
+export function createQuickMediaOrganizeTask(input: MediaOrganizeTaskInput & { source_parent_id: string; direct_to_target?: boolean }) {
   return http.post<MediaOrganizeTask>("/admin/media-organize/quick-tasks", input);
 }
 

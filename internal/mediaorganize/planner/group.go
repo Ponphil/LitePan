@@ -335,17 +335,22 @@ func analyzeBareNumberedTVDirs(entries []batchEntry) map[string]bool {
 
 	result := make(map[string]bool)
 	for dirID, episodes := range episodesByDir {
-		for episode := range episodes {
-			if _, ok := episodes[episode+1]; !ok {
-				continue
-			}
-			if _, ok := episodes[episode+2]; ok {
-				result[dirID] = true
-				break
-			}
+		if hasConsecutiveEpisodes(episodes) {
+			result[dirID] = true
 		}
 	}
 	return result
+}
+
+func hasConsecutiveEpisodes(episodes map[int]struct{}) bool {
+	for episode := range episodes {
+		_, next := episodes[episode+1]
+		_, after := episodes[episode+2]
+		if next && after {
+			return true
+		}
+	}
+	return false
 }
 
 func attachSingleTVWorkRoot(groups map[groupKey][]batchEntry) map[groupKey][]batchEntry {

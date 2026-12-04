@@ -142,6 +142,9 @@ const dialogOpen = ref(false);
 const editingId = ref<string | null>(null);
 const submitting = ref(false);
 const form = reactive(emptyForm());
+const directToTarget = ref("false");
+const isQuickMove = computed(() => Boolean(props.quickSource) && form.action_type === "move");
+const targetDirLabel = computed(() => isQuickMove.value && directToTarget.value === "true" ? "目标目录" : "目标根目录");
 if (props.quickSource) {
   Object.assign(form, {
     task_name: props.quickSource.name,
@@ -588,7 +591,11 @@ async function submitTask() {
   try {
     const body = buildPayload();
     if (props.quickSource) {
-      const task = await createQuickMediaOrganizeTask({ ...body, source_parent_id: props.quickSource.parentId });
+      const task = await createQuickMediaOrganizeTask({
+        ...body,
+        source_parent_id: props.quickSource.parentId,
+        direct_to_target: isQuickMove.value && directToTarget.value === "true",
+      });
       quickTask.value = task;
       dialogOpen.value = false;
       planTaskId.value = task.id;
@@ -1235,7 +1242,7 @@ defineExpose({
         </FormField>
 
         <div v-if="form.action_type === 'move'" class="modal-form__row">
-          <FormField label="目标根目录">
+          <FormField :label="targetDirLabel">
             <AccountFolderField
               :display="rootDirDisplay"
               :title="rootDirTitle"
@@ -1269,6 +1276,14 @@ defineExpose({
           <FormField label="使用 TMDB 匹配">
             <AppSelect v-model="form.use_tmdb" :options="boolOptions" />
           </FormField>
+          <FormField v-if="isQuickMove" label="直接放入目标目录">
+            <template #help>
+              <SettingsHelpTooltip title="直接放入目标目录">
+                <p>开启后，作品直接放入选中的目录，跳过分类。关闭时沿用整理分类规则。</p>
+              </SettingsHelpTooltip>
+            </template>
+            <AppSelect v-model="directToTarget" :options="boolOptions" aria-label="直接放入目标目录" />
+          </FormField>
         </div>
 
         <div class="modal-form__footer">
@@ -1292,7 +1307,7 @@ defineExpose({
         </h3>
       </template>
 
-      <div v-if="quickSource && form.action_type === 'move'" class="organize-quick-path">
+      <div v-if="isQuickMove" class="organize-quick-path">
         {{ form.target_directory }} → {{ form.target_root }}
       </div>
       <div class="organize-plan-content">
@@ -1429,6 +1444,9 @@ defineExpose({
                     <span class="organize-plan-new">{{ group.titleNew }}</span>
                   </span>
                   <span v-else class="organize-plan-group-title" :title="group.title">{{ group.title }}</span>
+                  <div v-if="isQuickMove && group.targetRelativePath" class="organize-plan-group-destination organize-quick-path">
+                    {{ form.target_root.replace(/\/+$/, "") }}/{{ group.targetRelativePath }}
+                  </div>
                 </div>
                 <span class="organize-plan-group-right">
                   <span class="organize-plan-group-badges">
@@ -1686,7 +1704,7 @@ defineExpose({
       :accounts="activeAccounts"
       :initial-path="form.target_root"
       :excluded-folder-ids="quickSource ? [quickSource.directoryId] : []"
-      title="选择目标根目录"
+      :title="`选择${targetDirLabel}`"
       @close="rootPickerOpen = false"
       @resolve="onRootFolderPicked"
     />
@@ -2344,6 +2362,10 @@ defineExpose({
   flex: 1;
   min-width: 0;
   overflow: hidden;
+}
+
+.organize-plan-group-destination {
+  margin-top: 3px;
 }
 
 .organize-plan-group-title {

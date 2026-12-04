@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"litepan/internal/domain"
+	"litepan/internal/mediaorganize"
 	"litepan/internal/mediaorganize/moplan"
 	"litepan/internal/mediaorganize/planner"
 	"litepan/internal/mediaorganize/rules"
@@ -2206,6 +2207,81 @@ func TestQuickRenameIncludesSelectedTVWork(t *testing.T) {
 				return
 			}
 			t.Fatalf("计划缺少所选作品目录改名: %+v", plan.Actions)
+		})
+	}
+}
+
+func TestQuickOrganizeRecognizesShowWithNumberedEpisodes(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, parent, action, target string
+	}{
+		{name: "上级目录任务", source: "inbox", action: "rename"},
+		{name: "右键整理上级目录", source: "inbox", parent: "root", action: "rename"},
+		{name: "右键原地整理作品", source: "show", parent: "inbox", action: "rename"},
+		{name: "右键移动整理作品", source: "show", parent: "inbox", action: "move", target: "library"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := &stalePlanFS{
+				mockFS: mockFS{dirs: map[string][]domain.FileItem{
+					"root":  {{ID: "inbox", Name: "转存待整理", IsDir: true}},
+					"inbox": {{ID: "show", Name: "后会友期", IsDir: true}, {ID: "sibling", Name: "其他作品", IsDir: true}},
+					"show":  {{ID: "ep1", Name: "第01期.mkv"}, {ID: "ep2", Name: "第02期.mkv"}, {ID: "ep3", Name: "第03期.mkv"}},
+				}},
+				cached:    map[string][]domain.FileItem{},
+				refreshes: map[string]int{},
+			}
+			tmdb := &mockTMDB{searchFn: func(query string, _ *int) []map[string]any {
+				if query != "后会友期" {
+					return nil
+				}
+				return []map[string]any{{"id": 123456, "name": "后会友期", "first_air_date": "2025-01-01"}}
+			}}
+			cfg := map[string]any{
+				"target_directory": "/" + tc.source, "target_directory_id": tc.source,
+				"target_root": "/library", "target_root_id": tc.target,
+				"action_type": tc.action, "media_type": "auto", "rename_marker": "off", "use_tmdb": true, "recursive": true,
+			}
+			if tc.parent != "" {
+				data, err := json.Marshal(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				svc := mediaorganize.NewService(mediaorganize.ServiceOptions{})
+				task, err := svc.CreateQuickTask(&domain.MediaOrganizeTask{TaskName: tc.name, AccountID: 1, Config: data}, &tc.parent, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg = nil
+				if err := json.Unmarshal(task.Config, &cfg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p := planner.New(t.Context(), fs, 1, planner.TaskConfigFromMap(cfg),
+				planner.Settings{"mo_tmdb_api_key": "test-key", "mo_tmdb_request_interval_ms": 1}, "quick-tv", tmdb, nil, nil, nil)
+			plan, err := p.Build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.source == "show" && fs.refreshes["sibling"] != 0 {
+				t.Fatalf("右键整理作品时不应扫描同级作品：%v", fs.refreshes)
+			}
+			for episode := 1; episode <= 3; episode++ {
+				id := fmt.Sprintf("ep%d", episode)
+				want := fmt.Sprintf("后会友期 (2025) S01E%02d.mkv", episode)
+				found := false
+				for _, a := range plan.Actions {
+					if a.SourceID != id {
+						continue
+					}
+					if a.TargetName != want || a.Metadata["media_kind"] != "tv" || a.Metadata["tmdb_id"] != "123456" {
+						t.Fatalf("分集整理动作不正确：%+v", a)
+					}
+					found = true
+				}
+				if !found {
+					t.Fatalf("计划缺少 %s：分组=%+v，跳过=%+v", id, plan.Diagnostics["groups"], plan.Skipped)
+				}
+			}
 		})
 	}
 }

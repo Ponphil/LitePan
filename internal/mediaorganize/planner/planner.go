@@ -427,7 +427,7 @@ func (p *Planner) scanAndPlan(rootID string) error {
 		// 根目录读不到时直接报错，不产出空计划。
 		return domain.Errorf(domain.CodeDriverError, "扫描整理目录失败，请确认账号状态正常、目录仍然存在：%v", err)
 	}
-	if p.actionType == "rename" && p.cfg.SourceParentID != "" {
+	if p.cfg.SourceParentID != "" {
 		name, err := p.selectedDirectoryName(rootID)
 		if err != nil {
 			return err
@@ -480,25 +480,37 @@ func (p *Planner) selectedDirectoryName(dirID string) (string, error) {
 }
 
 func (p *Planner) isSelectedWork(name string, items []domain.FileItem) bool {
-	if !rules.LooksLikeWorkDirName(name) || p.isCategoryDir(name, items) {
+	if (!rules.LooksLikeWorkDirName(name) && !rules.IsSingleSeasonShowDir(name)) || p.isCategoryDir(name, items) {
 		return false
 	}
 	dir := rules.NormalizeParsedMedia(rules.ParseDirName(name))
-	if dir.Year != nil || rules.FindTMDBIDInName(name) != "" {
+	if dir.Year != nil || dir.Season != nil || rules.FindTMDBIDInName(name) != "" {
 		return true
 	}
+	episodes := map[int]struct{}{}
+	hasExplicitSeason, hasOtherMedia := false, false
 	for _, item := range items {
 		if item.IsDir && (rules.IsSeasonDirName(item.Name) || rules.IsEpisodeRangeDirName(item.Name)) {
 			return true
 		}
-		if p.isMedia(item) {
-			title := rules.NormalizeParsedMedia(rules.ParseFilenameStrict(item.Name)).Title
-			if title != "" && rules.IsTMDBTitleCompatible(dir.Title, title, "") {
-				return true
-			}
+		if !p.isMedia(item) {
+			continue
+		}
+		parsed := rules.NormalizeParsedMedia(rules.ParseFilenameStrict(item.Name))
+		if parsed.Title != "" && rules.IsTMDBTitleCompatible(dir.Title, parsed.Title, "") {
+			return true
+		}
+		if parsed.Title != "" || parsed.Episode == nil || *parsed.Episode <= 0 {
+			hasOtherMedia = true
+			continue
+		}
+		if rules.HasExplicitSeasonToken(item.Name) {
+			hasExplicitSeason = true
+		} else {
+			episodes[*parsed.Episode] = struct{}{}
 		}
 	}
-	return false
+	return p.taskMediaType != "movie" && !hasOtherMedia && (hasExplicitSeason || hasConsecutiveEpisodes(episodes))
 }
 
 func (p *Planner) walkForBatches(dirID string, ancestors []rules.Ancestor) error {
