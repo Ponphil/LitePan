@@ -4,16 +4,14 @@ import (
 	"context"
 	"errors"
 	"time"
-
-	"litepan/internal/domain"
 )
 
 type RefreshOutcome int
 
 const (
-	RefreshSuccess   RefreshOutcome = iota // 刷新成功
-	RefreshRetryable                       // 网络超时等，可重试
-	RefreshFatal                           // token 失效/账号被封，不可恢复
+	RefreshSuccess       RefreshOutcome = iota // 刷新成功
+	RefreshRetryable                           // 网络超时等，可重试
+	RefreshTokenRejected                       // 上游明确拒绝旧刷新令牌，等待重新授权
 )
 
 func (o RefreshOutcome) String() string {
@@ -22,8 +20,8 @@ func (o RefreshOutcome) String() string {
 		return "success"
 	case RefreshRetryable:
 		return "retryable"
-	case RefreshFatal:
-		return "fatal"
+	case RefreshTokenRejected:
+		return "refresh_token_rejected"
 	default:
 		return "unknown"
 	}
@@ -47,14 +45,11 @@ type AccessTokenExpiryReader interface {
 	AccessTokenExpiry(token string) time.Time
 }
 
-// ClassifyOAuthRefreshError 区分可重试和需重新授权的错误。
+// ClassifyOAuthRefreshError 只有驱动明确标明旧令牌被拒绝时才停止重试。
 func ClassifyOAuthRefreshError(err error) RefreshOutcome {
 	var refreshErr *AuthRefreshError
 	if errors.As(err, &refreshErr) {
 		return refreshErr.Outcome
-	}
-	if domain.IsAuthExpiredError(err) {
-		return RefreshFatal
 	}
 	return RefreshRetryable
 }
@@ -67,3 +62,15 @@ type AuthRefreshError struct {
 
 func (e *AuthRefreshError) Error() string { return e.Err.Error() }
 func (e *AuthRefreshError) Unwrap() error { return e.Err }
+
+type rejectedAccessTokenKey struct{}
+
+// WithRejectedAccessToken 指明该请求使用的访问令牌已经被上游明确拒绝。
+func WithRejectedAccessToken(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, rejectedAccessTokenKey{}, token)
+}
+
+func RejectedAccessToken(ctx context.Context) string {
+	token, _ := ctx.Value(rejectedAccessTokenKey{}).(string)
+	return token
+}

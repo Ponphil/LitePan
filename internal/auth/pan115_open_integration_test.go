@@ -1,0 +1,236 @@
+package auth
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	_ "litepan/drivers/115_Open"
+	"litepan/internal/domain"
+	"litepan/internal/driver"
+	"litepan/internal/eventbus"
+	"litepan/internal/store"
+)
+
+func Test115OpenRefreshErrors(t *testing.T) {
+	tests := []struct {
+		code, status int
+		wantOutcome  driver.RefreshOutcome
+		wantState    domain.AuthStatus
+	}{
+		{40140116, 200, driver.RefreshTokenRejected, domain.AuthTokenExpired},
+		{40140119, 400, driver.RefreshTokenRejected, domain.AuthTokenExpired},
+		{40140120, 403, driver.RefreshTokenRejected, domain.AuthTokenExpired},
+		{40140137, 401, driver.RefreshTokenRejected, domain.AuthTokenExpired},
+		{40140117, 400, driver.RefreshRetryable, domain.AuthCooldown},
+		{40140121, 200, driver.RefreshRetryable, domain.AuthCooldown},
+		{40110000, 200, driver.RefreshRetryable, domain.AuthCooldown},
+		{40140137, 429, driver.RefreshRetryable, domain.AuthCooldown},
+		{40140137, 503, driver.RefreshRetryable, domain.AuthCooldown},
+	}
+	for _, tc := range tests {
+		t.Run(fmt.Sprintf("%d/HTTP%d", tc.code, tc.status), func(t *testing.T) {
+			var refreshes atomic.Int32
+			mock115Open(t, func(w http.ResponseWriter, r *http.Request) {
+				refreshes.Add(1)
+				if r.URL.Path != "/open/refreshToken" || r.FormValue("refresh_token") != "old-refresh" {
+					t.Error("刷新请求路径或凭据不正确")
+				}
+				w.WriteHeader(tc.status)
+				fmt.Fprintf(w, `{"state":0,"code":%d,"message":"upstream error"}`, tc.code)
+			})
+			ctx := context.Background()
+			db, err := store.Open(ctx, store.Options{Memory: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err := db.Migrate(ctx); err != nil {
+				t.Fatal(err)
+			}
+			repos := store.New(db)
+			id, err := repos.Accounts.Create(ctx, &domain.Account{Name: "模拟115", DriverType: "115_open", Config: "{}", IsActive: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := repos.AuthStates.Upsert(ctx, &domain.AuthState{
+				AccountID: id, Status: domain.AuthActive, AccessToken: "old-access", RefreshToken: "old-refresh",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			bus := eventbus.New(log)
+			defer bus.Close(ctx)
+			notice := make(chan eventbus.AccountAuthFailed, 2)
+			eventbus.Subscribe(bus, func(_ context.Context, e eventbus.AccountAuthFailed) { notice <- e })
+			now := time.Now()
+			newService := func() (*Service, *driver.Manager) {
+				mgr := driver.NewManager(repos.Accounts, repos.AuthStates, nil, log)
+				return NewService(Options{
+					Accounts: repos.Accounts, AuthStates: repos.AuthStates, Drivers: mgr, Bus: bus, Log: log, Now: func() time.Time { return now },
+				}), mgr
+			}
+			svc, mgr := newService()
+			defer mgr.Close(ctx)
+			outcome, err := svc.Refresh(ctx, id, driver.CallerActive)
+			if err == nil || outcome != tc.wantOutcome || refreshes.Load() != 1 {
+				t.Fatalf("首次刷新结果 = %v, %v，调用 %d 次", outcome, err, refreshes.Load())
+			}
+			st, err := repos.AuthStates.Get(ctx, id)
+			terminal := tc.wantOutcome == driver.RefreshTokenRejected
+			if err != nil || st.Status != tc.wantState || st.RequiresNewRefreshToken() != terminal || st.NextRetryAt.IsZero() != terminal {
+				t.Fatalf("刷新后状态 = %+v, %v", st, err)
+			}
+			if !terminal {
+				if st.ActiveAttempts != 0 || st.PassiveAttempts != 0 {
+					t.Fatal("限流或上游异常被计为凭据失效")
+				}
+				return
+			}
+			select {
+			case e := <-notice:
+				if !e.Fatal || e.AccountID != id || !strings.Contains(e.Reason, strconv.Itoa(tc.code)) {
+					t.Fatalf("认证失败事件 = %+v", e)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("未发出需要重新授权的事件")
+			}
+
+			now = now.Add(48 * time.Hour)
+			restarted, mgrAfterRestart := newService()
+			defer mgrAfterRestart.Close(ctx)
+			if err := restarted.LoadManagedAccounts(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if plans := restarted.refreshSchedules(ctx, now, true); len(plans) != 0 {
+				t.Fatalf("拒绝的凭据仍在调度列表：%+v", plans)
+			}
+			if err := restarted.Gate().Check(ctx, id); !domain.IsAuthExpiredError(err) {
+				t.Fatalf("访问闸门结果 = %v", err)
+			}
+			if _, err := restarted.Refresh(ctx, id, driver.CallerPassive); !domain.IsAuthExpiredError(err) {
+				t.Fatalf("手动刷新结果 = %v", err)
+			}
+			if _, err := mgrAfterRestart.Get(ctx, id); !domain.IsAuthExpiredError(err) {
+				t.Fatalf("驱动初始化结果 = %v", err)
+			}
+			if refreshes.Load() != 1 {
+				t.Fatalf("重启后再次提交了旧凭据，共发出 %d 次刷新请求", refreshes.Load())
+			}
+		})
+	}
+}
+
+func Test115OpenRejectedAccessToken(t *testing.T) {
+	for _, tc := range []struct {
+		name, newToken   string
+		saved, rejectNew bool
+		code, status     int
+	}{
+		{"过期访问令牌触发续期", "new-access", false, false, 40140125, 200},
+		{"已有新令牌时直接复用", "new-access", true, false, 40140126, 401},
+		{"刷新返回原值时停止", "old-access", false, false, 40140126, 401},
+		{"新令牌再次被拒绝时停止", "new-access", false, true, 40140126, 401},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var refreshes, oldRequests, newRequests atomic.Int32
+			mock115Open(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/open/refreshToken":
+					refreshes.Add(1)
+					if r.FormValue("refresh_token") != "old-refresh" {
+						t.Error("刷新请求未使用当前的刷新令牌")
+					}
+					fmt.Fprintf(w, `{"state":1,"code":0,"data":{"access_token":%q,"refresh_token":"new-refresh"}}`, tc.newToken)
+				case "/open/ufile/files":
+					switch r.Header.Get("Authorization") {
+					case "Bearer old-access":
+						oldRequests.Add(1)
+						w.WriteHeader(tc.status)
+						fmt.Fprintf(w, `{"state":0,"code":%d}`, tc.code)
+					case "Bearer new-access":
+						newRequests.Add(1)
+						if tc.rejectNew {
+							w.WriteHeader(http.StatusUnauthorized)
+							_, _ = io.WriteString(w, `{"state":0,"code":40140126}`)
+							return
+						}
+						_, _ = io.WriteString(w, `{"state":true,"code":0,"data":[]}`)
+					default:
+						t.Error("文件请求未使用预期的访问令牌")
+						w.WriteHeader(http.StatusBadRequest)
+					}
+				default:
+					t.Errorf("意外的请求路径 %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			ctx := context.Background()
+			now := time.Now()
+			accounts := &fakeAccountRepo{accounts: map[int64]*domain.Account{1: {ID: 1, DriverType: "115_open", IsActive: true}}}
+			st := &domain.AuthState{AccountID: 1, Status: domain.AuthActive, AccessToken: "old-access", RefreshToken: "old-refresh", LastRefreshAt: now}
+			repo := &fakeAuthRepo{states: map[int64]*domain.AuthState{1: st}}
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			mgr := driver.NewManager(accounts, repo, nil, log)
+			defer mgr.Close(ctx)
+			svc := NewService(Options{Accounts: accounts, AuthStates: repo, Drivers: mgr, Log: log, Now: func() time.Time { return now }})
+			drv, err := mgr.Get(ctx, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantRefreshes := int32(1)
+			if tc.saved {
+				updated := *st
+				updated.AccessToken, updated.RefreshToken = tc.newToken, "new-refresh"
+				if err := repo.Upsert(ctx, &updated); err != nil {
+					t.Fatal(err)
+				}
+				wantRefreshes = 0
+			}
+			err = WithRetry(ctx, svc.Gate(), 1, func() error { return drv.Ping(ctx) })
+			wantNewRequests := int32(1)
+			if tc.newToken == "old-access" {
+				wantNewRequests = 0
+			}
+			if (err == nil) != (wantNewRequests == 1 && !tc.rejectNew) || oldRequests.Load() != 1 ||
+				newRequests.Load() != wantNewRequests || refreshes.Load() != wantRefreshes {
+				t.Fatalf("结果 = %v，旧令牌请求 %d，新令牌请求 %d，刷新请求 %d", err, oldRequests.Load(), newRequests.Load(), refreshes.Load())
+			}
+			saved, err := repo.Get(ctx, 1)
+			if err != nil || saved.AccessToken != tc.newToken || saved.RefreshToken != "new-refresh" {
+				t.Fatalf("刷新未保存预期的凭据：%+v, %v", saved, err)
+			}
+		})
+	}
+}
+
+func mock115Open(t *testing.T, handler http.HandlerFunc) {
+	t.Helper()
+	server := httptest.NewTLSServer(handler)
+	original := http.DefaultTransport
+	transport := original.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.TLSClientConfig = server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	transport.TLSClientConfig.ServerName = "example.com"
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr != "passportapi.115.com:443" && addr != "proapi.115.com:443" {
+			return nil, fmt.Errorf("禁止模拟测试访问地址 %s", addr)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	}
+	http.DefaultTransport = transport
+	t.Cleanup(func() {
+		http.DefaultTransport = original
+		transport.CloseIdleConnections()
+		server.Close()
+	})
+}

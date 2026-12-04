@@ -29,9 +29,10 @@ const (
 type AuthFailureKind string
 
 const (
-	AuthFailureNetwork  AuthFailureKind = "network"
-	AuthFailureAuth     AuthFailureKind = "auth"
-	AuthFailureUpstream AuthFailureKind = "upstream"
+	AuthFailureNetwork              AuthFailureKind = "network"
+	AuthFailureAuth                 AuthFailureKind = "auth"
+	AuthFailureUpstream             AuthFailureKind = "upstream"
+	AuthFailureRefreshTokenRejected AuthFailureKind = "refresh_token_rejected"
 )
 
 // AuthState 是账号的认证运行态，独立于静态配置存储。
@@ -51,6 +52,10 @@ type AuthState struct {
 	NextRetryAt     time.Time
 	LastRefreshAt   time.Time
 	LastNotifiedAt  time.Time
+}
+
+func (st *AuthState) RequiresNewRefreshToken() bool {
+	return st.Status == AuthTokenExpired && st.LastFailureKind == AuthFailureRefreshTokenRejected
 }
 
 // AuthCredentials 是注入驱动或在刷新后回写的运行凭证。

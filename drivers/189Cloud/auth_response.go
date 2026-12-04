@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"litepan/internal/domain"
+	"litepan/internal/driver"
 )
 
 func parseRefreshResponse(status int, data []byte) (oauthRefreshResp, error) {
@@ -38,7 +39,14 @@ func parseRefreshResponse(status int, data []byte) (oauthRefreshResp, error) {
 	kind := refreshResponseKind(businessCode, message)
 	fail := func(code domain.ErrorCode, reason string) (oauthRefreshResp, error) {
 		// 不输出响应正文或原始错误消息，避免错误响应回显 Token、手机号等信息。
-		return oauthRefreshResp{}, domain.Errorf(code, "天翼认证刷新失败：%s", reason).WithDetails(details)
+		err := domain.Errorf(code, "天翼认证刷新失败：%s", reason).WithDetails(details)
+		if code == domain.CodeAuthExpired {
+			switch strings.ToLower(businessCode) {
+			case "invalid_grant", "invalidrefreshtoken":
+				return oauthRefreshResp{}, &driver.AuthRefreshError{Outcome: driver.RefreshTokenRejected, Err: err}
+			}
+		}
+		return oauthRefreshResp{}, err
 	}
 	if status != http.StatusOK {
 		switch status {

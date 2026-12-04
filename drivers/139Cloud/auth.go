@@ -64,9 +64,6 @@ func (d *Driver) RefreshAuth(ctx context.Context, _ driver.RefreshCaller) (drive
 	if err == nil {
 		return driver.RefreshSuccess, nil
 	}
-	if ae, ok := domain.AsAppError(err); ok && ae.Code == domain.CodeAuthExpired {
-		return driver.RefreshFatal, err
-	}
 	return driver.RefreshRetryable, err
 }
 

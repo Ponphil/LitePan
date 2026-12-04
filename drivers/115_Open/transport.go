@@ -70,18 +70,39 @@ func (d *Driver) apiCallMode(ctx context.Context, method, path string, query url
 	if err := d.beforeCall(ctx); err != nil {
 		return err
 	}
-	err := d.rawRequest(ctx, method, path, d.currentToken(), query, form, extraHeaders, out, fullBody)
-	if ae, ok := domain.AsAppError(err); ok && ae.Code == domain.CodeAuthExpired {
-		token, rerr := d.doRefresh(ctx)
-		if rerr != nil {
-			return rerr
+	usedToken := d.currentToken()
+	err := d.rawRequest(ctx, method, path, usedToken, query, form, extraHeaders, out, fullBody)
+	ae, ok := domain.AsAppError(err)
+	if !ok || ae.Code != domain.CodeAuthExpired {
+		return err
+	}
+
+	code, _ := ae.Details["business_code"].(int64)
+	token, err := d.tokenForRetry(ctx, usedToken, code)
+	if err != nil {
+		return err
+	}
+	if err := d.beforeCall(ctx); err != nil {
+		return err
+	}
+	err = d.rawRequest(ctx, method, path, token, query, form, extraHeaders, out, fullBody)
+	if ae, ok := domain.AsAppError(err); ok {
+		if code, _ := ae.Details["business_code"].(int64); isRejectedAccessTokenCode(code) {
+			return domain.Errorf(domain.CodeDriverError, "115 拒绝了更新后的访问令牌(%d)，请稍后重试", code)
 		}
-		if err := d.beforeCall(ctx); err != nil {
-			return err
-		}
-		return d.rawRequest(ctx, method, path, token, query, form, extraHeaders, out, fullBody)
 	}
 	return err
+}
+
+func (d *Driver) tokenForRetry(ctx context.Context, usedToken string, code int64) (string, error) {
+	if !isRejectedAccessTokenCode(code) {
+		return d.doRefresh(ctx)
+	}
+	token, err := d.doRefresh(driver.WithRejectedAccessToken(ctx, usedToken))
+	if err == nil && (token == "" || token == usedToken) {
+		return "", domain.Errorf(domain.CodeDriverError, "115 刷新后未取得新的访问令牌，暂缓重试文件请求")
+	}
+	return token, err
 }
 
 func (d *Driver) rawRequest(ctx context.Context, method, path, token string, query url.Values, form url.Values, extraHeaders map[string]string, out any, fullBody bool) error {
@@ -120,10 +141,17 @@ func (d *Driver) rawRequest(ctx context.Context, method, path, token string, que
 	if err != nil {
 		return domain.Wrap(domain.CodeDriverError, err)
 	}
-	if resp.StatusCode == http.StatusUnauthorized {
-		return domain.Errf(domain.CodeAuthExpired)
-	}
 	if resp.StatusCode != http.StatusOK {
+		var env apiEnvelope
+		switch resp.StatusCode {
+		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden:
+			if json.Unmarshal(data, &env) == nil && isRejectedAccessTokenCode(env.Code) {
+				return mapResponseError(env.Code, env.Message)
+			}
+		}
+		if resp.StatusCode == http.StatusUnauthorized {
+			return domain.Errf(domain.CodeAuthExpired)
+		}
 		return domain.Errorf(domain.CodeDriverError, "115 HTTP %d: %s", resp.StatusCode, httpx.Truncate(data, 300))
 	}
 
@@ -131,7 +159,7 @@ func (d *Driver) rawRequest(ctx context.Context, method, path, token string, que
 	if err := json.Unmarshal(data, &env); err != nil {
 		return domain.Errorf(domain.CodeDriverError, "115 返回非 JSON 内容: %s", httpx.Truncate(data, 300))
 	}
-	if !isSuccessState(env.State) {
+	if !isSuccessState(env.State) || isRejectedAccessTokenCode(env.Code) {
 		return mapResponseError(env.Code, env.Message)
 	}
 	if out != nil {
@@ -168,20 +196,26 @@ func (d *Driver) postPassport(ctx context.Context, rawURL string, form url.Value
 	if err != nil {
 		return httpx.WrapTransportError(err)
 	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return domain.Errorf(domain.CodeRateLimited, "115 刷新访问令牌过于频繁（HTTP 429）")
+	}
+	var env apiEnvelope
+	decodeErr := json.Unmarshal(data, &env)
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden:
+		if decodeErr == nil {
+			if err := knownRefreshError(env.Code); err != nil {
+				return err
+			}
+		}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return domain.Errorf(domain.CodeDriverError, "115 token 刷新失败 HTTP %d：%s", resp.StatusCode, httpx.Truncate(data, 300))
 	}
-
-	var env struct {
-		State   int             `json:"state"`
-		Code    int64           `json:"code"`
-		Message string          `json:"message"`
-		Data    json.RawMessage `json:"data"`
-	}
-	if err := json.Unmarshal(data, &env); err != nil {
+	if decodeErr != nil {
 		return domain.Errorf(domain.CodeDriverError, "115 token 刷新返回非 JSON：%s", httpx.Truncate(data, 300))
 	}
-	if env.State != 1 || len(env.Data) == 0 {
+	if len(env.State) == 0 || !isSuccessState(env.State) || len(env.Data) == 0 {
 		return mapRefreshError(env.Code, env.Message)
 	}
 	if out != nil {
@@ -228,6 +262,10 @@ func isAuthCode(code int64) bool {
 	return strings.HasPrefix(strconv.FormatInt(code, 10), "401")
 }
 
+func isRejectedAccessTokenCode(code int64) bool {
+	return code == 40140125 || code == 40140126
+}
+
 func mapResponseError(code int64, msg string) error {
 	if msg == "" {
 		msg = "Unknown error"
@@ -237,10 +275,29 @@ func mapResponseError(code int64, msg string) error {
 		return domain.Errorf(domain.CodeNotFound, "115 API 错误(%d)：%s", code, msg)
 	case code == 406:
 		return domain.Errorf(domain.CodeRateLimited, "115 API 访问限制：%s", msg)
+	case isRejectedAccessTokenCode(code):
+		return domain.Errorf(domain.CodeAuthExpired, "115 认证失败(%d)：%s", code, msg).
+			WithDetails(map[string]any{"business_code": code})
 	case isAuthCode(code):
 		return domain.Errorf(domain.CodeAuthExpired, "115 认证失败：%s", msg)
 	default:
 		return domain.Errorf(domain.CodeDriverError, "115 API 错误(%d)：%s", code, msg)
+	}
+}
+
+func knownRefreshError(code int64) error {
+	switch code {
+	case 40140116, 40140119, 40140120, 40140137:
+		return &driver.AuthRefreshError{
+			Outcome: driver.RefreshTokenRejected,
+			Err:     domain.Errorf(domain.CodeAuthExpired, "115 刷新令牌已失效(%d)，请重新授权", code),
+		}
+	case 40140117:
+		return domain.Errorf(domain.CodeRateLimited, "115 刷新访问令牌过于频繁(%d)", code)
+	case 40140121, 40110000:
+		return domain.Errorf(domain.CodeDriverError, "115 暂时无法刷新访问令牌(%d)，稍后重试", code)
+	default:
+		return nil
 	}
 }
 

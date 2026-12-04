@@ -212,6 +212,9 @@ func (s *Service) Update(ctx context.Context, id int64, in Input) (View, error) 
 	}
 	if existingAuth != nil {
 		authFields = auth.CoalesceFields(authFields, existingAuth)
+		if existingAuth.RequiresNewRefreshToken() && authFields.RefreshToken == existingAuth.RefreshToken {
+			return View{}, domain.Errorf(domain.CodeAuthExpired, "请重新授权并获取新的刷新令牌")
+		}
 	}
 	authFields, err = s.pingDriver(ctx, driverType, staticConfig, authFields, true)
 	if err != nil {

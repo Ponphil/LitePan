@@ -85,6 +85,47 @@ func TestAccountSavePreservesProviderExpiryAndValidatedRotation(t *testing.T) {
 	}
 }
 
+func TestAccountSaveRequiresReplacementForRejectedRefreshToken(t *testing.T) {
+	var pings atomic.Int32
+	driver.Register(func() driver.Driver { return &recoveryTestDriver{pings: &pings} })
+	ctx := t.Context()
+	db, err := store.Open(ctx, store.Options{Memory: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	repos := store.New(db)
+	as := auth.NewService(auth.Options{Accounts: repos.Accounts, AuthStates: repos.AuthStates})
+	s := NewService(Options{Accounts: repos.Accounts, AuthStates: repos.AuthStates, Auth: as})
+	input := Input{Name: "模拟盘", DriverType: "account_recovery_test", Config: `{"access_token":"old-access","refresh_token":"old-refresh"}`, IsActive: true}
+	created, err := s.Create(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Account.ID
+	if err := repos.AuthStates.Upsert(ctx, &domain.AuthState{
+		AccountID: id, Status: domain.AuthTokenExpired, LastFailureKind: domain.AuthFailureRefreshTokenRejected,
+		AccessToken: "old-access", RefreshToken: "old-refresh",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	input.Config = "{}"
+	if _, err := s.Update(ctx, id, input); !domain.IsAuthExpiredError(err) || pings.Load() != 1 {
+		t.Fatalf("保存旧凭据应在连接测试前拒绝，结果 %v，已连接 %d 次", err, pings.Load())
+	}
+	input.Config = `{"access_token":"new-access","refresh_token":"new-refresh"}`
+	if _, err := s.Update(ctx, id, input); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := repos.AuthStates.Get(ctx, id)
+	if err != nil || recovered.Status != domain.AuthActive || recovered.LastFailureKind != "" || recovered.RefreshToken != "new-refresh" || pings.Load() != 2 {
+		t.Fatalf("重新授权未正常恢复：%+v, %v", recovered, err)
+	}
+}
+
 type recoveryDropSpy struct{ dropped atomic.Bool }
 
 func (d *recoveryDropSpy) Drop(context.Context, int64) { d.dropped.Store(true) }

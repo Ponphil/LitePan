@@ -434,7 +434,8 @@ func TestSecondAuthFailureBlocksFurtherAPIAndRefresh(t *testing.T) {
 
 func TestLegacyFailedStateSeedsPersistentRetryTime(t *testing.T) {
 	f := newControlFixture(t, nil, nil)
-	_ = f.repo.Upsert(context.Background(), &domain.AuthState{AccountID: 1, Status: domain.AuthTokenExpired, LastRefreshAt: f.now().Add(-7 * 24 * time.Hour)})
+	ctx := context.Background()
+	_ = f.repo.Upsert(ctx, &domain.AuthState{AccountID: 1, Status: domain.AuthFailed, LastRefreshAt: f.now().Add(-7 * 24 * time.Hour)})
 	want := f.now().Add(24 * time.Hour)
 	if next := f.svc.calcNextCheck(context.Background(), 1, f.now(), false); !next.Equal(want) {
 		t.Fatalf("旧状态安排错误：%v", next)
@@ -442,5 +443,44 @@ func TestLegacyFailedStateSeedsPersistentRetryTime(t *testing.T) {
 	f.clock.Add(int64(time.Hour))
 	if next := f.svc.calcNextCheck(context.Background(), 1, f.now(), false); !next.Equal(want) {
 		t.Fatalf("重算导致重试时间漂移：%v", next)
+	}
+	f.clock.Add(int64(23 * time.Hour))
+	if _, err := f.svc.Refresh(ctx, 1, driver.CallerActive); err != nil || f.refreshes.Load() != 1 {
+		t.Fatalf("failed 到期未实际刷新：%v，调用 %d 次", err, f.refreshes.Load())
+	}
+}
+
+func TestLegacyTokenExpiredAlwaysBlocksRefresh(t *testing.T) {
+	f := newControlFixture(t, nil, nil)
+	ctx := context.Background()
+	drv, err := f.mgr.Get(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Register(1)
+	for _, retryAt := range []time.Time{{}, f.now().Add(-time.Hour), f.now().Add(time.Hour)} {
+		st := &domain.AuthState{
+			AccountID: 1, Status: domain.AuthTokenExpired, NextRetryAt: retryAt, LastFailureKind: domain.AuthFailureAuth,
+		}
+		if err := f.repo.Upsert(ctx, st); err != nil {
+			t.Fatal(err)
+		}
+		if plans := f.svc.refreshSchedules(ctx, f.now(), true); len(plans) != 0 {
+			t.Fatalf("旧 token_expired 账号仍安排了续期：%+v", plans)
+		}
+		for _, caller := range []driver.RefreshCaller{driver.CallerActive, driver.CallerPassive} {
+			if _, err := f.svc.Refresh(ctx, 1, caller); !domain.IsAuthExpiredError(err) {
+				t.Fatalf("续期未被拦截：%v", err)
+			}
+		}
+		if _, err := f.mgr.Get(ctx, 1); !domain.IsAuthExpiredError(err) {
+			t.Fatalf("驱动访问未被拦截：%v", err)
+		}
+		if err := drv.(*controlledDriver).renew(ctx); !domain.IsAuthExpiredError(err) {
+			t.Fatalf("驱动内联续期未被拦截：%v", err)
+		}
+		if f.refreshes.Load() != 0 {
+			t.Fatal("已过期的旧凭据仍被提交给上游")
+		}
 	}
 }

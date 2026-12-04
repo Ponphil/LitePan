@@ -311,6 +311,10 @@ func (sch *Scheduler) executeCheck(ctx context.Context) {
 		id, name := schedule.accountID, schedule.name
 		now = time.Now()
 		next := sch.svc.calcNextCheck(ctx, id, now, false)
+		if next.IsZero() {
+			skipped++
+			continue
+		}
 		if next.After(now.Add(checkTolerance)) {
 			// 常见于：首次强制巡检把未到期账号拉进列表、被动刷新/凭证回写刚更新过调度
 			skipped++

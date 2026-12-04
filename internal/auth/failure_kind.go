@@ -1,14 +1,8 @@
 package auth
 
-import (
-	"litepan/internal/domain"
-	"litepan/internal/driver"
-)
+import "litepan/internal/domain"
 
-func classifyFailureKind(outcome driver.RefreshOutcome, cause error) domain.AuthFailureKind {
-	if outcome == driver.RefreshFatal {
-		return domain.AuthFailureAuth
-	}
+func classifyFailureKind(cause error) domain.AuthFailureKind {
 	if domain.IsNetworkError(cause) {
 		return domain.AuthFailureNetwork
 	}

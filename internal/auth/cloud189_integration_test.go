@@ -30,7 +30,7 @@ func TestCloud189RefreshResponseAndCooldown(t *testing.T) {
 		{"数字成功码", 200, `{"res_code":0,"access_token":"mock-new-access"}`, ""},
 		{"官方短期过期时间", 200, `{"res_code":0,"access_token":"mock-new-access","expires_in":3600}`, ""},
 		{"字符串成功码", 200, `{"res_code":"0","accessToken":"mock-new-access"}`, ""},
-		{"只有error字段", 200, `{"error":"invalid_grant","error_description":"mock-secret-echo"}`, domain.CodeAuthExpired},
+		{"明确拒绝刷新令牌", 200, `{"error":"invalid_grant","error_description":"mock-secret-echo"}`, domain.CodeAuthExpired},
 		{"HTTP400失效", 400, `{"error":"invalid_token"}`, domain.CodeAuthExpired},
 		{"替代错误码字段", 200, `{"errorCode":"UserInvalidOpenToken","errorMsg":"mock-secret-echo"}`, domain.CodeAuthExpired},
 		{"业务限流", 200, `{"res_code":-1,"res_message":"Too many requests: mock-secret-echo"}`, domain.CodeRateLimited},
@@ -139,13 +139,19 @@ func TestCloud189RefreshResponseAndCooldown(t *testing.T) {
 				wantState, delay := domain.AuthCooldown, time.Minute
 				switch tc.code {
 				case domain.CodeAuthExpired:
-					wantState, delay = domain.AuthTokenExpired, 24*time.Hour
+					if tc.name == "明确拒绝刷新令牌" {
+						wantState, delay = domain.AuthTokenExpired, 0
+					}
 				case domain.CodeRateLimited:
 					delay = rateLimitedCooldown
 				case domain.CodePermissionDenied:
 					delay = upstreamDeniedCooldown
 				}
-				if st.Status != wantState || st.NextRetryAt.Sub(now) != delay || st.RefreshToken != "mock-refresh" || sessions.Load() != 0 {
+				retryAt := now.Add(delay)
+				if wantState == domain.AuthTokenExpired {
+					retryAt = time.Time{}
+				}
+				if st.Status != wantState || !st.NextRetryAt.Equal(retryAt) || st.RefreshToken != "mock-refresh" || sessions.Load() != 0 {
 					t.Fatalf("错误响应未正确冷却或覆盖了凭据：%+v", st)
 				}
 			}

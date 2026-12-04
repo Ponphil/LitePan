@@ -55,7 +55,9 @@ func (s *Service) refreshSchedules(ctx context.Context, now time.Time, firstBoot
 	ids := s.managedIDs()
 	out := make([]refreshSchedule, 0, len(ids))
 	for _, id := range ids {
-		out = append(out, s.refreshSchedule(ctx, id, now, firstBoot))
+		if plan := s.refreshSchedule(ctx, id, now, firstBoot); !plan.next.IsZero() {
+			out = append(out, plan)
+		}
 	}
 	return out
 }
@@ -96,7 +98,9 @@ func (s *Service) refreshSchedule(ctx context.Context, accountID int64, now time
 
 func nextCheck(cfg driver.Config, st *domain.AuthState, now time.Time, firstBoot bool) time.Time {
 	switch st.Status {
-	case domain.AuthFailed, domain.AuthTokenExpired:
+	case domain.AuthTokenExpired:
+		return time.Time{}
+	case domain.AuthFailed:
 		if !st.NextRetryAt.IsZero() {
 			return st.NextRetryAt
 		}

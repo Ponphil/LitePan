@@ -3,75 +3,10 @@ package pan115open
 import (
 	"context"
 	"net/url"
-	"strconv"
-	"strings"
 
 	"litepan/internal/domain"
 	"litepan/internal/driver"
 )
-
-var refreshFatalCodes = map[int64]struct{}{
-	40140115: {},
-	40140116: {},
-	40140119: {},
-	40140120: {},
-}
-
-var refreshRetryableCodes = map[int64]struct{}{
-	40140117: {},
-	40140121: {},
-}
-
-func classifyRefreshError(err error) driver.RefreshOutcome {
-	code := errorCode(err)
-	if _, ok := refreshFatalCodes[code]; ok {
-		return driver.RefreshFatal
-	}
-	if _, ok := refreshRetryableCodes[code]; ok {
-		return driver.RefreshRetryable
-	}
-	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "refresh_token") && strings.Contains(msg, "empty") ||
-		strings.Contains(msg, "不能都为空") {
-		return driver.RefreshFatal
-	}
-	return driver.ClassifyOAuthRefreshError(err)
-}
-
-func errorCode(err error) int64 {
-	if ae, ok := domain.AsAppError(err); ok {
-		msg := ae.Message
-		if i := strings.Index(msg, "("); i >= 0 {
-			if j := strings.Index(msg[i+1:], ")"); j >= 0 {
-				codeStr := msg[i+1 : i+1+j]
-				if c, err := strconv.ParseInt(strings.TrimSpace(codeStr), 10, 64); err == nil {
-					return c
-				}
-			}
-		}
-	}
-	msg := err.Error()
-	const prefix = "code: "
-	if idx := strings.Index(msg, prefix); idx >= 0 {
-		rest := msg[idx+len(prefix):]
-		end := strings.Index(rest, ",")
-		if end < 0 {
-			end = len(rest)
-		}
-		if c, err := strconv.ParseInt(strings.TrimSpace(rest[:end]), 10, 64); err == nil {
-			return c
-		}
-	}
-	if i := strings.Index(msg, "115 刷新失败("); i >= 0 {
-		rest := msg[i+len("115 刷新失败("):]
-		if j := strings.Index(rest, ")"); j >= 0 {
-			if c, err := strconv.ParseInt(strings.TrimSpace(rest[:j]), 10, 64); err == nil {
-				return c
-			}
-		}
-	}
-	return 0
-}
 
 func (d *Driver) RefreshAuth(ctx context.Context, _ driver.RefreshCaller) (driver.RefreshOutcome, error) {
 	if err := d.beforeCall(ctx); err != nil {
@@ -79,7 +14,7 @@ func (d *Driver) RefreshAuth(ctx context.Context, _ driver.RefreshCaller) (drive
 	}
 	_, err := d.doRefresh(ctx)
 	if err != nil {
-		return classifyRefreshError(err), err
+		return driver.ClassifyOAuthRefreshError(err), err
 	}
 	return driver.RefreshSuccess, nil
 }
@@ -90,7 +25,7 @@ type refreshData struct {
 }
 
 func (d *Driver) doRefresh(ctx context.Context) (string, error) {
-	return d.RefreshToken(ctx, d.currentToken, d.exchangeToken, classifyRefreshError)
+	return d.RefreshToken(ctx, d.currentToken, d.exchangeToken, driver.ClassifyOAuthRefreshError)
 }
 
 func (d *Driver) exchangeToken(ctx context.Context) (string, error) {

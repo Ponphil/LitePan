@@ -36,7 +36,7 @@ func TestOAuthDriversUseUnifiedGuard(t *testing.T) {
 			kind   domain.AuthFailureKind
 		}{
 			{"成功", 200, `{"success":true,"data":{"access_token":"mock-new-access","refresh_token":"mock-new-refresh"}}`, domain.AuthActive, ""},
-			{"失效", 401, `{"error":"invalid_grant"}`, domain.AuthTokenExpired, domain.AuthFailureAuth},
+			{"代理返回401进入冷却", 401, `{"error":"invalid_grant"}`, domain.AuthCooldown, domain.AuthFailureAuth},
 			{"限流", 429, `{"message":"too many requests"}`, domain.AuthCooldown, domain.AuthFailureUpstream},
 			{"上游故障", 500, `{"message":"upstream 401 unauthorized"}`, domain.AuthCooldown, domain.AuthFailureUpstream},
 			{"空响应", 200, `{"success":true,"data":{}}`, domain.AuthCooldown, domain.AuthFailureUpstream},

@@ -106,7 +106,12 @@ func (s *Service) refreshInline(ctx context.Context, id int64, drv driver.Driver
 	if err := authBlocked(st, s.now()); err != nil {
 		return err
 	}
-	if recentlyRefreshed(st, s.now()) {
+	if rejected := driver.RejectedAccessToken(ctx); rejected != "" {
+		if consumer, ok := drv.(driver.AuthCredentialConsumer); ok && st.AccessToken != "" && st.AccessToken != rejected {
+			consumer.SetAuthCredentials(domain.CredentialsFromState(st))
+			return nil
+		}
+	} else if recentlyRefreshed(st, s.now()) {
 		return nil
 	}
 	outcome, err := refresh(ctx)

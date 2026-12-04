@@ -13,7 +13,7 @@ import (
 func (s *Service) loadState(ctx context.Context, accountID int64) (*domain.AuthState, error) {
 	st, err := s.authStates.Get(ctx, accountID)
 	if err == nil {
-		if (st.Status == domain.AuthFailed || st.Status == domain.AuthTokenExpired) && st.NextRetryAt.IsZero() {
+		if missingRetryTime(st) {
 			ctx, unlock, err := s.lockAccount(ctx, accountID)
 			if err != nil {
 				return nil, err
@@ -23,7 +23,7 @@ func (s *Service) loadState(ctx context.Context, accountID int64) (*domain.AuthS
 			if err != nil {
 				return nil, err
 			}
-			if (st.Status == domain.AuthFailed || st.Status == domain.AuthTokenExpired) && st.NextRetryAt.IsZero() {
+			if missingRetryTime(st) {
 				st.NextRetryAt = s.now().Add(failedRetryCooldown)
 				if err := s.authStates.Upsert(ctx, st); err != nil {
 					return nil, err
@@ -36,6 +36,10 @@ func (s *Service) loadState(ctx context.Context, accountID int64) (*domain.AuthS
 		return &domain.AuthState{AccountID: accountID, Status: domain.AuthActive}, nil
 	}
 	return nil, err
+}
+
+func missingRetryTime(st *domain.AuthState) bool {
+	return st.Status == domain.AuthFailed && st.NextRetryAt.IsZero()
 }
 
 // markSuccess 仅在真正刷新或回写凭据时更新 LastRefreshAt。
@@ -91,9 +95,10 @@ func (s *Service) RecoverAccount(ctx context.Context, accountID int64) error {
 }
 
 func (s *Service) handleFailure(ctx context.Context, accountID int64, st *domain.AuthState, outcome driver.RefreshOutcome, caller driver.RefreshCaller, cause error) {
-	now := s.now()
-	kind := classifyFailureKind(outcome, cause)
-	if outcome == driver.RefreshFatal {
+	if st.Status == domain.AuthTokenExpired {
+		return
+	}
+	if outcome == driver.RefreshTokenRejected {
 		msg := "认证令牌已失效，需要重新授权"
 		if cause != nil {
 			msg = cause.Error()
@@ -101,6 +106,8 @@ func (s *Service) handleFailure(ctx context.Context, accountID int64, st *domain
 		s.toTokenExpired(ctx, accountID, st, msg)
 		return
 	}
+	now := s.now()
+	kind := classifyFailureKind(cause)
 	countFailure := kind == domain.AuthFailureAuth
 	if countFailure {
 		if caller == driver.CallerActive {
@@ -118,7 +125,7 @@ func (s *Service) handleFailure(ctx context.Context, accountID int64, st *domain
 		}
 	}
 	upstreamDenied := false
-	if st.Status == domain.AuthFailed || st.Status == domain.AuthTokenExpired {
+	if st.Status == domain.AuthFailed {
 		// 已失效账号的每日探测遇到网络故障，仍保持每日一次，不降回每分钟。
 		st.NextRetryAt = now.Add(failedRetryCooldown)
 	} else {
@@ -166,18 +173,15 @@ func (s *Service) handleFailure(ctx context.Context, accountID int64, st *domain
 }
 
 func (s *Service) toTokenExpired(ctx context.Context, accountID int64, st *domain.AuthState, msg string) {
-	changed := st.Status != domain.AuthTokenExpired
 	st.Status = domain.AuthTokenExpired
 	st.DeniedAttempts = 0
 	st.LastError = msg
-	st.LastFailureKind = domain.AuthFailureAuth
-	st.NextRetryAt = s.now().Add(failedRetryCooldown)
+	st.LastFailureKind = domain.AuthFailureRefreshTokenRejected
+	st.NextRetryAt = time.Time{}
 	if err := s.authStates.Upsert(ctx, st); err != nil {
 		s.log.Warn("写入 Token 过期态失败", "account", accountID, "err", err)
 	}
-	if changed {
-		s.publishFailed(ctx, accountID, msg, true)
-	}
+	s.publishFailed(ctx, accountID, msg, true)
 	s.wake()
 }
 
@@ -209,12 +213,13 @@ func (s *Service) publishFailed(ctx context.Context, accountID int64, reason str
 }
 
 func authBlocked(st *domain.AuthState, now time.Time) error {
+	if st.Status == domain.AuthTokenExpired {
+		return domain.Errorf(domain.CodeAuthExpired, "账号认证令牌已失效，需要重新授权")
+	}
 	if !st.NextRetryAt.IsZero() && !now.Before(st.NextRetryAt) {
 		return nil
 	}
 	switch st.Status {
-	case domain.AuthTokenExpired:
-		return domain.Errorf(domain.CodeAuthExpired, "账号认证令牌已失效，需要重新授权")
 	case domain.AuthFailed:
 		return domain.Errorf(domain.CodeAuthExpired, "账号认证已失效，请稍后重试或重新授权")
 	case domain.AuthCooldown:

@@ -335,9 +335,9 @@ func TestNetworkCooldownDoesNotRetryWithAnotherFailureKind(t *testing.T) {
 	}
 }
 
-func TestFatalRefreshPublishesFailureEvent(t *testing.T) {
+func TestRejectedRefreshTokenPublishesFailureEvent(t *testing.T) {
 	now := time.Date(2026, 6, 25, 10, 0, 0, 0, time.UTC)
-	svc, repo, _, bus := newTestService(now, driver.RefreshFatal)
+	svc, repo, _, bus := newTestService(now, driver.RefreshTokenRejected)
 	defer bus.Close(context.Background())
 
 	got := make(chan eventbus.AccountAuthFailed, 1)
