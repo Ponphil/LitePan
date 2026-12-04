@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"litepan/internal/domain"
 )
 
 type scanOwnership struct {
@@ -197,7 +199,7 @@ func (p scanCleanupPlan) protectReason() string {
 	return ""
 }
 
-func (p scanCleanupPlan) apply(ctx context.Context) (int64, error) {
+func (p scanCleanupPlan) apply(ctx context.Context, record scanChangeRecorder) (int64, error) {
 	if len(p.stale) == 0 {
 		return 0, nil
 	}
@@ -216,26 +218,31 @@ func (p scanCleanupPlan) apply(ctx context.Context) (int64, error) {
 			continue
 		}
 		rel = filepath.FromSlash(rel)
-		if err := removeStaleStrmAndSameStemSidecars(root, rel); err != nil {
+		deleted, err := removeStaleStrmAndSameStemSidecars(root, rel, record)
+		if deleted {
+			removed++
+		}
+		if err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
 			return removed, err
 		}
-		removed++
 		parent := filepath.Dir(rel)
 		for dir := parent; dir != "."; dir = filepath.Dir(dir) {
 			if dir == p.folder && dir != parent {
 				break
 			}
-			cleared, err := clearUnusedMediaDirectory(root, dir)
+			cleared, err := clearUnusedMediaDirectory(root, dir, record)
 			if err != nil {
 				return removed, err
 			}
 			if !cleared || dir == p.folder {
 				break
 			}
-			if err := root.Remove(dir); err != nil && !os.IsNotExist(err) {
+			if err := root.Remove(dir); err == nil {
+				record.add(domain.StrmRunRemoved, "directory", dir, "清理没有媒体的空目录")
+			} else if !os.IsNotExist(err) {
 				break
 			}
 			if dir == scope {
@@ -247,7 +254,7 @@ func (p scanCleanupPlan) apply(ctx context.Context) (int64, error) {
 }
 
 // 目录只剩共用附件或刮削标记时可清理。
-func clearUnusedMediaDirectory(root *os.Root, dir string) (bool, error) {
+func clearUnusedMediaDirectory(root *os.Root, dir string, record scanChangeRecorder) (bool, error) {
 	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(dir))
 	if os.IsNotExist(err) {
 		return true, nil
@@ -262,7 +269,10 @@ func clearUnusedMediaDirectory(root *os.Root, dir string) (bool, error) {
 		}
 	}
 	for _, entry := range entries {
-		if err := root.Remove(filepath.Join(dir, entry.Name())); err != nil && !os.IsNotExist(err) {
+		path := filepath.Join(dir, entry.Name())
+		if err := root.Remove(path); err == nil {
+			record.add(domain.StrmRunRemoved, "metadata", path, "目录已无媒体，清理共用元数据")
+		} else if !os.IsNotExist(err) {
 			return false, err
 		}
 	}

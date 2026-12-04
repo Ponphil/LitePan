@@ -333,6 +333,8 @@ func NewRouter(d Deps) http.Handler {
 					r.Post("/tasks/{id}/toggle", h.toggleStrmTask)
 					r.Post("/tasks/{id}/run", h.runStrmTaskNow)
 					r.Post("/tasks/{id}/force-stop", h.forceStopStrmTask)
+					r.Get("/tasks/{id}/runs", h.listStrmRuns)
+					r.Get("/tasks/{id}/runs/{run_id}/entries", h.listStrmRunEntries)
 					r.Get("/tasks/{id}/branches", h.listStrmBranches)
 					r.Post("/tasks/{id}/branches", h.createStrmBranch)
 					r.Put("/tasks/{id}/branches/{branch_id}", h.updateStrmBranch)

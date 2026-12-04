@@ -11,6 +11,7 @@ type Store struct {
 	Notifications       domain.NotificationRepository
 	ApiKeys             domain.ApiKeyRepository
 	StrmTasks           domain.StrmTaskRepository
+	StrmRuns            domain.StrmRunRepository
 	StrmBranches        domain.StrmBranchRepository
 	StrmDirCache        domain.StrmDirCacheRepository
 	UploadTasks         domain.UploadTaskRepository
@@ -33,6 +34,7 @@ func New(db *DB) *Store {
 		Notifications:       &notificationRepo{db: db},
 		ApiKeys:             &apiKeyRepo{db: db},
 		StrmTasks:           &strmTaskRepo{db: db},
+		StrmRuns:            &strmRunRepo{db: db},
 		StrmBranches:        &strmBranchRepo{db: db},
 		StrmDirCache:        &strmDirCacheRepo{db: db},
 		UploadTasks:         &uploadTaskRepo{db: db},

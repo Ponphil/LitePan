@@ -4,12 +4,115 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"litepan/internal/domain"
+	"litepan/internal/store"
 )
+
+func TestCleanupStrmHistoryUsesCompletedRunsFromScan(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, store.Options{Memory: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := store.New(db)
+	accountID, err := st.Accounts.Create(ctx, &domain.Account{Name: "账单测试账号", DriverType: "mock", Config: "{}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID, err := st.StrmTasks.Create(ctx, &domain.StrmTask{Name: "测试任务", AccountID: accountID, OutputFolder: "任务"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	output := filepath.Join(root, "任务", "保留.strm")
+	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, output, "保留")
+	service, err := New(Options{DataDir: t.TempDir(), StrmDir: root, StrmTasks: st.StrmTasks, DB: db})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	begin := func() int64 {
+		t.Helper()
+		id, err := st.StrmRuns.Begin(ctx, taskID, domain.StrmRun{Source: domain.StrmRunManual, StartedAt: "2026-12-04T03:00:00Z"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.StrmRuns.Append(ctx, id, []domain.StrmRunEntry{{Action: domain.StrmRunCreated, Kind: "strm", Path: "任务/保留.strm"}}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	finish := func(id int64, status string) {
+		t.Helper()
+		if err := st.StrmRuns.Finish(ctx, taskID, domain.StrmRun{ID: id, Status: status, FinishedAt: "2026-12-04T03:00:01Z"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := begin()
+	finish(first, "ok")
+	ongoing := begin()
+	second := begin()
+	finish(second, "failed")
+	stillRunning := begin()
+
+	scan, err := service.Scan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var history Item
+	for _, group := range scan.Groups {
+		for _, item := range group.Items {
+			if item.Name == "STRM 同步账单" {
+				history = item
+			}
+		}
+	}
+	if history.ID == "" || history.Category != CategoryDatabase || history.DefaultSelected ||
+		history.Risk != RiskReview || !strings.Contains(history.Reason, "2 份") {
+		t.Fatalf("账单应是独立的可选清理项：%+v", history)
+	}
+	finish(ongoing, "ok")
+	newer := begin()
+	finish(newer, "ok")
+	result, err := service.Cleanup(ctx, CleanupRequest{ScanID: scan.ScanID, ItemIDs: []string{history.ID}})
+	if err != nil || result.CleanedItems != 1 || len(result.Results) != 1 || !strings.Contains(result.Results[0].Message, "2 份") {
+		t.Fatalf("账单清理应只删除扫描时已结束的两份：%+v，%v", result, err)
+	}
+
+	runs, err := st.StrmRuns.List(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []int64
+	for _, run := range runs {
+		kept = append(kept, run.ID)
+		if page, err := st.StrmRuns.Entries(ctx, taskID, run.ID, "", 0); err != nil || len(page.Items) != 1 {
+			t.Fatalf("保留的账单仍应有明细：%+v，%v", page, err)
+		}
+	}
+	if !slices.Equal(kept, []int64{newer, stillRunning, ongoing}) {
+		t.Fatalf("清理后应保留当前执行和扫描后开始或结束的账单：%v", kept)
+	}
+	if _, err := st.StrmTasks.Get(ctx, taskID); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(output); err != nil || string(data) != "保留" {
+		t.Fatalf("清理账单不应修改生成文件：%q，%v", data, err)
+	}
+}
 
 type strmTaskRepoStub struct {
 	mu    sync.Mutex

@@ -148,6 +148,7 @@ type strmFileWriter struct {
 	root, outputDir, baseURL, mode string
 	isoFilename, sign, migrateISO  bool
 	owners                         scanOwnership
+	recordChange                   scanChangeRecorder
 }
 
 type strmFilePlan struct {
@@ -228,6 +229,17 @@ func (w strmFileWriter) apply(plan strmFilePlan) (strmFileAction, error) {
 		if err != nil {
 			return strmFileSkip, err
 		}
+		if w.recordChange != nil {
+			oldRel, _ := filepath.Rel(w.root, plan.legacyPath)
+			if plan.moveLegacy {
+				w.recordChange(domain.StrmRunEntry{
+					Action: domain.StrmRunUpdated, Kind: "strm", Path: filepath.ToSlash(plan.relPath),
+					PreviousPath: filepath.ToSlash(oldRel), Reason: "迁移 ISO STRM 文件名",
+				})
+			} else {
+				w.recordChange.add(domain.StrmRunRemoved, "strm", oldRel, "清理旧 ISO STRM 文件名")
+			}
+		}
 	}
 	// 全量同步也重写未变化的链接。
 	if plan.action != strmFileSkip || w.mode == domain.StrmScanModeFullSync {
@@ -235,7 +247,15 @@ func (w strmFileWriter) apply(plan strmFilePlan) (strmFileAction, error) {
 			return strmFileSkip, err
 		}
 		if plan.action == strmFileCreate {
+			w.recordChange.add(domain.StrmRunCreated, "strm", plan.relPath, "")
 			return strmFileCreate, nil
+		}
+		if !plan.moveLegacy {
+			reason := "播放地址已更新"
+			if plan.action == strmFileSkip {
+				reason = "全量同步重写"
+			}
+			w.recordChange.add(domain.StrmRunUpdated, "strm", plan.relPath, reason)
 		}
 		return strmFileUpdate, nil
 	}

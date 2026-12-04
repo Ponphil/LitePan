@@ -368,13 +368,15 @@ func TestMetadataSyncDoesNotReuploadStaleSidecars(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := &metadataFilesStub{}
+	var changes []domain.StrmRunEntry
 	req := metadataSyncRequest{
 		AccountID: 1, Root: root, OutputFolder: "任务", Mode: MetadataSyncBidirectional, Files: files,
 		Extensions: map[string]struct{}{"nfo": {}, "jpg": {}, "ass": {}},
 		Directories: map[string]metadataDirectory{
 			"": {parentID: "season"}, "Subs": {parentID: "subs", relDirs: []string{"Subs"}},
 		},
-		Subdirs: parseMetadataSubdirectories("Subs"),
+		Subdirs:      parseMetadataSubdirectories("Subs"),
+		recordChange: func(entry domain.StrmRunEntry) { changes = append(changes, entry) },
 		StaleSTRM: func(rel string) bool {
 			_, ok := plan.stale[filepath.ToSlash(rel)]
 			return ok
@@ -391,7 +393,10 @@ func TestMetadataSyncDoesNotReuploadStaleSidecars(t *testing.T) {
 			t.Fatalf("误回传 %q", upload.FileName)
 		}
 	}
-	if _, err := plan.apply(t.Context()); err != nil {
+	if len(changes) != 4 || changes[3].Action != domain.StrmRunRemoved || changes[3].Path != "任务/Subs/E01.zh.ass" {
+		t.Fatalf("元数据账单错误：%+v", changes)
+	}
+	if _, err := plan.apply(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"E01.strm", "E01.nfo", "E01-thumb.jpg", "Subs/E01.zh.ass"} {

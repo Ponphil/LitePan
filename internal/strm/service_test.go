@@ -104,7 +104,7 @@ func TestQueuedTasksSixTasksDoNotStarve(t *testing.T) {
 func TestQueuedManualRunIgnoresIntervalAndWindow(t *testing.T) {
 	s, _ := testService(t)
 	task := &domain.StrmTask{ID: 1, AccountID: 7, Status: domain.StrmStatusActive, ScheduleMode: domain.StrmScheduleManual, LastScan: time.Now()}
-	s.pendingRun[1] = domain.StrmRunModeFull
+	s.pendingRun[1] = pendingScan{mode: domain.StrmRunModeFull, source: domain.StrmRunManual}
 	s.enqueueRunLocked(task)
 	for i := 0; i < 3; i++ {
 		if got := s.queuedTasks([]*domain.StrmTask{task}, time.Now()); len(got) != 1 {

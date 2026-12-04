@@ -31,6 +31,7 @@ type RunningAccountLister interface {
 
 type Service struct {
 	repo       domain.StrmTaskRepository
+	runs       domain.StrmRunRepository
 	branches   domain.StrmBranchRepository
 	dirCache   domain.StrmDirCacheRepository
 	files      *file.Service
@@ -48,7 +49,7 @@ type Service struct {
 	runningAccounts          map[int64]struct{}
 	taskCancels              map[int64]context.CancelFunc
 	dirtyAccounts            map[int64]bool
-	pendingRun               map[int64]string
+	pendingRun               map[int64]pendingScan
 	waitingRuns              map[int64]queuedRun
 	nextRunOrder             uint64
 	scanProgress             map[int64]liveScanProgress
@@ -66,6 +67,7 @@ type Service struct {
 
 type ServiceOptions struct {
 	Repo       domain.StrmTaskRepository
+	Runs       domain.StrmRunRepository
 	Branches   domain.StrmBranchRepository
 	DirCache   domain.StrmDirCacheRepository
 	Files      *file.Service
@@ -90,6 +92,7 @@ func NewService(opts ServiceOptions) *Service {
 	}
 	return &Service{
 		repo:                  opts.Repo,
+		runs:                  opts.Runs,
 		branches:              opts.Branches,
 		dirCache:              opts.DirCache,
 		files:                 opts.Files,
@@ -105,7 +108,7 @@ func NewService(opts ServiceOptions) *Service {
 		runningAccounts:       make(map[int64]struct{}),
 		taskCancels:           make(map[int64]context.CancelFunc),
 		dirtyAccounts:         make(map[int64]bool),
-		pendingRun:            make(map[int64]string),
+		pendingRun:            make(map[int64]pendingScan),
 		waitingRuns:           make(map[int64]queuedRun),
 		fileOperations:        make(map[int64]struct{}),
 		internalMutationUntil: make(map[int64]time.Time),
@@ -289,6 +292,11 @@ func (s *Service) Start(ctx context.Context) {
 	}
 	s.mu.Unlock()
 
+	if s.runs != nil {
+		if err := s.runs.Recover(ctx); err != nil {
+			s.log.Warn("恢复 STRM 同步账单失败", "err", err)
+		}
+	}
 	go s.recoverStaleRunningTasks(ctx)
 
 	go func() {
@@ -440,7 +448,7 @@ func (s *Service) ToggleTask(ctx context.Context, id int64) (*domain.StrmTask, e
 	return s.repo.Get(ctx, id)
 }
 
-func (s *Service) RunTaskNow(ctx context.Context, id int64, runMode string) (*domain.StrmTask, error) {
+func (s *Service) RunTaskNow(ctx context.Context, id int64, runMode string, source domain.StrmRunSource) (*domain.StrmTask, error) {
 	task, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return nil, err
@@ -464,14 +472,14 @@ func (s *Service) RunTaskNow(ctx context.Context, id int64, runMode string) (*do
 	}
 	if rem := s.StartupRemaining(); rem > 0 {
 		s.mu.Lock()
-		s.pendingRun[id] = runMode
+		s.pendingRun[id] = pendingScan{mode: runMode, source: source}
 		s.enqueueRunLocked(task)
 		s.dirtyAccounts[task.AccountID] = true
 		s.mu.Unlock()
 		return nil, domain.Errorf(domain.CodeValidation, "已加入执行队列，启动退避结束后（约 %d 秒）自动执行", rem)
 	}
 	s.mu.Lock()
-	s.pendingRun[id] = runMode
+	s.pendingRun[id] = pendingScan{mode: runMode, source: source}
 	s.enqueueRunLocked(task)
 	s.mu.Unlock()
 	s.runTaskAsync(task)

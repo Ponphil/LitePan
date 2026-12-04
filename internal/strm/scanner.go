@@ -52,6 +52,7 @@ type ScanDeps struct {
 	Log            *slog.Logger
 	OnProgress     ScanProgressReporter
 	Failures       *FailureCollector
+	recordChange   scanChangeRecorder
 }
 
 type ScanResult struct {
@@ -98,12 +99,13 @@ type branchScanState struct {
 	cleanupBlockedReason string
 }
 
-func ScanTask(ctx context.Context, task *domain.StrmTask, deps ScanDeps, runMode string) (ScanResult, error) {
-	var result ScanResult
+func ScanTask(ctx context.Context, task *domain.StrmTask, deps ScanDeps, runMode string) (result ScanResult, scanErr error) {
 	failures := deps.Failures
 	if failures == nil {
 		failures = NewFailureCollector()
 	}
+	deps.Failures = failures
+	defer func() { result.Failures = failures.Items() }()
 	log := deps.Log
 	if log == nil {
 		log = slog.Default()
@@ -259,9 +261,13 @@ func (f scanFinalizer) writeStrm(selected []mediaCandidate, owners scanOwnership
 	writer := strmFileWriter{
 		root: f.root, outputDir: f.rules.outputRelDir, baseURL: f.deps.BaseURL, mode: mode,
 		isoFilename: f.deps.Settings.ISOFilenameEnabled, sign: f.deps.SignEnabled, migrateISO: !onlyMissing, owners: owners,
+		recordChange: f.deps.recordChange,
 	}
 	seen := make(map[string]struct{}, len(selected))
 	for _, item := range selected {
+		if f.ctx.Err() != nil {
+			break
+		}
 		result.ScannedCount++
 		plan, err := writer.plan(item)
 		if plan.action == strmFileTooLong {
@@ -310,17 +316,18 @@ func (f scanFinalizer) syncAndCleanup(result *ScanResult, harvest scanHarvest, c
 			Playback:     f.deps.Playback,
 			Failures:     f.failures,
 			OnProgress:   f.deps.OnProgress,
+			recordChange: f.deps.recordChange,
 		})
+		result.GeneratedCount += syncResult.Downloaded
+		result.RemovedCount += syncResult.Deleted
 		if err != nil {
 			return err
 		}
-		result.GeneratedCount += syncResult.Downloaded
-		result.RemovedCount += syncResult.Deleted
 	}
 	if !cleanupEnabled {
 		return nil
 	}
-	removed, err := plan.apply(f.ctx)
+	removed, err := plan.apply(f.ctx, f.deps.recordChange)
 	result.RemovedCount += removed
 	if err != nil {
 		return err
@@ -351,6 +358,9 @@ func finalizeScan(
 	owners := scanOwnership{accountID: task.AccountID, parentID: task.ParentID, token: deps.Token, secret: deps.Secret, isRetiredToken: deps.isRetiredToken}
 	protectReason := state.cleanupBlockedReason
 	result, seen := finalizer.writeStrm(selected, owners, protectReason != "")
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	cleanupEnabled := task.ScanMode == domain.StrmScanModeIncrementalUpdate || task.ScanMode == domain.StrmScanModeFullSync
 	var plan scanCleanupPlan
 	if cleanupEnabled && protectReason == "" {
@@ -369,6 +379,11 @@ func finalizeScan(
 	if protectReason != "" {
 		result.Protected = true
 		result.ProtectReason = protectReason
+		if deps.recordChange != nil {
+			for path := range plan.stale {
+				deps.recordChange.add(domain.StrmRunProtected, "strm", path, "")
+			}
+		}
 		log.Warn("strm 扫描安全保护阻止清理", "task_id", task.ID, "task_name", task.Name, "reason", protectReason)
 	} else if err := finalizer.syncAndCleanup(&result, harvest, cleanupEnabled, plan); err != nil {
 		return result, err
@@ -382,7 +397,6 @@ func finalizeScan(
 		"removed", result.RemovedCount,
 		"failures", failures.Len(),
 	)
-	result.Failures = failures.Items()
 	return result, nil
 }
 
@@ -585,9 +599,11 @@ func listDirWithNotFoundRetry(ctx context.Context, task *domain.StrmTask, deps S
 	}
 	if err != nil {
 		if looksLikeNotFound(err) {
-			if deps.Failures != nil {
-				deps.Failures.Add(ScanFailureStrm, dirRelPath(relDirs), err.Error())
+			path := dirRelPath(relDirs)
+			if path == "" {
+				path = "."
 			}
+			deps.Failures.Add(ScanFailureStrm, path, "远端目录不可访问，已跳过："+err.Error())
 			return nil, true, nil
 		}
 		return nil, false, err
@@ -893,18 +909,19 @@ func isMetadataExtension(name string, metaExts map[string]struct{}) bool {
 
 var strmImageSidecarSuffixes = []string{"", "-poster", "-thumb", "-fanart", "-backdrop", "-banner", "-landscape", "-clearlogo", "-clearart", "-logo", "-discart", "-keyart"}
 
-func removeStaleStrmAndSameStemSidecars(root *os.Root, strmPath string) error {
+func removeStaleStrmAndSameStemSidecars(root *os.Root, strmPath string, record scanChangeRecorder) (bool, error) {
 	if err := root.Remove(strmPath); err != nil {
-		return err
+		return false, err
 	}
+	record.add(domain.StrmRunRemoved, "strm", strmPath, "本次扫描范围内没有对应源文件")
 	base := filepath.Base(strmPath)
 	ext := filepath.Ext(base)
 	if ext == "" {
-		return nil
+		return true, nil
 	}
 	stem := base[:len(base)-len(ext)]
 	if stem == "" {
-		return nil
+		return true, nil
 	}
 	dir := filepath.Dir(strmPath)
 	names := []string{stem + ".nfo", stem + ScrapePendingMarkerName, stem + ScrapeCompleteMarkerName}
@@ -915,7 +932,7 @@ func removeStaleStrmAndSameStemSidecars(root *os.Root, strmPath string) error {
 	}
 	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(dir))
 	if err != nil {
-		return err
+		return true, err
 	}
 	wanted := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -946,12 +963,14 @@ func removeStaleStrmAndSameStemSidecars(root *os.Root, strmPath string) error {
 			continue
 		}
 		p := filepath.Join(dir, name)
-		if err := root.Remove(p); err != nil && !os.IsNotExist(err) {
-			return err
+		if err := root.Remove(p); err == nil {
+			record.add(domain.StrmRunRemoved, "metadata", p, "随同名 STRM 清理")
+		} else if !os.IsNotExist(err) {
+			return true, err
 		}
 	}
 
-	return nil
+	return true, nil
 }
 
 var seasonPosterName = regexp.MustCompile(`^season(?:[0-9]+|-specials)-poster$`)

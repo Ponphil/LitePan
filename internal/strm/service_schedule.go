@@ -31,6 +31,11 @@ type queuedRun struct {
 	order     uint64
 }
 
+type pendingScan struct {
+	mode   string
+	source domain.StrmRunSource
+}
+
 // 已到期的任务保留排队顺序，完成后再次到期只能排到队尾。
 func (s *Service) enqueueRunLocked(task *domain.StrmTask) {
 	if s.running[task.ID] {
@@ -107,11 +112,13 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 	if task.AccountID > 0 {
 		s.runningAccounts[task.AccountID] = struct{}{}
 	}
-	parent := s.appCtx
-	runMode := s.pendingRun[task.ID]
-	if runMode == "" {
-		runMode = domain.StrmRunModeAuto
+	runCtx, cancel := taskRunContext(s.appCtx)
+	s.taskCancels[task.ID] = cancel
+	request, pending := s.pendingRun[task.ID]
+	if !pending {
+		request = pendingScan{mode: domain.StrmRunModeAuto, source: domain.StrmRunScheduled}
 	}
+	runMode := request.mode
 	s.mu.Unlock()
 	s.log.Info("strm 任务开始执行",
 		"task_id", task.ID,
@@ -128,15 +135,11 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 			s.clearTaskRunState(task.ID, task.AccountID)
 			s.mu.Unlock()
 		}()
-		runCtx, cancel := taskRunContext(parent)
 		defer cancel()
-		s.mu.Lock()
-		s.taskCancels[task.ID] = cancel
-		s.mu.Unlock()
-		ctx := runCtx
-		ctx = driver.WithExtraAPIDelay(ctx, task.ApiInterval)
+		ctx := driver.WithExtraAPIDelay(runCtx, task.ApiInterval)
 		reportProgress := s.beginLiveScan(task.ID)
 		defer s.endLiveScan(task.ID)
+		audit := s.beginScanAudit(task, request)
 
 		_ = s.updateScanPersist(task.ID, domain.StrmScanPatch{
 			Status:       domain.StrmStatusRunning,
@@ -145,6 +148,7 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 		})
 		token, err := s.ensureToken(ctx)
 		if err != nil {
+			audit.finish(ScanResult{}, err)
 			s.log.Error("STRM 任务令牌准备失败",
 				"task_id", task.ID,
 				"task_name", task.Name,
@@ -179,7 +183,9 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 			Settings:       s.scanSettings(),
 			Log:            s.log,
 			OnProgress:     reportProgress,
+			recordChange:   audit.record,
 		}, runMode)
+		audit.finish(result, err)
 		patch := scanPatchAfterRun(err, result)
 		patch.LastScan = time.Now()
 		if err != nil && !errors.Is(err, context.Canceled) {

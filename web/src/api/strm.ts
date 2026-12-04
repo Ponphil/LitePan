@@ -122,6 +122,43 @@ export const CONFLICT_POLICIES = [
 
 export type StrmRunMode = "auto" | "full" | "branch";
 
+export type StrmRunAction = "created" | "updated" | "removed" | "uploaded" | "failed" | "protected";
+
+export interface StrmRun {
+  id: number;
+  source: "scheduled" | "manual" | "automation";
+  mode: "full" | "branch";
+  scan_mode: string;
+  status: string;
+  started_at: string;
+  finished_at?: string;
+  reason?: string;
+  scanned: number;
+}
+
+export interface StrmRunEntry {
+  id: number;
+  action: StrmRunAction;
+  kind: "strm" | "metadata" | "directory";
+  path: string;
+  previous_path?: string;
+  reason?: string;
+}
+
+export interface StrmRunPage {
+  counts: Partial<Record<StrmRunAction, number>>;
+  items: StrmRunEntry[];
+  next_after?: number;
+}
+
+export function fetchStrmRuns(taskId: number) {
+  return http.get<StrmRun[]>(`/admin/strm/tasks/${taskId}/runs`);
+}
+
+export function fetchStrmRunEntries(taskId: number, runId: number, action: StrmRunAction | "", after: number) {
+  return http.get<StrmRunPage>(`/admin/strm/tasks/${taskId}/runs/${runId}/entries`, { action, after });
+}
+
 export function fetchStrmTasks() {
   return http.get<StrmTask[]>("/admin/strm/tasks");
 }

@@ -144,7 +144,7 @@ func TestAlignISOMetadataInSubdirectory(t *testing.T) {
 			if err := os.WriteFile(oldPath, []byte("本地字幕"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			migrated, err := migrateLegacyMetadata(root, got[0])
+			migrated, err := migrateLegacyMetadata(root, got[0], nil)
 			if err != nil || !migrated {
 				t.Fatalf("本地旧名迁移失败：%v，%v", migrated, err)
 			}
@@ -187,7 +187,7 @@ func TestMetadataSyncerMigratesAlignedISOFileWithoutDownload(t *testing.T) {
 	}
 
 	item := metadataItem{relPath: "影音库/电影/电影.iso.nfo", legacyRelPath: legacyRelPath}
-	migrated, err := migrateLegacyMetadata(root, item)
+	migrated, err := migrateLegacyMetadata(root, item, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

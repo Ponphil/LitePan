@@ -9,6 +9,8 @@ import (
 )
 
 const readNotificationsKeyPrefix = "read_notifications:"
+const strmRunHistoryKeyPrefix = "strm_run_history:"
+const finishedStrmRun = "status <> 'running' AND finished_at <> ''"
 
 // DatabaseGarbage 是可由垃圾清理工具安全识别的数据库残留。
 type DatabaseGarbage struct {
@@ -85,6 +87,22 @@ func (db *DB) ScanGarbage(ctx context.Context) ([]DatabaseGarbage, error) {
 		})
 	}
 
+	var runCount int64
+	var runIDs string
+	if err := db.read.QueryRowContext(ctx,
+		`SELECT COUNT(*), json_group_array(id ORDER BY id) FROM strm_runs WHERE `+finishedStrmRun,
+	).Scan(&runCount, &runIDs); err != nil {
+		return nil, fmt.Errorf("scan STRM run history: %w", err)
+	}
+	if runCount > 0 {
+		items = append(items, DatabaseGarbage{
+			Key:   strmRunHistoryKeyPrefix + runIDs,
+			Name:  "STRM 同步账单",
+			Count: runCount,
+			Kind:  "strm_run_history",
+		})
+	}
+
 	var tables []string
 	var rows int64
 	for _, table := range deprecatedTables {
@@ -124,6 +142,15 @@ func (db *DB) CleanupGarbage(ctx context.Context, key string) (int64, error) {
 			`DELETE FROM notifications WHERE is_read=1 AND ref_id=0 AND id<=?`, maxID)
 		if err != nil {
 			return 0, fmt.Errorf("cleanup read notifications: %w", err)
+		}
+		return res.RowsAffected()
+	}
+	if ids, ok := strings.CutPrefix(key, strmRunHistoryKeyPrefix); ok {
+		// 清单使用扫描时的已结束账单 ID，扫描后才结束的旧任务也不会被纳入。
+		res, err := db.write.ExecContext(ctx,
+			`DELETE FROM strm_runs WHERE `+finishedStrmRun+` AND id IN (SELECT value FROM json_each(?) WHERE type = 'integer')`, ids)
+		if err != nil {
+			return 0, fmt.Errorf("cleanup STRM run history: %w", err)
 		}
 		return res.RowsAffected()
 	}

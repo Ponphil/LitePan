@@ -25,14 +25,14 @@ export function useStrmScanPlan(tasks: Ref<StrmTask[]>): {
 } {
   const scanningCount = computed(() => tasks.value.filter((task) => isStrmTaskScanning(task)).length);
 
-  // 成功率分母只算已出结果的任务（ok / failed）；protected 与 stopped 不计入。
+  // 部分失败计入分母，保护跳过和主动停止不计入。
   const scanSuccessRate = computed<number | null>(() => {
     let ok = 0;
     let failed = 0;
     for (const task of tasks.value) {
       const status = (task.last_scan_status || "").trim().toLowerCase();
       if (status === "ok" || status === "success") ok += 1;
-      else if (status === "failed" || status === "error") failed += 1;
+      else if (status === "failed" || status === "error" || status === "partial") failed += 1;
     }
     if (ok + failed === 0) return null;
     return (ok / (ok + failed)) * 100;

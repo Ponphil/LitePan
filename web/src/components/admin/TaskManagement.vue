@@ -60,6 +60,7 @@ import AdminStatusPill from "@/components/admin/AdminStatusPill.vue";
 import type { AdminRunStatusVariant } from "@/components/admin/adminRunStatus";
 import AdminTableActionBtn from "@/components/admin/AdminTableActionBtn.vue";
 import AdminRowActions from "@/components/admin/AdminRowActions.vue";
+import StrmRunHistoryDialog from "@/components/admin/StrmRunHistoryDialog.vue";
 import SectionTabBar from "@/components/admin/SectionTabBar.vue";
 import BandMenuButton from "@/components/admin/band/BandMenuButton.vue";
 import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
@@ -135,6 +136,18 @@ const accountsStore = useAccountsStore();
 const { accounts } = storeToRefs(accountsStore);
 
 const tasks = ref<StrmTask[]>([]);
+const historyOpen = ref(false);
+const historyTasks = computed(() => tasks.value.flatMap((task) => {
+  if (!task.id) return [];
+  const scanning = isStrmTaskScanning(task);
+  return [{
+    value: task.id,
+    label: task.name,
+    lastScan: task.last_scan,
+    lastSummary: scanning ? "" : lastScanSummary(task),
+    scanning,
+  }];
+}));
 const refreshing = ref(false);
 const strmListReady = ref(false);
 const strmTaskList = ref<HTMLElement | null>(null);
@@ -523,6 +536,7 @@ function formatLastScan(value?: string): string {
 function scanStatusVariant(task: StrmTask): AdminRunStatusVariant {
   if (isStrmTaskScanning(task)) return "running";
   if (task.last_scan_status === "ok" || task.last_scan_status === "success") return "success";
+  if (task.last_scan_status === "partial") return "warning";
   if (task.last_scan_status === "failed" || task.last_scan_status === "error" || task.last_scan_status === "protected") return "error";
   return "pending";
 }
@@ -564,7 +578,9 @@ function lastScanSummary(task: StrmTask): string {
   if (task.last_scan_status === "protected") {
     return task.error_message?.trim() || "安全保护阻止清理";
   }
+  if (task.last_scan_status === "stopped") return "执行已停止";
   const parts: string[] = [];
+  if (task.last_scan_status === "partial") parts.push(task.error_message?.trim() || "部分失败");
   const created = Number(task.generated_count || 0);
   const updated = Number(task.updated_count || 0);
   const deleted = Number(task.removed_count || 0);
@@ -880,7 +896,7 @@ async function handleDelete(task: StrmTask) {
   const taskID = task.id;
   const result = await showConfirm({
     title: "删除 STRM 任务",
-    message: `确定删除任务「${task.name}」吗？`,
+    message: `确定删除任务「${task.name}」及其同步账单吗？`,
     hint: "如需同时删除本地 STRM 文件，请勾选下方选项。",
     checkboxLabel: "同时删除本地 STRM 文件",
     icon: "trash",
@@ -1160,7 +1176,12 @@ watch(activeTab, (tab) => {
             <tr>
               <th>任务</th>
               <th class="strm-task-table__path-col">目录</th>
-              <th>最后扫描</th>
+              <th>
+                <div class="strm-scan-heading">
+                  <span>最后扫描</span>
+                  <AdminTableActionBtn icon="log" title="查看同步账单" @click="historyOpen = true" />
+                </div>
+              </th>
               <th class="strm-task-table__actions">操作</th>
             </tr>
           </thead>
@@ -1260,6 +1281,12 @@ watch(activeTab, (tab) => {
         </table>
       </div>
     </div>
+
+    <StrmRunHistoryDialog
+      v-if="historyOpen"
+      :tasks="historyTasks"
+      @close="historyOpen = false"
+    />
 
     <div v-if="tabsVisited[ORGANIZE_TAB]" v-show="activeTab === ORGANIZE_TAB">
       <div class="organize-task-panel">
@@ -1616,6 +1643,18 @@ watch(activeTab, (tab) => {
 
 .strm-task-table {
   table-layout: fixed;
+}
+
+.strm-scan-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.strm-scan-heading :deep(.admin-table__action-btn) {
+  width: 28px;
+  height: 28px;
 }
 
 .strm-task-row {

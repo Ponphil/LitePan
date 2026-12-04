@@ -123,6 +123,9 @@ func (s *Service) Scan(ctx context.Context) (Report, error) {
 				case "notification":
 					kind = kindNotifications
 					reason = fmt.Sprintf("已经查看过的历史通知，共 %d 条；未读及待处理关联通知不会清理", entry.Count)
+				case kindStrmRunHistory:
+					kind, risk, selected = kindStrmRunHistory, RiskReview, false
+					reason = fmt.Sprintf("清除扫描时已结束的 %d 份账单及明细，保留执行中的账单和扫描后生成的记录", entry.Count)
 				}
 				items = append(items, planItem{
 					Item: Item{
@@ -173,7 +176,7 @@ func buildReport(scanID string, plan scanPlan) Report {
 		{Key: CategoryTemp, Label: "临时文件", Description: "上传、离线下载及备份恢复遗留的本地临时数据"},
 		{Key: CategoryLogs, Label: "历史日志", Description: "保留今天，清理今天之前的按日日志"},
 		{Key: CategoryCache, Label: "缓存数据", Description: "元数据缓存和 FUSE 本地读缓存，清理后会按需重建"},
-		{Key: CategoryDatabase, Label: "数据库整理", Description: "清理无主记录、已废弃表，并可压缩 SQLite 空闲页"},
+		{Key: CategoryDatabase, Label: "数据库整理", Description: "清理无主记录、历史记录和废弃表，也可压缩 SQLite 空闲页"},
 	}
 	byKey := make(map[string]*Group, len(defs))
 	for i := range defs {

@@ -3,6 +3,7 @@ package strm
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"litepan/internal/domain"
 )
@@ -67,6 +68,9 @@ func scanPatchAfterRun(err error, result ScanResult) domain.StrmScanPatch {
 		if result.Protected {
 			patch.LastScanStatus = "protected"
 			patch.ErrorMessage = result.ProtectReason
+		} else if len(result.Failures) > 0 {
+			patch.LastScanStatus = "partial"
+			patch.ErrorMessage = fmt.Sprintf("%d 项未成功处理", len(result.Failures))
 		}
 		return patch
 	}

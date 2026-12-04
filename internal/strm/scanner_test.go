@@ -564,15 +564,20 @@ func TestScanTaskCleansScrapedArtworkWithRemovedShow(t *testing.T) {
 				ID: 1, AccountID: 1, ParentID: "lib", Path: "/库", Recursive: true,
 				ScanMode: domain.StrmScanModeFullSync, Extensions: "mkv", OutputFolder: "任务",
 			}
+			recorded := make(map[string]domain.StrmRunEntry)
 			res, err := ScanTask(t.Context(), task, ScanDeps{
 				Files:    file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil),
 				DirCache: newMemDirCache(), StrmDir: root, Token: scannerTestToken,
-				Settings: ScanSettings{Tool115TreeEnabled: tc.enhanced},
+				Settings:     ScanSettings{Tool115TreeEnabled: tc.enhanced},
+				recordChange: func(entry domain.StrmRunEntry) { recorded[entry.Path] = entry },
 			}, domain.StrmRunModeAuto)
 			if err != nil || res.Protected != tc.incomplete {
 				t.Fatalf("扫描结果=%+v，错误=%v", res, err)
 			}
 			if tc.incomplete {
+				if len(recorded) != 1 || recorded["任务/保留影片.strm"].Action != domain.StrmRunCreated {
+					t.Fatalf("清单不完整时仅应记录实际生成的文件：%+v", recorded)
+				}
 				for path := range paths {
 					if _, err := os.Stat(path); err != nil {
 						t.Fatalf("保护状态应保留 %s：%v", path, err)
@@ -582,6 +587,10 @@ func TestScanTaskCleansScrapedArtworkWithRemovedShow(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Dir(episode)); !os.IsNotExist(err) || res.RemovedCount != 1 {
 				t.Fatalf("旧季目录应清除，扫描结果=%+v，检查=%v", res, err)
+			}
+			if recorded["任务/电视剧/旧剧/Season 01/旧剧 S01E01.strm"].Kind != "strm" ||
+				recorded["任务/电视剧/旧剧/Season 01/旧剧 S01E01-thumb.jpg"].Kind != "metadata" {
+				t.Fatalf("应分别记录已清理的 STRM 和元数据：%+v", recorded)
 			}
 			if tc.keepSeason || tc.keepForeignSTRM {
 				if _, err := os.Stat(filepath.Join(show, "poster.jpg")); err != nil {
@@ -1011,7 +1020,16 @@ func TestScanTaskProtectsLargeEmptyCleanup(t *testing.T) {
 		Extensions:   "mkv",
 		OutputFolder: "任务",
 	}
-	result, err := ScanTask(context.Background(), task, ScanDeps{Files: files, StrmDir: root, Token: scannerTestToken}, domain.StrmRunModeAuto)
+	var protected int
+	result, err := ScanTask(context.Background(), task, ScanDeps{
+		Files: files, StrmDir: root, Token: scannerTestToken,
+		recordChange: func(entry domain.StrmRunEntry) {
+			if entry.Action != domain.StrmRunProtected || entry.Kind != "strm" {
+				t.Errorf("保护时不能记为实际操作：%+v", entry)
+			}
+			protected++
+		},
+	}, domain.StrmRunModeAuto)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1020,6 +1038,9 @@ func TestScanTaskProtectsLargeEmptyCleanup(t *testing.T) {
 	}
 	if result.RemovedCount != 0 {
 		t.Fatalf("保护时应零删除，实际 %d", result.RemovedCount)
+	}
+	if protected != strmDeleteThreshold+1 {
+		t.Fatalf("保护清单应包含所有候选，实际 %d", protected)
 	}
 	if _, err := os.Stat(filepath.Join(outDir, "f0000.strm")); err != nil {
 		t.Fatalf("保护时本地 STRM 应保留：%v", err)
@@ -1311,7 +1332,7 @@ func applyTestCleanup(t *testing.T, root, folder string, scopes []cleanupScope, 
 	if err != nil {
 		return 0, err
 	}
-	return plan.apply(t.Context())
+	return plan.apply(t.Context(), nil)
 }
 
 func TestFullSyncRepairsOwnedSTRMAfterKeyRotation(t *testing.T) {

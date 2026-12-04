@@ -181,7 +181,7 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 		out.MetadataDeleted = syncResult.Deleted
 	}
 
-	out.Deleted, err = plan.apply(ctx)
+	out.Deleted, err = plan.apply(ctx, nil)
 	return out, err
 }
 

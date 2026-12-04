@@ -321,7 +321,7 @@ func (s *Service) runStrm(ctx context.Context, params strmScanParams) map[string
 		return map[string]any{"status": "failed", "success": false, "message": err.Error()}
 	}
 	startedAt := time.Now()
-	if _, err := s.strm.RunTaskNow(ctx, taskID, params.runMode); err != nil {
+	if _, err := s.strm.RunTaskNow(ctx, taskID, params.runMode, domain.StrmRunAutomation); err != nil {
 		return map[string]any{"status": "failed", "success": false, "message": err.Error()}
 	}
 	for s.strm.IsTaskRunning(taskID) {

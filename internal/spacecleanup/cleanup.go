@@ -118,7 +118,7 @@ func (s *Service) cleanupOne(ctx context.Context, item planItem) CleanupItemResu
 		result, err = s.cleanupFuseCache(ctx, item)
 	case kindCoverSession:
 		result, err = s.cleanupCoverSession(item)
-	case kindDatabaseRows, kindNotifications, kindDatabaseTables:
+	case kindDatabaseRows, kindNotifications, kindDatabaseTables, kindStrmRunHistory:
 		result, err = s.cleanupDatabaseGarbage(ctx, item)
 	case kindDatabase:
 		result, err = s.cleanupDatabase(ctx, item)
@@ -154,6 +154,8 @@ func (s *Service) cleanupDatabaseGarbage(ctx context.Context, item planItem) (Cl
 		result.Message = fmt.Sprintf("已移除 %d 张废弃表", count)
 	case kindNotifications:
 		result.Message = fmt.Sprintf("已清理 %d 条历史已读通知", count)
+	case kindStrmRunHistory:
+		result.Message = fmt.Sprintf("已清理 %d 份 STRM 同步账单及其明细", count)
 	default:
 		result.Message = fmt.Sprintf("已清理 %d 条无主记录", count)
 	}

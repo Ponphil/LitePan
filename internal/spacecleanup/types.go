@@ -34,6 +34,7 @@ const (
 	kindCoverSession   = "cover_session"
 	kindDatabaseRows   = "database_rows"
 	kindNotifications  = "read_notifications"
+	kindStrmRunHistory = "strm_run_history"
 	kindDatabaseTables = "database_tables"
 	kindDatabase       = "database"
 )

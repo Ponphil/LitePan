@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"litepan/internal/domain"
 	"litepan/internal/playback"
 )
 
@@ -31,11 +32,12 @@ type metadataResolver interface {
 }
 
 type metadataSyncer struct {
-	playback   metadataResolver
-	failures   *FailureCollector
-	client     *http.Client
-	onProgress ScanProgressReporter
-	resolveMu  sync.Mutex
+	playback     metadataResolver
+	failures     *FailureCollector
+	client       *http.Client
+	onProgress   ScanProgressReporter
+	recordChange scanChangeRecorder
+	resolveMu    sync.Mutex
 }
 
 type metadataItem struct {
@@ -96,7 +98,7 @@ func (m *metadataSyncer) syncFiles(ctx context.Context, accountID int64, root st
 		if err := ctx.Err(); err != nil {
 			return createdCount(), err
 		}
-		migrated, err := migrateLegacyMetadata(root, item)
+		migrated, err := migrateLegacyMetadata(root, item, m.recordChange)
 		if err != nil {
 			m.recordFailure(item.relPath, err.Error())
 			finish(item, false)
@@ -144,6 +146,9 @@ func (m *metadataSyncer) syncFiles(ctx context.Context, accountID int64, root st
 						m.recordFailure(item.relPath, writeErr.Error())
 						finish(item, false)
 						continue
+					}
+					if written {
+						m.recordChange.add(domain.StrmRunCreated, "metadata", item.relPath, "从网盘同步")
 					}
 					finish(item, written)
 				}
@@ -198,7 +203,7 @@ func pendingMetadataItems(root string, items []metadataItem, failures *FailureCo
 	return out
 }
 
-func migrateLegacyMetadata(root string, item metadataItem) (bool, error) {
+func migrateLegacyMetadata(root string, item metadataItem, record scanChangeRecorder) (bool, error) {
 	if item.legacyRelPath == "" {
 		return false, nil
 	}
@@ -220,7 +225,14 @@ func migrateLegacyMetadata(root string, item metadataItem) (bool, error) {
 		return false, err
 	}
 	if err := os.Remove(legacy); err != nil {
+		record.add(domain.StrmRunCreated, "metadata", item.relPath, "已创建新文件，旧文件未能移除")
 		return false, err
+	}
+	if record != nil {
+		record(domain.StrmRunEntry{
+			Action: domain.StrmRunUpdated, Kind: "metadata", Path: filepath.ToSlash(item.relPath),
+			PreviousPath: filepath.ToSlash(item.legacyRelPath), Reason: "迁移 ISO 元数据文件名",
+		})
 	}
 	return true, nil
 }
