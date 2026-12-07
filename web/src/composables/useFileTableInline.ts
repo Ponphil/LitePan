@@ -124,7 +124,7 @@ export function useFileTableInline(options: {
     contextMenu.value.file = null;
   }
 
-  function openContextMenu(event: MouseEvent, file: FileItem) {
+  function openContextMenuAt(x: number, y: number, file: FileItem) {
     if (!options.isAdmin.value || renameSaving.value || deleteSaving.value) return;
     if (isInlineRenaming(file)) return;
 
@@ -135,10 +135,14 @@ export function useFileTableInline(options: {
     const menuHeight = items.length * 38 + 14;
     contextMenu.value = {
       open: true,
-      x: Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8)),
+      x: Math.max(8, Math.min(x, window.innerWidth - menuWidth - 8)),
+      y: Math.max(8, Math.min(y, window.innerHeight - menuHeight - 8)),
       file,
     };
+  }
+
+  function openContextMenu(event: MouseEvent, file: FileItem) {
+    openContextMenuAt(event.clientX, event.clientY, file);
   }
 
   function contextMenuItemsFor(file: FileItem): ContextMenuItem[] {
@@ -346,6 +350,7 @@ export function useFileTableInline(options: {
     getRowOperation,
     getRowOperationText,
     openContextMenu,
+    openContextMenuAt,
     cancelInlineRename,
     submitInlineRename,
     cancelInlineCreateFolder,

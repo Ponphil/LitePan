@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import SvgIcon from "@/components/icons/SvgIcon.vue";
 import { useHomeFooterStatus } from "@/composables/useHomeFooterStatus";
 import { usePerformancePanel } from "@/composables/usePerformancePanel";
@@ -14,6 +14,13 @@ import {
 // 简约首页：footer 只留版本号 + 性能 + 传输任务（状态由 FileBrowser 经 useHomeFooterStatus 推送）。
 const COMPACT_HOME_KEY = "litepan:index:compact-home-enabled";
 const compactHome = ref(false);
+const mobileQuery = window.matchMedia("(max-width: 768px)");
+const isMobile = ref(mobileQuery.matches);
+const effectiveCompactHome = computed(() => isMobile.value || compactHome.value);
+
+function syncMobileLayout(event: MediaQueryListEvent) {
+  isMobile.value = event.matches;
+}
 
 function syncCompactHome() {
   compactHome.value = localStorage.getItem(COMPACT_HOME_KEY) === "1";
@@ -22,9 +29,11 @@ function syncCompactHome() {
 onMounted(() => {
   syncCompactHome();
   window.addEventListener("storage", syncCompactHome);
+  mobileQuery.addEventListener("change", syncMobileLayout);
 });
 onUnmounted(() => {
   window.removeEventListener("storage", syncCompactHome);
+  mobileQuery.removeEventListener("change", syncMobileLayout);
 });
 
 const { status, openTaskPanel } = useHomeFooterStatus();
@@ -59,7 +68,7 @@ const badges = [
 <template>
   <footer class="footer">
     <div class="container footer__inner">
-      <template v-if="!compactHome">
+      <template v-if="!effectiveCompactHome">
         <template v-for="(item, index) in badges" :key="item.key">
           <span v-if="index > 0" class="footer__sep" aria-hidden="true">|</span>
           <a

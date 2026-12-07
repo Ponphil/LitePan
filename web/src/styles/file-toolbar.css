@@ -348,6 +348,15 @@
     grid-row: 1;
   }
 
+  .file-toolbar--compact.file-toolbar--no-navigation {
+    grid-template-rows: 40px;
+  }
+
+  .file-toolbar--compact.file-toolbar--no-navigation .file-toolbar__left,
+  .file-toolbar--compact.file-toolbar--no-navigation .file-toolbar__right {
+    grid-row: 1;
+  }
+
   .file-toolbar--compact .file-toolbar__left {
     grid-column: 1;
     grid-row: 2;

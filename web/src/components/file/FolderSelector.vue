@@ -1511,12 +1511,13 @@ watch(
   }
   .folder-table-header,
   .folder-table-row {
-    grid-template-columns: minmax(0, 1fr) 82px;
+    /* 紧凑时间仍需要约 82px 文本宽度，再加 18px 排序/对齐补偿。 */
+    grid-template-columns: minmax(0, 1fr) 100px;
     column-gap: 6px;
   }
   .folder-selector__list.folder-selector__table--multi .folder-table-header,
   .folder-selector__list.folder-selector__table--multi .folder-table-row {
-    grid-template-columns: 36px minmax(0, 1fr) 82px;
+    grid-template-columns: 36px minmax(0, 1fr) 100px;
     column-gap: 6px;
   }
   .folder-table-heading-label--full,

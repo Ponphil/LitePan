@@ -134,7 +134,20 @@
   right: 0;
 }
 
+.menu-panel--floating,
+.menu-panel--floating * {
+  /* 长按菜单会出现在手指下方，避免系统继续做文字选择/放大镜。 */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .menu-panel--floating {
   position: fixed;
   z-index: var(--z-dropdown);
+}
+
+.menu-panel--floating ::selection {
+  background: transparent;
+  color: inherit;
 }

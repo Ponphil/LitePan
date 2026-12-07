@@ -111,6 +111,10 @@
   min-width: 300px;
 }
 
+.file-list .file-time-compact {
+  display: none;
+}
+
 .file-list .size-col {
   width: 120px;
   min-width: 120px;
@@ -194,7 +198,10 @@
 
 @media (max-width: 768px) {
   .file-list .file-table {
+    width: 100%;
     min-width: 0;
+    /* 固定布局：长文件名不能反过来撑宽名称列，否则时间列会被挤出视口。 */
+    table-layout: fixed;
   }
 
   .file-list .file-table th,
@@ -202,13 +209,29 @@
     padding: 8px 10px;
   }
 
-  .file-list .size-col,
-  .file-list .time-col {
+  .file-list .size-col {
     display: none;
+  }
+
+  /* 小屏保留独立时间列，便于直接点表头按时间排序。 */
+  .file-list .time-col {
+    display: table-cell;
+    width: 104px;
+    min-width: 104px;
+    padding-inline: 8px;
   }
 
   .file-list .name-col {
     min-width: 0;
+    overflow: hidden;
+  }
+
+  .file-list .file-time-full {
+    display: none;
+  }
+
+  .file-list .file-time-compact {
+    display: inline;
   }
 
   .file-list .checkbox-col {

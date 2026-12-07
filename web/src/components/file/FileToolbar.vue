@@ -34,6 +34,8 @@ const props = defineProps<{
   favoritesOpen?: boolean;
   offlineDownloadSupported?: boolean;
   compactHome?: boolean;
+  // 小屏悬浮账号模式由独立返回条承担导航，隐藏简约工具栏的导航行。
+  hideNavigation?: boolean;
 }>();
 
 const createItems = computed<DropdownMenuItem[]>(() => {
@@ -57,8 +59,14 @@ function onCreateSelect(key: string) {
 </script>
 
 <template>
-  <div class="file-toolbar" :class="{ 'file-toolbar--compact': compactHome }">
-    <div v-if="compactHome" class="file-toolbar__navigation">
+  <div
+    class="file-toolbar"
+    :class="{
+      'file-toolbar--compact': compactHome,
+      'file-toolbar--no-navigation': compactHome && hideNavigation,
+    }"
+  >
+    <div v-if="compactHome && !hideNavigation" class="file-toolbar__navigation">
       <slot name="navigation" :performance-expanded="performanceExpanded" />
     </div>
     <div class="file-toolbar__left">

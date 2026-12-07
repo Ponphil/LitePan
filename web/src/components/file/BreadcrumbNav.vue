@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import type { Crumb } from "@/stores/browser";
 
 // compact：窄对话框专用，深度>3 时收缩为根+…+末两级。
 // maxVisible：可选，覆盖折叠阈值（简约首页导航用，空间被账号下拉占用时单独限定）。
-const props = defineProps<{ items: Crumb[]; compact?: boolean; maxVisible?: number }>();
+const props = defineProps<{ items: Crumb[]; compact?: boolean; maxVisible?: number; adaptive?: boolean }>();
 const emit = defineEmits<{ navigate: [index: number] }>();
 
 function collapseThreshold(width: number) {
@@ -16,6 +16,29 @@ function collapseThreshold(width: number) {
 }
 
 const screenThreshold = ref(collapseThreshold(window.innerWidth));
+const measureRef = ref<HTMLElement | null>(null);
+const collapsed = ref(false);
+const menuOpen = ref(false);
+const rootRef = ref<HTMLElement | null>(null);
+
+function toggleMenu() {
+  if (!collapsed.value) return;
+  menuOpen.value = !menuOpen.value;
+}
+
+function closeMenu() {
+  menuOpen.value = false;
+}
+
+function onDocumentPointerDown(event: PointerEvent) {
+  if (!menuOpen.value) return;
+  if (rootRef.value?.contains(event.target as Node)) return;
+  closeMenu();
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape") closeMenu();
+}
 
 const maxItems = computed(() => {
   const count = props.items.length;
@@ -23,11 +46,31 @@ const maxItems = computed(() => {
   return count <= threshold ? count : threshold + 1;
 });
 
-const collapsed = computed(() => {
+const fallbackCollapsed = computed(() => {
   if (props.compact) return props.items.length > 3;
   const threshold = props.maxVisible ?? maxItems.value;
   return props.items.length > threshold;
 });
+
+function updateCollapsed() {
+  if (!props.adaptive) {
+    collapsed.value = fallbackCollapsed.value;
+    return;
+  }
+  const nav = rootRef.value;
+  const measure = measureRef.value;
+  if (!nav || !measure) return;
+  // 按真实可用宽度判断；未溢出时保留完整路径。
+  collapsed.value = measure.getBoundingClientRect().width > nav.clientWidth - 2;
+}
+
+function onResize() {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    screenThreshold.value = collapseThreshold(window.innerWidth);
+    void nextTick(updateCollapsed);
+  }, 100);
+}
 
 const tailCount = computed(() =>
   props.compact ? 2 : (props.maxVisible ?? maxItems.value) - 2,
@@ -57,23 +100,42 @@ function go(index: number) {
 }
 
 let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+let resizeObserver: ResizeObserver | null = null;
 
-function onResize() {
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => {
-    screenThreshold.value = collapseThreshold(window.innerWidth);
-  }, 100);
-}
+// items 变化、字体布局变化后重新测量；不依赖固定层级阈值。
+watch(
+  () => [props.items, props.maxVisible, props.adaptive] as const,
+  () => void nextTick(updateCollapsed),
+  { deep: true, immediate: true },
+);
 
-onMounted(() => window.addEventListener("resize", onResize));
+onMounted(() => {
+  window.addEventListener("resize", onResize);
+  void nextTick(updateCollapsed);
+  document.addEventListener("pointerdown", onDocumentPointerDown);
+  document.addEventListener("keydown", onKeydown);
+  if (typeof ResizeObserver !== "undefined" && rootRef.value) {
+    resizeObserver = new ResizeObserver(() => void nextTick(updateCollapsed));
+    resizeObserver.observe(rootRef.value);
+  }
+});
 onUnmounted(() => {
   window.removeEventListener("resize", onResize);
+  document.removeEventListener("pointerdown", onDocumentPointerDown);
+  document.removeEventListener("keydown", onKeydown);
+  resizeObserver?.disconnect();
+  resizeObserver = null;
   clearTimeout(resizeTimer);
 });
 </script>
 
 <template>
-  <nav class="breadcrumb">
+  <nav ref="rootRef" class="breadcrumb" :data-adaptive="adaptive || undefined">
+    <div v-if="adaptive" ref="measureRef" class="breadcrumb__measure" aria-hidden="true">
+      <span v-for="item in items" :key="`measure-${item.id}`" class="breadcrumb-item breadcrumb__measure-item">
+        <span class="breadcrumb-item-label">{{ item.name }}</span>
+      </span>
+    </div>
     <template v-if="!collapsed">
       <span
         v-for="(item, index) in items"
@@ -92,15 +154,27 @@ onUnmounted(() => {
         <span class="breadcrumb-item-label">{{ items[0].name }}</span>
       </span>
 
-      <span class="breadcrumb-ellipsis-dropdown">
-        <span class="breadcrumb-ellipsis">...</span>
+      <span
+        class="breadcrumb-ellipsis-dropdown"
+        :class="{ 'is-open': menuOpen }"
+      >
+        <span
+          class="breadcrumb-ellipsis"
+          role="button"
+          tabindex="0"
+          aria-haspopup="menu"
+          :aria-expanded="menuOpen"
+          @click.stop="toggleMenu"
+          @keydown.enter.prevent="toggleMenu"
+          @keydown.space.prevent="toggleMenu"
+        >...</span>
         <div class="breadcrumb-dropdown">
           <div
             v-for="node in hiddenItems"
             :key="node.crumb.id"
             class="breadcrumb-dropdown-item"
             :title="node.crumb.name"
-            @click="go(node.index)"
+            @click="go(node.index); closeMenu()"
           >
             <span class="breadcrumb-dropdown-item-label">{{ node.crumb.name }}</span>
           </div>
@@ -123,6 +197,7 @@ onUnmounted(() => {
 
 <style scoped>
 .breadcrumb {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -132,6 +207,24 @@ onUnmounted(() => {
   min-width: 0;
   flex-wrap: nowrap;
   white-space: nowrap;
+}
+
+.breadcrumb__measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.breadcrumb__measure-item {
+  /* 与真实 item 一样受最大宽度约束，避免长标题被高估后过早折叠。 */
+  flex: none;
 }
 
 .breadcrumb-item {
@@ -215,7 +308,8 @@ onUnmounted(() => {
   padding: 4px 0;
 }
 
-.breadcrumb-ellipsis-dropdown:hover .breadcrumb-dropdown {
+.breadcrumb-ellipsis-dropdown:hover .breadcrumb-dropdown,
+.breadcrumb-ellipsis-dropdown.is-open .breadcrumb-dropdown {
   opacity: 1;
   visibility: visible;
   transform: translateX(-50%) translateY(0);

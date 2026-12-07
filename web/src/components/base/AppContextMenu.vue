@@ -34,6 +34,7 @@ function onSelect(key: string) {
       ref="panelRef"
       class="menu-panel--floating"
       :style="{ left: `${x}px`, top: `${y}px` }"
+      @selectstart.prevent
     >
       <AppMenuPanel variant="context" density="comfortable" :items="items" @select="onSelect" />
     </div>
