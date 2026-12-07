@@ -5,6 +5,7 @@ import type { Account, BrowserFavoriteItem } from "@/api/types";
 import type { Crumb } from "@/stores/browser";
 import AppModal from "@/components/base/AppModal.vue";
 import DriverIcon from "@/components/driver/DriverIcon.vue";
+import SvgIcon from "@/components/icons/SvgIcon.vue";
 import FolderSelector from "./FolderSelector.vue";
 import type { FolderSelection } from "./FolderSelector.vue";
 
@@ -68,9 +69,21 @@ const accountListRef = ref<HTMLElement | null>(null);
 const accountListScrollable = ref(false);
 const accountListAtTop = ref(true);
 const accountListAtBottom = ref(true);
+const compactAccountsQuery = window.matchMedia("(max-width: 640px)");
+const compactAccounts = ref(compactAccountsQuery.matches);
 let favoritesSeq = 0;
 let accountScrollDelay: ReturnType<typeof setTimeout> | null = null;
 let accountScrollRepeat: ReturnType<typeof setInterval> | null = null;
+
+function revealSelectedAccount() {
+  const list = accountListRef.value;
+  const selected = list?.querySelector(".folder-picker__account.active");
+  if (!compactAccounts.value || !list || !selected) return;
+  const bounds = list.getBoundingClientRect();
+  const item = selected.getBoundingClientRect();
+  if (item.left >= bounds.left && item.right <= bounds.right) return;
+  list.scrollTo({ left: list.scrollLeft + item.left - bounds.left, behavior: "instant" });
+}
 
 function updateAccountScrollState() {
   const el = accountListRef.value;
@@ -80,16 +93,25 @@ function updateAccountScrollState() {
     accountListAtBottom.value = true;
     return;
   }
-  const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+  const horizontal = compactAccounts.value;
+  const maxScroll = horizontal
+    ? Math.max(0, el.scrollWidth - el.clientWidth)
+    : Math.max(0, el.scrollHeight - el.clientHeight);
   accountListScrollable.value = maxScroll > 2;
-  accountListAtTop.value = el.scrollTop <= 2;
-  accountListAtBottom.value = el.scrollTop >= maxScroll - 2;
+  accountListAtTop.value = horizontal ? el.scrollLeft <= 2 : el.scrollTop <= 2;
+  accountListAtBottom.value = horizontal
+    ? el.scrollLeft >= maxScroll - 2
+    : el.scrollTop >= maxScroll - 2;
 }
 
 function scrollAccountList(direction: -1 | 1, smooth = true) {
   const el = accountListRef.value;
   if (!el) return;
-  el.scrollBy({ top: direction * 64, behavior: smooth ? "smooth" : "auto" });
+  const horizontal = compactAccounts.value;
+  el.scrollBy({
+    ...(horizontal ? { left: direction * 180 } : { top: direction * 64 }),
+    behavior: smooth ? "smooth" : "auto",
+  });
   window.setTimeout(updateAccountScrollState, smooth ? 180 : 0);
 }
 
@@ -153,7 +175,10 @@ watch(
     if (open) {
       initAccount();
       initSelections();
-      void nextTick(updateAccountScrollState);
+      void nextTick(() => {
+        revealSelectedAccount();
+        updateAccountScrollState();
+      });
       return;
     }
     favoritesSeq += 1;
@@ -167,10 +192,20 @@ watch(
   () => void nextTick(updateAccountScrollState),
 );
 
-onMounted(() => window.addEventListener("resize", updateAccountScrollState));
+function syncCompactAccounts() {
+  compactAccounts.value = compactAccountsQuery.matches;
+  updateAccountScrollState();
+}
+
+onMounted(() => {
+  syncCompactAccounts();
+  window.addEventListener("resize", syncCompactAccounts);
+  compactAccountsQuery.addEventListener("change", syncCompactAccounts);
+});
 onBeforeUnmount(() => {
   stopAccountScroll();
-  window.removeEventListener("resize", updateAccountScrollState);
+  window.removeEventListener("resize", syncCompactAccounts);
+  compactAccountsQuery.removeEventListener("change", syncCompactAccounts);
 });
 
 watch(
@@ -231,6 +266,16 @@ function onResolve(folder: {
 <template>
   <AppModal :open="open" bare @close="emit('close')">
     <div class="folder-picker" :class="{ 'folder-picker--accounts': selectableAccount }">
+      <button
+        v-if="selectableAccount && compactAccounts"
+        type="button"
+        class="folder-picker__close"
+        title="关闭"
+        aria-label="关闭"
+        @click="emit('close')"
+      >
+        <SvgIcon name="xmark" :size="14" />
+      </button>
       <aside v-if="selectableAccount" class="folder-picker__accounts">
         <div class="folder-picker__accounts-head">
           <div class="folder-picker__accounts-title">选择账号</div>
@@ -238,7 +283,7 @@ function onResolve(folder: {
             <button
               type="button"
               class="folder-picker__accounts-scroll-btn folder-picker__accounts-scroll-btn--up"
-              aria-label="向上滚动账号列表"
+              aria-label="上一个账号"
               :disabled="accountListAtTop"
               @click="scrollAccountList(-1)"
               @pointerdown="startAccountScroll(-1)"
@@ -253,7 +298,7 @@ function onResolve(folder: {
             <button
               type="button"
               class="folder-picker__accounts-scroll-btn folder-picker__accounts-scroll-btn--down"
-              aria-label="向下滚动账号列表"
+              aria-label="下一个账号"
               :disabled="accountListAtBottom"
               @click="scrollAccountList(1)"
               @pointerdown="startAccountScroll(1)"
@@ -305,6 +350,7 @@ function onResolve(folder: {
           :account-id="selAccount"
           :title="title"
           :confirm-text="confirmText"
+          :show-close="!selectableAccount || !compactAccounts"
           :excluded-folder-ids="excludedFolderIds"
           :allow-create-folder="allowCreateFolder"
           :show-refresh="showRefresh"
@@ -331,9 +377,31 @@ function onResolve(folder: {
   width: min(90vw, 680px);
   height: min(86vh, 570px);
   min-height: 0;
+  position: relative;
 }
 .folder-picker--accounts {
   width: min(94vw, 900px);
+}
+
+.folder-picker__close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 4;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.folder-picker__close:hover {
+  background: var(--surface-sunken);
+  color: var(--text);
 }
 
 .folder-picker__accounts {
@@ -431,17 +499,18 @@ function onResolve(folder: {
   display: none;
 }
 .folder-picker__account {
+  width: 100%;
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: transparent;
   cursor: pointer;
   text-align: left;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 .folder-picker__account-body {
   min-width: 0;
@@ -455,6 +524,8 @@ function onResolve(folder: {
 }
 .folder-picker__account.active {
   background: var(--info-soft);
+  border-color: transparent;
+  box-shadow: none;
 }
 .folder-picker__account-name {
   font-weight: 600;
@@ -501,7 +572,62 @@ function onResolve(folder: {
     width: 100%;
     border-right: none;
     border-bottom: 1px solid var(--border);
-    max-height: 160px;
+    max-height: none;
+    padding: 10px 12px 8px;
   }
+  .folder-picker__accounts-head {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 8px;
+    padding: 0 42px 6px 4px;
+  }
+  .folder-picker__accounts-title { width: auto; text-align: left; }
+  .folder-picker__accounts-scroll-actions {
+    grid-column: 2;
+    gap: 10px;
+    margin: 0 auto;
+  }
+  .folder-picker__accounts-scroll-btn {
+    width: 32px;
+    height: 32px;
+  }
+  .folder-picker__accounts-scroll-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+  .folder-picker__close {
+    width: 28px;
+    height: 28px;
+  }
+  .folder-picker__accounts-scroll-btn--up svg { transform: rotate(90deg); }
+  .folder-picker__accounts-scroll-btn--down svg { transform: rotate(-90deg); }
+  .folder-picker__accounts-list {
+    min-height: 54px;
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 6px;
+    padding: 2px 2px 4px;
+    scroll-snap-type: x proximity;
+    scroll-behavior: smooth;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+    -webkit-overflow-scrolling: touch;
+  }
+  .folder-picker__accounts-list.is-scrollable {
+    /* 横向账号条不需要桌面端的上下渐隐，否则选中卡片边缘会像被虚化。 */
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .folder-picker__account {
+    width: auto;
+    min-width: 168px;
+    max-width: 250px;
+    flex: 0 0 auto;
+    padding: 8px 11px;
+    scroll-snap-align: start;
+  }
+  .folder-picker__close { top: 9px; right: 9px; }
 }
 </style>
