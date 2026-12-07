@@ -246,6 +246,8 @@ func NewRouter(d Deps) http.Handler {
 			r.Post("/logs/cleanup/all", h.cleanupLogsAll)
 			r.Route("/admin", func(r chi.Router) {
 				r.Get("/system-config", h.adminSystemConfig)
+				r.Get("/menu-config", h.adminMenuConfig)
+				r.Put("/menu-config", h.adminUpdateMenuConfig)
 				r.Route("/backups", func(r chi.Router) {
 					r.Get("/", h.listBackups)
 					r.Post("/", h.createBackup)

@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import SvgIcon from "@/components/icons/SvgIcon.vue";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AdminAccountChip from "@/components/admin/AdminAccountChip.vue";
 import AdminGlobalActions from "@/components/admin/AdminGlobalActions.vue";
 import AdminNavIcon from "@/components/admin/AdminNavIcon.vue";
 import { useAdminLoadingBar } from "@/composables/useAdminLoadingBar";
+import type { AdminMenuAppearance } from "@/config/adminMenu";
+import "@/styles/admin-menu.css";
+
+const SidebarOwl = defineAsyncComponent(() => import("./SidebarOwl.vue"));
 
 interface NavItem {
   key: string;
@@ -15,21 +19,24 @@ interface NavItem {
 const SIDEBAR_COLLAPSED_KEY = "litepan-admin-sidebar-collapsed";
 const MOBILE_BREAKPOINT = 768;
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     nav: NavItem[];
     modelValue: string;
+    appearance: AdminMenuAppearance;
     pageTitle?: string;
     crumbs?: Array<{ label: string; to?: { page: string; tab?: string } }>;
     lockedKeys?: string[];
     homeReturnMode?: "sidebar" | "top_icon";
+    navLoading?: boolean;
   }>(),
-  { homeReturnMode: "top_icon" },
+  { homeReturnMode: "top_icon", navLoading: false },
 );
 const emit = defineEmits<{
   "update:modelValue": [string];
   preload: [string];
   logout: [];
+  "edit-menu": [];
   goHome: [];
   navigate: [{ page: string; tab?: string }];
 }>();
@@ -40,6 +47,13 @@ const isMobile = ref(false);
 const { visible: pageLoadingVisible } = useAdminLoadingBar();
 
 const sidebarCompact = computed(() => !isMobile.value && sidebarCollapsed.value);
+const animatedPage = ref("");
+
+watch([() => props.modelValue, sidebarCompact, isMobile], ([page, compact, mobile], [previous]) => {
+  animatedPage.value = page !== previous && !compact && !mobile && props.appearance.selection === "cut-owl"
+    ? page
+    : "";
+});
 
 const sidebarToggleLabel = computed(() => {
   if (isMobile.value) return mobileDrawerOpen.value ? "关闭菜单" : "打开菜单";
@@ -127,6 +141,7 @@ onBeforeUnmount(() => {
     class="admin"
     :class="{
       'admin--collapsed': sidebarCompact,
+      'admin--cut-selection': appearance.selection === 'cut-owl' && !sidebarCompact,
       'admin--drawer-open': isMobile && mobileDrawerOpen,
       'admin--mobile': isMobile,
     }"
@@ -139,7 +154,7 @@ onBeforeUnmount(() => {
       @click="closeMobileDrawer"
     />
 
-    <aside class="sidebar">
+    <aside class="sidebar" :data-admin-menu-size="appearance.size">
       <header class="sidebar__header">
         <!-- 点击 logo 展开/收缩侧栏（桌面端）；hover 显示自定义 tooltip 提示 -->
         <span
@@ -158,36 +173,55 @@ onBeforeUnmount(() => {
         </span>
       </header>
 
-      <nav class="sidebar__nav">
-        <button
-          v-for="item in nav"
-          :key="item.key"
-          class="nav-item"
-          :class="{
-            'nav-item--active': item.key === modelValue,
-            'nav-item--locked': lockedKeys?.includes(item.key),
-          }"
-          :disabled="lockedKeys?.includes(item.key)"
-          @pointerenter="emit('preload', item.key)"
-          @focus="emit('preload', item.key)"
-          @click="selectNav(item.key)"
-        >
-          <AdminNavIcon :name="item.icon" class="nav-item__icon" />
-          <span class="nav-item__label">{{ item.label }}</span>
-        </button>
-        <button
-          v-if="homeReturnMode === 'sidebar'"
-          type="button"
-          class="nav-item nav-item--home"
-          @click="goHomeFromSidebar"
-        >
-          <AdminNavIcon name="home" class="nav-item__icon" />
-          <span class="nav-item__label">返回首页</span>
-        </button>
+      <nav class="sidebar__nav" :aria-busy="navLoading">
+        <template v-if="navLoading">
+          <span v-for="index in 5" :key="`nav-skeleton-${index}`" class="nav-item nav-item--skeleton" aria-hidden="true">
+            <span class="nav-skeleton nav-skeleton__icon" />
+            <span class="nav-skeleton nav-skeleton__label" />
+          </span>
+        </template>
+        <template v-else>
+          <button
+            v-for="item in nav"
+            :key="item.key"
+            type="button"
+            class="nav-item"
+            :class="{
+              'nav-item--active': item.key === modelValue,
+              'nav-item--locked': lockedKeys?.includes(item.key),
+            }"
+            :aria-current="item.key === modelValue ? 'page' : undefined"
+            :disabled="lockedKeys?.includes(item.key)"
+            @pointerenter="emit('preload', item.key)"
+            @focus="emit('preload', item.key)"
+            @click="selectNav(item.key)"
+          >
+            <AdminNavIcon :name="item.icon" class="nav-item__icon" />
+            <span class="nav-item__label">{{ item.label }}</span>
+            <SidebarOwl
+              v-if="appearance.selection === 'cut-owl' && item.key === modelValue &&
+                !sidebarCompact && (!isMobile || mobileDrawerOpen)"
+              :play-on-mount="animatedPage === item.key"
+            />
+          </button>
+          <button
+            v-if="homeReturnMode === 'sidebar'"
+            type="button"
+            class="nav-item nav-item--home"
+            @click="goHomeFromSidebar"
+          >
+            <AdminNavIcon name="home" class="nav-item__icon" />
+            <span class="nav-item__label">返回首页</span>
+          </button>
+        </template>
       </nav>
 
       <footer class="sidebar__footer">
-        <AdminAccountChip :compact="sidebarCompact" @logout="emit('logout')" />
+        <AdminAccountChip
+          :compact="sidebarCompact"
+          @logout="emit('logout')"
+          @edit-menu="emit('edit-menu')"
+        />
       </footer>
     </aside>
 
@@ -277,9 +311,9 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   background: var(--admin-sidebar-bg);
-  border-right: 1px solid var(--admin-sidebar-border);
   box-shadow: var(--admin-sidebar-shadow);
   color: #fff;
+  border-right: 1px solid var(--admin-sidebar-border);
   border-top-right-radius: var(--radius-lg);
   transition: transform 0.28s ease, box-shadow 0.28s ease;
 }
@@ -353,8 +387,9 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--admin-menu-gap);
   padding: 10px 16px 16px;
+  overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
@@ -369,8 +404,17 @@ onBeforeUnmount(() => {
   border-radius: 4px;
 }
 
-.sidebar__nav::-webkit-scrollbar-track {
-  background: transparent;
+.admin--cut-selection .sidebar {
+  border-right: 0;
+}
+
+.admin--cut-selection .sidebar__nav {
+  padding-inline-end: 0;
+  scrollbar-width: none;
+}
+
+.admin--cut-selection .sidebar__nav::-webkit-scrollbar {
+  display: none;
 }
 
 .sidebar__footer {
@@ -380,9 +424,11 @@ onBeforeUnmount(() => {
 }
 
 .nav-item {
+  position: relative;
   display: flex;
+  flex: none;
   align-items: center;
-  height: 50px;
+  height: var(--admin-menu-row-height);
   padding: 0 20px;
   width: 100%;
   text-align: left;
@@ -390,9 +436,9 @@ onBeforeUnmount(() => {
   background: transparent;
   color: rgba(255, 255, 255, 0.85);
   border-radius: var(--radius-md);
-  font-size: 14px;
+  font-size: var(--admin-menu-font-size);
   font-weight: 500;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
   cursor: pointer;
 }
 
@@ -409,9 +455,55 @@ onBeforeUnmount(() => {
   box-shadow: var(--admin-nav-active-shadow);
 }
 
+.admin--cut-selection .nav-item {
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+}
+
+.admin--cut-selection .nav-item--active {
+  padding-inline-end: 52px;
+}
+
 .nav-item--home {
   text-decoration: none;
   margin-top: 4px;
+}
+
+.nav-item--skeleton {
+  pointer-events: none;
+  cursor: default;
+  gap: 24px;
+}
+
+.nav-skeleton {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 5px;
+  animation: nav-skeleton-pulse 1.35s ease-in-out infinite;
+}
+
+.nav-skeleton__icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.nav-skeleton__label {
+  width: 82px;
+  height: 9px;
+}
+
+.admin--collapsed .nav-item--skeleton {
+  justify-content: center;
+  padding: 0;
+  gap: 0;
+}
+
+.admin--collapsed .nav-skeleton__label {
+  display: none;
+}
+
+@keyframes nav-skeleton-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.95; }
 }
 
 .nav-item--locked,
@@ -430,8 +522,15 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
+.admin--cut-selection .nav-item__icon {
+  margin-inline-end: 12px;
+}
+
 .nav-item__label {
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .admin--collapsed .sidebar__header {
@@ -455,7 +554,6 @@ onBeforeUnmount(() => {
 .admin--collapsed .nav-item {
   justify-content: center;
   padding: 0;
-  height: 50px;
 }
 
 .admin--collapsed .nav-item__icon {

@@ -1,0 +1,20 @@
+[data-admin-menu-size] {
+  --admin-menu-row-height: 50px;
+  --admin-menu-font-size: 14px;
+  --admin-menu-icon-size: 18px;
+  --admin-menu-gap: 4px;
+}
+
+[data-admin-menu-size="small"] {
+  --admin-menu-row-height: 42px;
+  --admin-menu-font-size: 13px;
+  --admin-menu-icon-size: 16px;
+  --admin-menu-gap: 3px;
+}
+
+[data-admin-menu-size="large"] {
+  --admin-menu-row-height: 58px;
+  --admin-menu-font-size: 16px;
+  --admin-menu-icon-size: 21px;
+  --admin-menu-gap: 6px;
+}

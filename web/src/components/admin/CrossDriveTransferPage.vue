@@ -3,6 +3,7 @@ import { defineAsyncComponent, ref } from "vue";
 import AppButton from "@/components/base/AppButton.vue";
 import SectionTabBar from "@/components/admin/SectionTabBar.vue";
 import { useSectionTabRoute } from "@/composables/useSectionTabRoute";
+import { getAdminPageTabs } from "@/config/adminMenu";
 
 // 普传视图（默认）：先下载后上传的整目录搬家。
 const CrossDrivePlainTransfer = defineAsyncComponent(
@@ -17,10 +18,7 @@ const CrossDriveTransfer = defineAsyncComponent(
 const PLAIN_TAB = "plain";
 const RAPID_TAB = "rapid";
 
-const tabs = [
-  { key: PLAIN_TAB, label: "跨盘普传" },
-  { key: RAPID_TAB, label: "跨盘秒传" },
-];
+const tabs = getAdminPageTabs("cross-transfer");
 
 const { activeTab, setActiveTab } = useSectionTabRoute(PLAIN_TAB, [PLAIN_TAB, RAPID_TAB]);
 

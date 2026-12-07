@@ -13,7 +13,7 @@ const props = defineProps<{
   compact?: boolean;
 }>();
 
-const emit = defineEmits<{ logout: [] }>();
+const emit = defineEmits<{ logout: []; "edit-menu": [] }>();
 
 const auth = useAuthStore();
 const { unlocked: devUnlocked, init: devUnlockInit, unlock } = useDeveloperUnlock();
@@ -62,6 +62,11 @@ function closeMenu() {
 function handleLogout() {
   closeMenu();
   emit("logout");
+}
+
+function handleEditMenu() {
+  closeMenu();
+  emit("edit-menu");
 }
 
 // 点「关于」：关闭菜单并弹出公告（已读过也可再次查看，手动查看不改变已读状态）。
@@ -201,6 +206,18 @@ onBeforeUnmount(() => {
             <span class="acct-menu__meta">{{ APP_VERSION }}</span>
           </span>
         </div>
+
+        <button class="acct-menu__section acct-menu__item acct-menu__action" type="button" @click="handleEditMenu">
+          <span class="acct-menu__icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+              <circle cx="9" cy="6" r="2" />
+              <circle cx="15" cy="12" r="2" />
+              <circle cx="8" cy="18" r="2" />
+            </svg>
+          </span>
+          <span class="acct-menu__label">菜单编辑</span>
+        </button>
 
         <button class="acct-menu__section acct-menu__item acct-menu__action" type="button" @click="handleLogout">
           <span class="acct-menu__icon" aria-hidden="true">

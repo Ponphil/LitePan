@@ -89,6 +89,7 @@ import {
   type ScheduleMode,
 } from "@/composables/useTimeWindowSchedule";
 import { useSectionTabRoute } from "@/composables/useSectionTabRoute";
+import { getAdminPageTabs } from "@/config/adminMenu";
 import { useSettingsPageDirty } from "@/composables/useSettingsPageDirty";
 import { readPanelSaving, type SettingsPanelExpose } from "@/composables/useSettingsForm";
 import { useStartupCountdown } from "@/composables/useStartupCountdown";
@@ -104,12 +105,7 @@ const STRM_TAB = "strm";
 const ORGANIZE_TAB = "organize";
 const AUTOMATION_TAB = "automation";
 const DEFAULT_STRM_SCAN_INTERVAL_MINUTES = 6 * 60;
-const tabs = [
-  { key: STRM_TAB, label: "STRM 任务" },
-  { key: CACHE_TAB, label: "缓存任务" },
-  { key: ORGANIZE_TAB, label: "目录整理" },
-  { key: AUTOMATION_TAB, label: "自动联动" },
-];
+const tabs = getAdminPageTabs("tasks");
 
 type DrawerKind = "strm" | "organize" | "cache";
 

@@ -6,7 +6,7 @@ defineProps<{
 </script>
 
 <template>
-  <span class="admin-nav-icon"><SvgIcon :name="name" :size="18" /></span>
+  <span class="admin-nav-icon"><SvgIcon :name="name" size="var(--admin-menu-icon-size, 18px)" /></span>
 </template>
 
 <style scoped>

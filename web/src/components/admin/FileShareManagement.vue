@@ -10,6 +10,7 @@ import WebDAVSettings from "@/components/admin/WebDAVSettings.vue";
 import type FuseManagementComponent from "@/components/admin/FuseManagement.vue";
 const FuseManagement = defineAsyncComponent(() => import("@/components/admin/FuseManagement.vue"));
 import { useSectionTabRoute } from "@/composables/useSectionTabRoute";
+import { getAdminPageTabs } from "@/config/adminMenu";
 import { useSettingsPageDirty } from "@/composables/useSettingsPageDirty";
 import { toast } from "@/composables/useToast";
 
@@ -17,10 +18,7 @@ const WEBDAV_TAB = "webdav";
 const FUSE_TAB = "fuse";
 const VALID_TABS = [WEBDAV_TAB, FUSE_TAB] as const;
 
-const tabs = [
-  { key: WEBDAV_TAB, label: "WebDAV" },
-  { key: FUSE_TAB, label: "本地挂载" },
-];
+const tabs = getAdminPageTabs("share");
 
 const route = useRoute();
 const webdavSettingsRef = ref<InstanceType<typeof WebDAVSettings> | null>(null);

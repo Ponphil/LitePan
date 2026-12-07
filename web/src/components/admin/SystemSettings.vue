@@ -14,6 +14,7 @@ import { toast } from "@/composables/useToast";
 import { useSettingsLoad } from "@/composables/useSettingsLoad";
 import { useAdminPageLoading } from "@/composables/useAdminLoadingBar";
 import { useSectionTabRoute } from "@/composables/useSectionTabRoute";
+import { getAdminPageTabs } from "@/config/adminMenu";
 import { useSettingsPageDirty } from "@/composables/useSettingsPageDirty";
 import { useSettingsSave } from "@/composables/useSettingsForm";
 import { useAuthStore } from "@/stores/auth";
@@ -137,12 +138,12 @@ const apiKeyAddDisabled = computed(
   () => apiKeyToolbar.loading || apiKeyToolbar.keyCount >= apiKeyToolbar.maxKeys,
 );
 
-const tabs = computed(() => [
-  { key: SECURITY_TAB, label: "账号安全" },
-  { key: HOMEPAGE_TAB, label: "首页设置" },
-  { key: SERVICE_TAB, label: "其他设置", disabled: props.forcePasswordChange },
-  { key: API_KEYS_TAB, label: "API 秘钥", disabled: props.forcePasswordChange },
-]);
+const tabs = computed(() =>
+  getAdminPageTabs("settings").map((tab) => ({
+    ...tab,
+    disabled: props.forcePasswordChange && tab.key !== SECURITY_TAB,
+  })),
+);
 
 const systemItems = computed(() => items.value.filter((it) => it.category === "system"));
 const accountDisplayItems = computed(() => items.value.filter((it) => it.category === "account_display"));

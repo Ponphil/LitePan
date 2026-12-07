@@ -8,7 +8,8 @@
     "build": "vite build && node scripts/compress-build.mjs",
     "preview": "vite preview",
     "type-check": "vue-tsc -b",
-    "test:upload": "node scripts/test-upload-dispatcher.mjs"
+    "test:upload": "node scripts/test-upload-dispatcher.mjs",
+    "test:admin-menu": "node --experimental-strip-types scripts/test-admin-menu.mjs"
   },
   "dependencies": {
     "@aiden0z/pptx-renderer": "^1.4.0",
@@ -22,6 +23,7 @@
     "heic-to": "^1.6.7",
     "hls.js": "^1.7.4",
     "libbitsub": "^1.13.2",
+    "lottie-web": "5.12.2",
     "markdown-it": "^15.0.3",
     "markdown-it-anchor": "^9.2.1",
     "media-captions": "^0.0.18",

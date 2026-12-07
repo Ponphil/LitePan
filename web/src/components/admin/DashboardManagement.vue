@@ -18,6 +18,7 @@ import AppCardActionButton from "@/components/base/AppCardActionButton.vue";
 // 日志面板非默认 tab，按需加载,减小仪表盘首包。
 const SystemLogs = defineAsyncComponent(() => import("@/components/admin/SystemLogs.vue"));
 import { useSectionTabRoute } from "@/composables/useSectionTabRoute";
+import { getAdminPageTabs } from "@/config/adminMenu";
 import { useAdminPageLoading } from "@/composables/useAdminLoadingBar";
 import { toast } from "@/composables/useToast";
 import { formatRelativeTimeAgo, formatSize } from "@/utils/format";
@@ -29,10 +30,7 @@ const LOGS_TAB = "logs";
 const OVERVIEW_CACHE_KEY = "litepan:dashboard:overview:v1";
 const VALID_TABS = [OVERVIEW_TAB, LOGS_TAB] as const;
 
-const tabs = [
-  { key: OVERVIEW_TAB, label: "运行概况" },
-  { key: LOGS_TAB, label: "系统日志" },
-];
+const tabs = getAdminPageTabs("dashboard");
 
 const { activeTab, setActiveTab } = useSectionTabRoute(OVERVIEW_TAB, VALID_TABS);
 const logPresetLevel = ref<string | number>("");

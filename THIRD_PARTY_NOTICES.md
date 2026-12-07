@@ -51,3 +51,9 @@ LitePan 的前端按需使用以下第三方组件。各组件仍由其原作者
 - 许可证：Apache License 2.0
 
 该组件仅在用户打开 PPTX 文件时按需加载，不向第三方服务上传文档；LitePan 未修改其源码。
+
+## lottie-web 与 Owl head
+
+- 用途：按需播放后台侧栏的猫头鹰动画。
+- 播放器：[lottie-web](https://github.com/airbnb/lottie-web)，MIT License，许可证副本位于 `/licenses/lottie-web-MIT.txt`。
+- 动画：[Owl head](https://lottiefiles.com/free-animation/owl-head-0m5ves79my)，作者 Canh Nguyen，按 [Lottie Simple License](https://lottiefiles.com/page/license) 分发。

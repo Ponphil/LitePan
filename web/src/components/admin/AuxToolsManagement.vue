@@ -6,6 +6,7 @@ import SectionTabBar from "@/components/admin/SectionTabBar.vue";
 import AdminSettingsDrawer from "@/components/admin/AdminSettingsDrawer.vue";
 import type StrmScrapePanelComponent from "@/components/admin/StrmScrapePanel.vue";
 import { useSectionTabRoute } from "@/composables/useSectionTabRoute";
+import { getAdminPageTabs } from "@/config/adminMenu";
 import { useSettingsPageDirty } from "@/composables/useSettingsPageDirty";
 import { readPanelSaving, type SettingsPanelExpose } from "@/composables/useSettingsForm";
 
@@ -18,11 +19,7 @@ const SCRAPE_TAB = "scrape";
 const PROXY_TAB = "proxy";
 const ENHANCED_TAB = "enhanced";
 const BACKUP_TAB = "backup";
-const tabs = [
-  { key: SCRAPE_TAB, label: "STRM 刮削" },
-  { key: ENHANCED_TAB, label: "增强工具" },
-  { key: BACKUP_TAB, label: "备份管理" },
-];
+const tabs = getAdminPageTabs("tools");
 
 const settingsDrawerOpen = ref(false);
 const enhancedSearchOpen = ref(false);
