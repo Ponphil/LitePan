@@ -85,13 +85,13 @@ const executingIds = ref<number[]>([]);
 const pendingIds = ref<number[]>([]);
 
 const statsTotal = computed(() => tasks.value.length);
-const statsRunning = computed(() => tasks.value.filter((t) => t.status === "running").length);
+const statsEnabled = computed(() => tasks.value.filter((t) => t.status === "running" && t.last_refresh_status !== "error").length);
 const statsError = computed(() => tasks.value.filter((t) => t.last_refresh_status === "error").length);
 
 watch(
-  [statsTotal, statsRunning, statsError],
+  [statsTotal, statsEnabled, statsError],
   () => {
-    emit("stats", { total: statsTotal.value, enabled: statsRunning.value, error: statsError.value });
+    emit("stats", { total: statsTotal.value, enabled: statsEnabled.value, error: statsError.value });
   },
   { immediate: true },
 );

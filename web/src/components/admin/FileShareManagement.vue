@@ -28,7 +28,6 @@ const fuseMgmtRef = ref<InstanceType<typeof FuseManagementComponent> | null>(nul
 const savingWebdav = ref(false);
 
 const webdavDirty = computed(() => Boolean(webdavSettingsRef.value?.getDirty?.()));
-// 本地挂载页的 ☰ 挂在页面 tab 栏里（面板隐藏后才出现），状态由面板组件持有。
 const fuseBandHidden = computed(() => Boolean(fuseMgmtRef.value?.bandHidden));
 const fuseDirty = computed(() => Boolean(fuseMgmtRef.value?.getDirty?.()));
 
@@ -104,7 +103,8 @@ async function saveWebdav() {
         </AppButton>
         <template v-else-if="activeTab === FUSE_TAB">
           <BandMenuButton
-            v-if="fuseBandHidden"
+            v-if="fuseMgmtRef"
+            :panel-hidden="fuseBandHidden"
             settings-label="打开挂载设置"
             @show-panel="fuseMgmtRef?.showPanel()"
             @open-settings="fuseMgmtRef?.openSettings()"

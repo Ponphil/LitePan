@@ -309,17 +309,12 @@ async function handleShowBand() {
   await expandBand(visibleBandElement());
 }
 
-const enabledCount = computed(() => tasks.value.filter((t) => isStrmTaskEnabled(t)).length);
-const errorCount = computed(() => tasks.value.filter((t) => t.status === "error").length);
-
 const strmSettingsSummary = ref<StrmSettings | null>(null);
 const strmSettingsSummaryLoading = ref(false);
 const {
-  scanningCount: strmScanningCount,
   scanSuccessRate: strmScanSuccessRate,
   planItems: strmPlanItems,
   nextRunAt: strmNextRunAt,
-  nextRunTask: strmNextRunTask,
 } = useStrmScanPlan(tasks);
 
 // 目录整理页仪表带的统计与产出，由 MediaOrganizePanel 上报。
@@ -446,7 +441,6 @@ async function openSettingsDrawer(kind?: DrawerKind) {
   }
 }
 
-/** ☰ 菜单第二项的文案：跟着当前 tab 走（只显示本页自己的设置）。 */
 const bandSettingsLabel = computed(() =>
   activeTab.value === CACHE_TAB ? "打开缓存设置" : activeTab.value === ORGANIZE_TAB ? "打开整理设置" : "打开STRM设置",
 );
@@ -1089,10 +1083,11 @@ watch(activeTab, (tab) => {
 
 <template>
   <div class="settings strm-page">
-    <SectionTabBar :model-value="activeTab" :tabs="tabs" @update:model-value="setActiveTab">
+    <SectionTabBar class="task-tabs" :model-value="activeTab" :tabs="tabs" @update:model-value="setActiveTab">
       <template #actions>
         <BandMenuButton
-          v-if="bandHidden"
+          v-if="activeTab !== AUTOMATION_TAB"
+          :panel-hidden="bandHidden"
           :settings-label="bandSettingsLabel"
           @show-panel="handleShowBand"
           @open-settings="openSettingsDrawer()"
@@ -1145,14 +1140,10 @@ watch(activeTab, (tab) => {
     <div v-show="activeTab === STRM_TAB" class="strm-task-panel">
       <StrmSignalBand
         v-if="!bandHidden"
-        :total="tasks.length"
-        :enabled="enabledCount"
-        :error="errorCount"
-        :scanning="strmScanningCount"
+        :tasks="tasks"
         :scan-success-rate="strmScanSuccessRate"
         :plan-items="strmPlanItems"
         :next-run-at="strmNextRunAt"
-        :next-run-task="strmNextRunTask"
         :settings="strmSettingsSummary"
         :settings-loading="strmSettingsSummaryLoading"
         @open-settings="openSettingsDrawer('strm')"
@@ -1837,6 +1828,25 @@ watch(activeTab, (tab) => {
     width: 48px;
     text-align: right;
   }
+}
+
+@media (max-width: 480px) {
+  .task-tabs { gap: 6px; }
+
+  .task-tabs :deep(.tabbar__tabs) {
+    display: grid;
+    flex: 1 1 100%;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px;
+  }
+
+  .task-tabs :deep(.tabbar__tab) {
+    padding-inline: 4px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .task-tabs :deep(.tabbar__actions) { margin-inline-start: auto; }
 }
 
 .strm-form {

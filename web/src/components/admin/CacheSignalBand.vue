@@ -31,28 +31,20 @@ const limits = reactive({ maxItems: "", maxMemory: "" });
 const refreshing = ref(false);
 const clearing = ref(false);
 
-const statRows = computed(() => [
-  { key: "total", label: "任务总数", value: props.taskTotal, tone: "brand" as const },
-  { key: "enabled", label: "已启用", value: props.taskEnabled, tone: "success" as const },
-  { key: "error", label: "异常", value: props.taskError, tone: "warn" as const },
-]);
-
-// 第二列状态条：总数 + 各状态分段（与 STRM 页同一套样式）。
 const barSegments = computed(() => [
-  { key: "ok", label: "已启用", value: Math.max(0, props.taskEnabled - props.taskError), tone: "success" as const },
+  { key: "ok", label: "正常启用", value: props.taskEnabled, tone: "success" as const },
   { key: "error", label: "异常", value: props.taskError, tone: "warn" as const },
-  { key: "rest", label: "未启用", value: Math.max(0, props.taskTotal - props.taskEnabled), tone: "muted" as const },
+  { key: "rest", label: "未启用", value: Math.max(0, props.taskTotal - props.taskEnabled - props.taskError), tone: "muted" as const },
 ]);
 
-// 中列只保留 2 行：缓存大小 / 缓存条目；刷新与清理变成行内小图标。
 const runtimeRows = computed(() => [
   { key: "size", label: "缓存大小", value: formatSize(stats.totalSize) },
   { key: "keys", label: "缓存条目", value: `${stats.totalKeys.toLocaleString()} 条` },
 ]);
 
 const limitRows = computed(() => [
-  { key: "items", label: "条目上限", value: limits.maxItems },
-  { key: "memory", label: "内存上限", value: limits.maxMemory },
+  { label: "条目上限", value: limits.maxItems },
+  { label: "内存上限", value: limits.maxMemory },
 ]);
 
 async function loadStats() {
@@ -113,43 +105,39 @@ defineExpose({ reloadStats: loadStats, reloadSettings: loadLimits });
 
 <template>
   <SignalBand
+    heading="缓存任务"
     :ring-percent="stats.hitRate"
     ring-label="缓存命中率"
-    :stats="statRows"
-    bar-label="任务状态"
     :bar-segments="barSegments"
     setup-title="缓存设置"
     :setup-rows="limitRows"
     @open-settings="emit('open-settings')"
     @dismiss="emit('dismiss', $event)"
   >
-    <template #middle>
-      <BandMidRows :rows="runtimeRows">
-        <template #size>
-          <button
-            type="button"
-            class="mid-act"
-            :disabled="refreshing"
-            title="刷新缓存统计"
-            aria-label="刷新缓存统计"
-            @click="loadStats"
-          >
-            <SvgIcon name="hand-sync-alt" :size="14" />
-          </button>
-        </template>
-        <template #keys>
-          <button
-            type="button"
-            class="mid-act mid-act--danger"
-            :disabled="clearing"
-            title="清空缓存"
-            aria-label="清空缓存"
-            @click="handleClearCache"
-          >
-            <SvgIcon name="trash-can" :size="14" />
-          </button>
-        </template>
-      </BandMidRows>
+    <template #metrics>
+      <BandMidRows :rows="runtimeRows" />
+    </template>
+    <template #actions>
+      <button
+        type="button"
+        class="band-action"
+        :disabled="refreshing"
+        title="刷新缓存统计"
+        aria-label="刷新缓存统计"
+        @click="loadStats"
+      >
+        <SvgIcon name="hand-sync-alt" :size="14" />
+      </button>
+      <button
+        type="button"
+        class="band-action band-action--danger"
+        :disabled="clearing"
+        title="清空缓存"
+        aria-label="清空缓存"
+        @click="handleClearCache"
+      >
+        <SvgIcon name="trash-can" :size="14" />
+      </button>
     </template>
   </SignalBand>
 </template>

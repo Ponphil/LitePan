@@ -337,7 +337,7 @@ const activeAccounts = computed(() => accounts.value.filter((a) => a.is_active))
 
 const runningCount = computed(() => tasks.value.filter((t) => isTaskActive(t)).length);
 const errorTaskCount = computed(
-  () => tasks.value.filter((t) => (t.last_run_result?.failed || 0) > 0).length,
+  () => tasks.value.filter((t) => organizeStatusVariant(t) === "error").length,
 );
 const taskCount = computed(() => tasks.value.length);
 

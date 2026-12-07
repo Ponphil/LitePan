@@ -1,21 +1,18 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { StrmSettings } from "@/api/strm";
-import BandPlanRows from "@/components/admin/band/BandPlanRows.vue";
+import type { StrmSettings, StrmTask } from "@/api/strm";
+import BandMidRows from "@/components/admin/band/BandMidRows.vue";
 import SignalBand from "@/components/admin/band/SignalBand.vue";
+import { isStrmTaskEnabled, isStrmTaskScanning } from "@/composables/useStrmScanPlan";
 
 const props = withDefaults(
   defineProps<{
-    total: number;
-    enabled: number;
-    error: number;
-    scanning: number;
+    tasks: StrmTask[];
     /** 最近一轮扫描成功率（0-100）；无已出结果的任务时传 null。 */
     scanSuccessRate?: number | null;
     planItems?: Array<{ time: string; name: string; mode: string }>;
-    /** 后端下发的下一次运行时间（ISO）；用于「下次运行」倒计时。 */
+    /** 后端下发的下一次运行时间。 */
     nextRunAt?: string;
-    nextRunTask?: string;
     settings?: StrmSettings | null;
     settingsLoading?: boolean;
   }>(),
@@ -23,7 +20,6 @@ const props = withDefaults(
     scanSuccessRate: null,
     planItems: () => [],
     nextRunAt: "",
-    nextRunTask: "",
     settings: null,
     settingsLoading: false,
   },
@@ -31,22 +27,40 @@ const props = withDefaults(
 
 const emit = defineEmits<{ "open-settings": []; dismiss: [event?: MouseEvent] }>();
 
-const statRows = computed(() => [
-  { key: "total", label: "任务总数", value: props.total, tone: "brand" as const },
-  { key: "enabled", label: "已启用", value: props.enabled, tone: "success" as const },
-  { key: "error", label: "异常", value: props.error, tone: "warn" as const },
-]);
+const counts = computed(() => {
+  const result = { enabled: 0, error: 0, scanning: 0, idle: 0 };
+  for (const task of props.tasks) {
+    if (isStrmTaskScanning(task)) result.scanning++;
+    else if (task.status === "error" || ["error", "failed", "partial"].includes(task.last_scan_status || "")) result.error++;
+    else if (isStrmTaskEnabled(task)) result.enabled++;
+    else result.idle++;
+  }
+  return result;
+});
 
-const planTag = computed(() => (props.scanning > 0 ? `扫描中 ${props.scanning} 个` : ""));
-
-// 状态条分段：启用 / 扫描中 / 异常（按 tone 上色），总数用任务总数。
 const barSegments = computed(() => [
-  { key: "enabled", label: "已启用", value: Math.max(0, props.enabled - props.error), tone: "success" as const },
-  { key: "error", label: "异常", value: props.error, tone: "warn" as const },
-  { key: "idle", label: "未启用", value: Math.max(0, props.total - props.enabled), tone: "muted" as const },
+  { key: "enabled", label: "正常启用", value: counts.value.enabled, tone: "success" as const },
+  { key: "error", label: "异常", value: counts.value.error, tone: "warn" as const },
+  { key: "scanning", label: "扫描中", value: counts.value.scanning, tone: "brand" as const },
+  { key: "idle", label: "未启用", value: counts.value.idle, tone: "muted" as const },
 ]);
 
-// 折叠条右侧显示下一次扫描，收起状态也能判断排期。
+const clockFormat = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const metrics = computed(() => {
+  const at = new Date(props.nextRunAt);
+  const scheduled = !Number.isNaN(at.getTime());
+  const plans = props.planItems.map((item) => [item.time, item.name, item.mode].filter(Boolean).join(" · "));
+  return [
+    {
+      key: "next",
+      label: "下次运行",
+      value: scheduled ? clockFormat.format(at) : "—",
+      title: plans.join("\n") || "暂无自动运行计划",
+    },
+    { key: "error", label: "异常", value: counts.value.error, tone: "warn" as const },
+  ];
+});
+
 function formatInterval(minutes?: number): string {
   const value = Number(minutes ?? 0);
   if (!value) return "—";
@@ -60,12 +74,10 @@ const setupRows = computed(() => {
   const placeholder = props.settingsLoading && !settings ? "读取中…" : "—";
   return [
     {
-      key: "interval",
       label: "扫描间隔",
       value: settings ? formatInterval(settings.default_scan_interval) : placeholder,
     },
     {
-      key: "concurrency",
       label: "并发任务",
       value: settings ? `${Number(settings.task_concurrency || 0)} 个` : placeholder,
     },
@@ -75,25 +87,18 @@ const setupRows = computed(() => {
 
 <template>
   <SignalBand
+    heading="STRM / SCAN"
     :ring-percent="scanSuccessRate"
     ring-label="扫描成功率"
-    :stats="statRows"
+    ring-caption="最近一轮"
     :bar-segments="barSegments"
-    :countdown-at="nextRunAt"
-    :countdown-task="nextRunTask"
     setup-title="STRM 设置"
     :setup-rows="setupRows"
     @open-settings="emit('open-settings')"
     @dismiss="emit('dismiss', $event)"
   >
-    <template #middle>
-      <BandPlanRows
-        :items="planItems.slice(0, 3)"
-        title="运行计划"
-        :tag="planTag"
-        empty-text="暂无自动计划：任务均为手动调度或已全部禁用"
-      />
+    <template #metrics>
+      <BandMidRows :rows="metrics" />
     </template>
-
   </SignalBand>
 </template>

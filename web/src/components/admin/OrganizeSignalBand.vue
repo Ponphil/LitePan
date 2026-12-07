@@ -33,33 +33,25 @@ const emit = defineEmits<{ refresh: []; "open-settings": []; dismiss: [event?: M
 
 const limits = reactive({ language: "", maxWorks: "" });
 
-const statRows = computed(() => [
-  { key: "total", label: "任务总数", value: props.taskTotal, tone: "brand" as const },
-  { key: "running", label: "执行中", value: props.taskRunning, tone: "success" as const },
-  { key: "error", label: "有失败", value: props.taskError, tone: "warn" as const },
-]);
-
-// 第二列状态条：总数 + 各状态分段（与 STRM 页同一套样式）。
 const barSegments = computed(() => [
-  { key: "ok", label: "执行中", value: Math.max(0, props.taskRunning - props.taskError), tone: "success" as const },
+  { key: "ok", label: "执行中", value: props.taskRunning, tone: "brand" as const },
   { key: "error", label: "异常", value: props.taskError, tone: "warn" as const },
-  { key: "rest", label: "空闲", value: Math.max(0, props.taskTotal - props.taskRunning), tone: "muted" as const },
+  { key: "rest", label: "空闲", value: Math.max(0, props.taskTotal - props.taskRunning - props.taskError), tone: "muted" as const },
 ]);
 
-// 折叠条右侧显示累计已整理文件数，口径是各任务最近一次运行结果相加，不是同一轮或历史累计；
-// 中列只保留整理结果与完成时间两行，刷新是行内小图标。
 const outputRows = computed(() => [
   {
     key: "result",
-    label: "最近一次整理",
-    value: `${formatCount(props.organizedCount)} 个 · 跳过 ${formatCount(props.skippedCount)}`,
+    label: `已整理 · 跳过 ${formatCount(props.skippedCount)}`,
+    value: formatCount(props.organizedCount),
+    title: "各任务最近一次运行结果合计",
   },
-  { key: "lastRun", label: "完成时间", value: props.lastRunAt || "尚未执行" },
+  { key: "lastRun", label: "最近完成", value: props.lastRunAt || "尚未执行" },
 ]);
 
 const settingRows = computed(() => [
-  { key: "language", label: "命名语言", value: limits.language },
-  { key: "maxWorks", label: "每轮上限", value: limits.maxWorks },
+  { label: "命名语言", value: limits.language },
+  { label: "每轮上限", value: limits.maxWorks },
 ]);
 
 const LANGUAGE_LABELS: Record<string, string> = {
@@ -94,31 +86,30 @@ defineExpose({ reloadSettings: loadLimits });
 
 <template>
   <SignalBand
+    heading="目录整理"
     :ring-percent="successRate"
     ring-label="整理成功率"
-    :stats="statRows"
-    bar-label="任务状态"
+    ring-caption="最近一轮"
     :bar-segments="barSegments"
     setup-title="整理设置"
     :setup-rows="settingRows"
     @open-settings="emit('open-settings')"
     @dismiss="emit('dismiss', $event)"
   >
-    <template #middle>
-      <BandMidRows :rows="outputRows">
-        <template #result>
-          <button
-            type="button"
-            class="mid-act"
-            :disabled="refreshPending"
-            :title="refreshPending ? '刷新中' : '刷新整理任务列表'"
-            aria-label="刷新整理任务列表"
-            @click="emit('refresh')"
-          >
-            <SvgIcon name="hand-sync-alt" :size="14" />
-          </button>
-        </template>
-      </BandMidRows>
+    <template #metrics>
+      <BandMidRows :rows="outputRows" />
+    </template>
+    <template #actions>
+      <button
+        type="button"
+        class="band-action"
+        :disabled="refreshPending"
+        :title="refreshPending ? '刷新中' : '刷新整理任务列表'"
+        aria-label="刷新整理任务列表"
+        @click="emit('refresh')"
+      >
+        <SvgIcon name="hand-sync-alt" :size="14" />
+      </button>
     </template>
   </SignalBand>
 </template>

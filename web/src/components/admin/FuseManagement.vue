@@ -139,10 +139,6 @@ const form = reactive({
 
 const mountRoot = computed(() => status.value?.mount_root || "/app/mounts");
 
-const readCacheUsageText = computed(() => {
-  return `${formatSize(readCacheStats.used_bytes)} / ${formatSize(readCacheStats.limit_bytes)}`;
-});
-
 const readCacheRootPath = computed(() => readCacheStats.root_path || "/app/data/fuse_read_cache");
 
 const mountedCount = computed(() => mounts.value.filter((m) => m.state === "mounted").length);
@@ -555,7 +551,8 @@ defineExpose({
       :mount-total="mounts.length"
       :mounted-count="mountedCount"
       :error-count="errorMountCount"
-      :read-cache-usage="readCacheUsageText"
+      :read-cache-usage="formatSize(readCacheStats.used_bytes)"
+      :read-cache-capacity="formatSize(readCacheStats.limit_bytes)"
       :read-cache-blocks="readCacheStats.block_count"
       :service-enabled="Boolean(status?.enabled)"
       :cache-limit-text="readCacheLimitText"
