@@ -26,8 +26,10 @@ import { fileKind } from "@/utils/fileIcon";
 import { publicApi } from "@/api/public";
 import AccountSelector from "./AccountSelector.vue";
 import FloatingAccountSwitcher from "./FloatingAccountSwitcher.vue";
+import MobileAccountSheet from "./MobileAccountSheet.vue";
 import BreadcrumbNav from "./BreadcrumbNav.vue";
 import FavoritesSidebar from "./FavoritesSidebar.vue";
+import MobileFavoritesSheet from "./MobileFavoritesSheet.vue";
 import FileToolbar from "./FileToolbar.vue";
 import FileTable from "./FileTable.vue";
 import FilePreviewHost from "./FilePreviewHost.vue";
@@ -36,7 +38,6 @@ import type { ActiveFilePreview, FilePreviewKind } from "./filePreview";
 import FolderPickerModal from "./FolderPickerModal.vue";
 import NameAlignModal from "./NameAlignModal.vue";
 import AppModal from "@/components/base/AppModal.vue";
-import AppPlainModal from "@/components/base/AppPlainModal.vue";
 import AppInput from "@/components/base/AppInput.vue";
 import TaskPanel from "@/components/upload/TaskPanel.vue";
 import OfflineDownloadModal from "./OfflineDownloadModal.vue";
@@ -77,6 +78,9 @@ const createFolderRequest = ref(0);
 const uploadFileInput = ref<HTMLInputElement | null>(null);
 const uploadFolderInput = ref<HTMLInputElement | null>(null);
 const accountSwitchMode = ref<"dropdown" | "floating">(readSavedAccountSwitchMode());
+watch(accountSwitchMode, () => {
+  mobileAccountSheetOpen.value = false;
+});
 const compactHomeEnabled = ref(localStorage.getItem(COMPACT_HOME_STORAGE_KEY) === "1");
 const favoriteNameModalOpen = ref(false);
 const favoriteNameInput = ref("");
@@ -89,10 +93,22 @@ const favoritesTransitionReady = ref(false);
 const mobileQuery = window.matchMedia("(max-width: 768px)");
 const isMobile = ref(mobileQuery.matches);
 const mobileFavoritesOpen = ref(false);
+const mobileAccountSheetOpen = ref(false);
 
 function updateMobileLayout(event: MediaQueryListEvent) {
   isMobile.value = event.matches;
   mobileFavoritesOpen.value = false;
+  mobileAccountSheetOpen.value = false;
+}
+
+function openMobileAccountSheet() {
+  if (!floatingAccountSwitchEnabled.value) return;
+  mobileAccountSheetOpen.value = true;
+}
+
+function selectMobileAccount(id: number) {
+  mobileAccountSheetOpen.value = false;
+  void store.selectAccount(id);
 }
 
 function toggleFavorites() {
@@ -140,8 +156,14 @@ const browserRenderKey = computed(
   () => `${browseAccessMode.value}:${currentAccountId.value ?? "none"}`,
 );
 
-const selectedAccountName = computed(
-  () => accounts.value.find((a) => a.id === currentAccountId.value)?.name || "",
+const selectedAccount = computed(
+  () => accounts.value.find((a) => a.id === currentAccountId.value) ?? null,
+);
+const selectedAccountName = computed(() => selectedAccount.value?.name || "");
+const selectedAccountShort = computed(() =>
+  (selectedAccount.value?.driver_card_name || selectedAccount.value?.driver_type || selectedAccountName.value || "盘")
+    .slice(0, 2)
+    .toUpperCase(),
 );
 
 const sortAccountKey = computed(() =>
@@ -1050,9 +1072,9 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
 </script>
 
 <template>
-  <div class="browser" :class="{ 'browser--floating-accounts': floatingAccountSwitchEnabled }">
+  <div class="browser" :class="{ 'browser--floating-accounts': floatingAccountSwitchEnabled && !isMobile }">
     <FloatingAccountSwitcher
-      v-if="floatingAccountSwitchEnabled"
+      v-if="floatingAccountSwitchEnabled && !isMobile"
       :accounts="accounts"
       :model-value="currentAccountId"
       @update:model-value="store.selectAccount"
@@ -1069,11 +1091,51 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
       <BreadcrumbNav :items="breadcrumb" @navigate="store.goTo" />
     </div>
 
-    <div v-if="isMobile && showBrowserFrame && breadcrumb.length > 1" class="browser__mobile-back">
-      <button type="button" :disabled="loading" @click="store.goTo(breadcrumb.length - 2)">
+    <div
+      v-if="isMobile && showBrowserFrame && (breadcrumb.length > 1 || floatingAccountSwitchEnabled)"
+      class="browser__mobile-back"
+    >
+      <button
+        v-if="breadcrumb.length > 1"
+        type="button"
+        class="browser__mobile-back-btn"
+        :disabled="loading"
+        @click="store.goTo(breadcrumb.length - 2)"
+      >
         <span aria-hidden="true">‹</span> 返回上一级
       </button>
+      <span v-else class="browser__mobile-root">根目录</span>
+      <button
+        v-if="floatingAccountSwitchEnabled"
+        type="button"
+        class="browser__account-entry"
+        :aria-label="`切换账号，当前 ${selectedAccountName || '未选择'}`"
+        aria-haspopup="dialog"
+        @click="openMobileAccountSheet"
+      >
+        <span
+          class="browser__account-entry-logo"
+          :style="{ background: selectedAccount?.driver_card_color || 'var(--brand)' }"
+        >
+          <img
+            v-if="selectedAccount?.driver_card_logo"
+            :src="selectedAccount.driver_card_logo"
+            :alt="selectedAccountName"
+          />
+          <span v-else>{{ selectedAccountShort }}</span>
+        </span>
+        <span class="browser__account-entry-name">{{ selectedAccountName || "选择账号" }}</span>
+        <span class="browser__account-entry-more" aria-hidden="true">⋯</span>
+      </button>
     </div>
+
+    <MobileAccountSheet
+      :open="mobileAccountSheetOpen"
+      :accounts="accounts"
+      :model-value="currentAccountId"
+      @close="mobileAccountSheetOpen = false"
+      @update:model-value="selectMobileAccount"
+    />
 
     <div v-if="!browserBootstrapping && !accounts.length && !loading" class="browser__empty">
       还没有可用账号，请到
@@ -1156,8 +1218,8 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
       >
         <div v-if="isAdmin" :class="{ 'browser__favorites-slot': !isMobile }">
           <component
-            :is="isMobile ? AppPlainModal : 'div'"
-            v-bind="isMobile ? { open: mobileFavoritesOpen, title: '收藏夹', size: 'sm', bodyFlush: true } : {}"
+            :is="isMobile ? MobileFavoritesSheet : 'div'"
+            v-bind="isMobile ? { open: mobileFavoritesOpen, nestedOpen: favoriteNameModalOpen } : {}"
             :class="isMobile ? undefined : ['browser__favorites-panel', { 'is-open': showFavorites }]"
             @close="mobileFavoritesOpen = false"
           >
@@ -1262,6 +1324,7 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
 
     <AppModal
       :open="favoriteNameModalOpen"
+      :nested="isMobile && mobileFavoritesOpen"
       size="sm"
       :title="favoriteNameMode === 'rename' ? '重命名收藏' : '收藏当前文件夹'"
       @close="closeFavoriteNameModal"
@@ -1524,10 +1587,6 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
     padding: 12px 0;
   }
 
-  .browser--floating-accounts {
-    padding-bottom: 74px;
-  }
-
   .browser__nav {
     align-items: stretch;
     gap: 10px;
@@ -1563,18 +1622,84 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
   position: sticky;
   top: var(--header-height);
   z-index: 5;
-  background: var(--surface);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 46px;
+  padding: 0 6px;
+  border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);
-  padding-inline: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
-.browser__mobile-back button {
-  min-height: 44px;
-  padding-inline: 8px;
+.browser__mobile-back-btn {
+  min-height: 38px;
+  padding: 0 8px;
   border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--brand);
   font: inherit;
+}
+
+.browser__mobile-root {
+  padding: 0 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.browser__account-entry {
+  max-width: 166px;
+  height: 32px;
+  margin-left: auto;
+  padding: 0 8px 0 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--brand) 20%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brand) 5%, var(--surface));
+  color: var(--brand);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.browser__account-entry-logo {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 7px;
+  font-weight: 800;
+}
+
+.browser__account-entry-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--surface);
+}
+
+.browser__account-entry-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.browser__account-entry-more {
+  margin-left: 1px;
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1;
+  letter-spacing: 1px;
 }
 
 .strm-prompt-bar {
