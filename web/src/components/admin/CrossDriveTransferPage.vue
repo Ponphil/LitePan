@@ -34,7 +34,7 @@ function openRapidMatrix() {
     <SectionTabBar :tabs="tabs" :model-value="activeTab" @update:model-value="setActiveTab">
       <template #actions>
         <AppButton
-          v-if="activeTab === RAPID_TAB"
+          v-if="activeTab === RAPID_TAB && rapidViewRef?.hasRoute"
           type="button"
           variant="primary"
           :disabled="!rapidViewRef || rapidViewRef.routeBusy"
@@ -58,9 +58,23 @@ function openRapidMatrix() {
 .cross-transfer-page {
   display: flex;
   flex-direction: column;
+  height: calc(100dvh - var(--admin-chrome-h, 44px) - 48px);
+  min-height: 560px;
 }
 
 .ctp-pane {
+  flex: 1;
   min-height: 0;
+}
+
+@media (max-width: 1080px) {
+  .cross-transfer-page {
+    height: auto;
+    min-height: 0;
+  }
+
+  .ctp-pane {
+    height: auto;
+  }
 }
 </style>

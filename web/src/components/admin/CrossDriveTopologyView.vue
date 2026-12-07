@@ -27,6 +27,7 @@ const props = defineProps<{
   routes: AirRoute[];
   selectedId: string | null;
   selectedDir: { from: string; to: string } | null;
+  theme?: "dark" | "light";
 }>();
 const emit = defineEmits<{ select: [route: AirRoute, reversed: boolean]; reselect: [] }>();
 
@@ -212,7 +213,7 @@ function markLogoFailed(k: string) {
 </script>
 
 <template>
-  <div ref="holderRef" class="air" :class="{ 'air-c': compact }">
+  <div ref="holderRef" class="air" :class="{ 'air-c': compact, 'air--light': theme === 'light' }">
     <div class="air-stage" :style="{ height: `${ch}px` }">
       <div class="air-radar" :style="radarStyle" aria-hidden="true">
         <span class="ar-sweep" />
@@ -538,4 +539,42 @@ function markLogoFailed(k: string) {
 .air-c .ac-nm {
   font-size: 11px;
 }
+
+/* 内联全屏状态使用浅色星图；弹窗默认仍是深色。 */
+.air--light .air-radar { opacity: 0.28; }
+.air--light .air-card {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: #dbe6f5;
+  box-shadow: 0 4px 12px rgba(30, 64, 120, 0.08);
+}
+.air--light .air-card:hover {
+  background: #fff;
+  border-color: #a9c0e8;
+}
+.air--light .air-card.on {
+  background: #effaf3;
+  border-color: #22c55e;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.14), 0 5px 14px rgba(22, 163, 74, 0.12);
+}
+.air--light .air-card.reach {
+  border-color: #7da2e8;
+  box-shadow: 0 0 0 2px rgba(76, 116, 223, 0.1), 0 5px 14px rgba(20, 45, 90, 0.08);
+}
+.air--light .air-card.off { opacity: 0.42; filter: saturate(0.55); }
+.air--light .ac-jack { background: #fff; border-color: #b8c9e6; }
+.air--light .air-card.on .ac-jack { border-color: #16a34a; box-shadow: 0 0 6px rgba(22, 163, 74, 0.4); }
+.air--light .air-card.reach .ac-jack { border-color: #4c74df; }
+.air--light .ac-nm { color: #27405f; }
+.air--light .air-card.on .ac-nm { color: #14532d; }
+.air--light .air-line { opacity: 0.45; }
+.air--light .air-line.active { opacity: 0.9; }
+.air--light .air-line.sel { opacity: 1; }
+.air--light .air-tip {
+  background: #fff;
+  border-color: #dbe6f5;
+  color: #1e293b;
+  box-shadow: 0 10px 24px rgba(20, 45, 90, 0.14);
+}
+.air--light .air-tip i, .air--light .air-tip .lp-svg-icon { color: #4c74df; }
+.air--light .air-tip span { color: #64748b; }
 </style>

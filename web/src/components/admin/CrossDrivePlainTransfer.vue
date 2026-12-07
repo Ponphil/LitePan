@@ -7,11 +7,12 @@ import type { FolderSelection } from "@/components/file/FolderSelector.vue";
 import { getApiErrorMessage } from "@/api/client";
 import { toast } from "@/composables/useToast";
 import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
+import DriverIcon from "@/components/driver/DriverIcon.vue";
 import "@/styles/cross-transfer.css";
 import SvgIcon from "@/components/icons/SvgIcon.vue";
 
 /**
- * 跨盘普传：不探测指纹、不尝试秒传，直接「源盘下载到服务器临时目录 → 上传目标盘」。
+ * 跨盘普传：不探测指纹、不尝试秒传，直接「源盘下载到服务器临时目录 → 上传落盘」。
  * 服务端一次性枚举源目录并创建持久化 relay 任务（POST /cross-transfer/plain-enqueue），
  * 入队即返回、进度在任务面板查看，关闭页面不影响。
  * 外壳样式与「跨盘秒传」共用 styles/cross-transfer.css（根节点挂 xfer-ui）。
@@ -89,17 +90,17 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown))
 
 const accountsLoaded = ref(false);
 
-const srcCount = computed(() => src.value?.sources.length || 0);
-const srcLabel = computed(() => {
-  if (!src.value) return "选择源账号 · 目录";
-  const names = src.value.sources.map((s) => s.name).join("、");
-  return srcCount.value <= 1
-    ? `${src.value.accName} · ${names || src.value.sources[0]?.path || "根目录"}`
-    : `${src.value.accName} · ${srcCount.value} 个目录`;
+const srcAccount = computed(() => accounts.value.find((account) => account.id === src.value?.accId));
+const dstAccount = computed(() => accounts.value.find((account) => account.id === dst.value?.accId));
+const srcPathLabel = computed(() => {
+  if (!src.value?.sources.length) return "选择源盘账号 · 目录";
+  if (src.value.sources.length === 1) return src.value.sources[0].path || "/";
+  return `已选 ${src.value.sources.length} 个目录`;
 });
-const dstLabel = computed(() =>
-  dst.value ? `${dst.value.accName} · ${dst.value.path}` : "选择目标账号 · 目录",
+const srcPathTitle = computed(() =>
+  src.value?.sources.map((item) => item.path || "/").join("\n") || "选择源盘账号 · 目录",
 );
+const dstPathLabel = computed(() => dst.value?.path || "选择落盘账号 · 目录");
 
 async function loadAccounts(force = false) {
   if (accountsLoaded.value && !force) return;
@@ -172,7 +173,7 @@ function onPickerResolve(payload: {
       accId: payload.accountId,
       accName: payload.accountName || acc?.name || String(payload.accountId),
       accDriverType: acc?.driver_type || "",
-      parentId: payload.parentId, // 根目录时为空串（后端按目标盘根处理）
+      parentId: payload.parentId, // 根目录时为空串（后端按落盘根处理）
       path: payload.path || "/",
     };
   }
@@ -262,71 +263,162 @@ async function startTransfer() {
     <div class="transfer-shell">
       <!-- 顶部：源 / 目标 名称条 -->
       <div class="transfer-topbar">
-        <div class="tb-side tb-src">
-          <span class="logo-chip s26"><SvgIcon name="hdd" size="1em" /></span>
-          <div class="tb-title">
-            <span>{{ src?.accName || "源网盘" }}</span>
-            <small>下载到服务器临时目录</small>
+        <button
+          type="button"
+          class="tb-side tb-src"
+          title="更改源盘目录"
+          aria-label="更改源盘目录"
+          @click="openPicker('src')"
+        >
+          <span class="logo-chip s26">
+            <DriverIcon
+              v-if="srcAccount"
+              :name="srcAccount.driver_card_name || srcAccount.name"
+              :color="srcAccount.driver_card_color"
+              :logo="srcAccount.driver_card_logo"
+              :size="36"
+            />
+            <SvgIcon v-else name="hdd" size="1em" />
+          </span>
+          <div class="tb-main">
+            <div class="tb-name-row">
+              <strong class="tb-name">{{ src?.accName || "源网盘" }}</strong>
+              <span class="panel-role">源盘</span>
+            </div>
+            <div class="tb-meta">
+              <span class="tb-path" :title="srcPathTitle">{{ srcPathLabel }}</span>
+              <span class="tb-change"><span>更改目录</span><SvgIcon name="chevron-right" size="10" /></span>
+            </div>
           </div>
-          <span class="panel-role">源</span>
-        </div>
+        </button>
         <div class="tb-mid">
           <button type="button" class="tb-swap" title="交换来源与目标" @click="swapSides">
             <SvgIcon name="right-left" size="1em" />
           </button>
           <span class="tb-swap-hint">可交换</span>
         </div>
-        <div class="tb-side tb-dst">
-          <span class="panel-role dst-role">目标</span>
-          <div class="tb-title tb-title-dst">
-            <span>{{ dst?.accName || "目标网盘" }}</span>
-            <small>由服务器中转上传</small>
+        <button
+          type="button"
+          class="tb-side tb-dst"
+          title="更改落盘目录"
+          aria-label="更改落盘目录"
+          @click="openPicker('dst')"
+        >
+          <div class="tb-main">
+            <div class="tb-name-row">
+              <span class="panel-role dst-role">落盘</span>
+              <strong class="tb-name">{{ dst?.accName || "目标盘" }}</strong>
+            </div>
+            <div class="tb-meta">
+              <span class="tb-change"><SvgIcon name="chevron-right" size="10" /><span>更改目录</span></span>
+              <span class="tb-path" :title="dstPathLabel">{{ dstPathLabel }}</span>
+            </div>
           </div>
-          <span class="logo-chip s26"><SvgIcon name="upload" size="1em" /></span>
-        </div>
+          <span class="logo-chip s26">
+            <DriverIcon
+              v-if="dstAccount"
+              :name="dstAccount.driver_card_name || dstAccount.name"
+              :color="dstAccount.driver_card_color"
+              :logo="dstAccount.driver_card_logo"
+              :size="36"
+            />
+            <SvgIcon v-else name="upload" size="1em" />
+          </span>
+        </button>
       </div>
 
       <!-- 主体：左右两栏 -->
       <div class="transfer-body">
         <div class="panel src">
-          <div class="panel-pick">
-            <button class="combo" @click="openPicker('src')">
-              <span class="c-ic"><SvgIcon name="hdd" size="1em" /></span>
-              <span class="c-text" :class="{ placeholder: !src }">{{ srcLabel }}</span>
-              <span class="c-caret"><SvgIcon name="chevron-down" size="1em" /></span>
-            </button>
-          </div>
+          <button
+            type="button"
+            class="tb-side tb-src mobile-endpoint"
+            title="更改源盘目录"
+            aria-label="更改源盘目录"
+            @click="openPicker('src')"
+          >
+            <span class="logo-chip s26">
+              <DriverIcon
+                v-if="srcAccount"
+                :name="srcAccount.driver_card_name || srcAccount.name"
+                :color="srcAccount.driver_card_color"
+                :logo="srcAccount.driver_card_logo"
+                :size="36"
+              />
+              <SvgIcon v-else name="hdd" size="1em" />
+            </span>
+            <div class="tb-main">
+              <div class="tb-name-row">
+                <strong class="tb-name">{{ src?.accName || "源网盘" }}</strong>
+                <span class="panel-role">源盘</span>
+              </div>
+              <div class="tb-meta">
+                <span class="tb-path" :title="srcPathTitle">{{ srcPathLabel }}</span>
+                <span class="tb-change"><span>更改目录</span><SvgIcon name="chevron-right" size="10" /></span>
+              </div>
+            </div>
+          </button>
           <div class="tree tree-host">
             <div v-if="src?.sources?.length" class="src-selected">
               <div v-for="(item, i) in src.sources" :key="i" class="src-item">
                 <SvgIcon name="folder" size="1em" />
                 <span class="src-item-path" :title="item.path">{{ item.path || "/" }}</span>
               </div>
-              <p class="src-tip"><SvgIcon name="circle-info" size="1em" /> 将保留目录结构、包含全部子目录与文件</p>
             </div>
             <div v-else class="tree-empty">选择源目录后，将按目录整树传输，不探测秒传指纹</div>
           </div>
+          <p v-if="src?.sources?.length" class="panel-hint">
+            <SvgIcon name="circle-info" size="1em" /> 将保留目录结构、包含全部子目录与文件
+          </p>
+        </div>
+
+        <div class="mobile-swap-row">
+          <button type="button" class="tb-swap" title="交换源盘与落盘" @click="swapSides">
+            <SvgIcon name="right-left" size="1em" />
+          </button>
+          <span class="tb-swap-hint">可交换</span>
         </div>
 
         <div class="panel dst">
-          <div class="panel-pick">
-            <button class="combo" @click="openPicker('dst')">
-              <span class="c-ic"><SvgIcon name="hdd" size="1em" /></span>
-              <span class="c-text" :class="{ placeholder: !dst }">{{ dstLabel }}</span>
-              <span class="c-caret"><SvgIcon name="chevron-down" size="1em" /></span>
-            </button>
-          </div>
+          <button
+            type="button"
+            class="tb-side tb-dst mobile-endpoint"
+            title="更改落盘目录"
+            aria-label="更改落盘目录"
+            @click="openPicker('dst')"
+          >
+            <div class="tb-main">
+              <div class="tb-name-row">
+                <span class="panel-role dst-role">落盘</span>
+                <strong class="tb-name">{{ dst?.accName || "目标盘" }}</strong>
+              </div>
+              <div class="tb-meta">
+                <span class="tb-change"><SvgIcon name="chevron-right" size="10" /><span>更改目录</span></span>
+                <span class="tb-path" :title="dstPathLabel">{{ dstPathLabel }}</span>
+              </div>
+            </div>
+            <span class="logo-chip s26">
+              <DriverIcon
+                v-if="dstAccount"
+                :name="dstAccount.driver_card_name || dstAccount.name"
+                :color="dstAccount.driver_card_color"
+                :logo="dstAccount.driver_card_logo"
+                :size="36"
+              />
+              <SvgIcon v-else name="upload" size="1em" />
+            </span>
+          </button>
           <div class="tree">
             <div v-if="dst" class="src-selected">
               <div class="src-item"><SvgIcon name="folder" size="1em" /><span class="src-item-path" :title="dst.path">{{ dst.path || "/" }}</span></div>
-              <p class="src-tip"><SvgIcon name="circle-info" size="1em" /> 上传前会自动创建缺失的目标子目录</p>
             </div>
-            <div v-else class="tree-empty">选择目标目录，媒体上传后在此目录下按来源结构存放</div>
+            <div v-else class="tree-empty">选择落盘目录，媒体上传后在此目录下按来源结构存放</div>
           </div>
+          <p v-if="dst" class="panel-hint">
+            <SvgIcon name="circle-info" size="1em" /> 上传前会自动创建缺失的目标子目录
+          </p>
         </div>
       </div>
-    </div>
-
     <!-- 底部操作：状态 + 设置齿轮 + 开始按钮 -->
     <div class="ct-plain-footer">
       <div class="plain-status-group">
@@ -339,6 +431,7 @@ async function startTransfer() {
           <i></i>
           <span class="plain-stat"><b class="fail">{{ plainMetrics.failed }}</b><small>失败</small></span>
         </div>
+        <span v-if="!running && !result" class="ct-footer-hint">选择源目录和落盘目录后开始传输</span>
         <div v-if="running || result" class="plain-progress">
           <template v-if="running">
             <div class="plain-progress-main">
@@ -392,16 +485,17 @@ async function startTransfer() {
                     @click="conflict = 'overwrite'"
                   >覆盖</button>
                 </div>
-                <p class="ct-settings-fallback-hint">默认读取系统设置；目标盘不支持覆盖时自动降级为重命名。</p>
+                <p class="ct-settings-fallback-hint">默认读取系统设置；落盘不支持覆盖时自动降级为重命名。</p>
               </div>
             </div>
           </div>
         </div>
-        <button class="ct-btn ct-btn-go" :disabled="!canStart" @click="startTransfer">
+        <button class="ct-btn ct-action-single" :disabled="!canStart" @click="startTransfer">
           <SvgIcon :name="running ? 'spinner' : 'cloud-arrow-down'" size="1em" :class="{ spin: running }" />
           {{ running ? "正在入队…" : "开始传输" }}
         </button>
       </div>
+    </div>
     </div>
 
     <FolderPickerModal
@@ -413,7 +507,7 @@ async function startTransfer() {
       :multi-select="pickerMulti"
       :initial-location-mode="pickerLocationMode"
       :selection-restore-mode="pickerMode === 'src' ? 'reset' : 'preserve'"
-      :title="pickerMode === 'src' ? '选择源目录（可多选）' : '选择目标目录'"
+      :title="pickerMode === 'src' ? '选择源目录（可多选）' : '选择落盘目录'"
       :confirm-text="pickerMode === 'src' ? '确认选择' : '选择当前目录'"
       show-refresh
       @close="pickerOpen = false"
@@ -427,7 +521,20 @@ async function startTransfer() {
 .ct-plain {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0;
+  height: 100%;
+  min-height: 0;
+}
+
+.ct-plain .transfer-shell {
+  flex: 1;
+  min-height: 0;
+}
+
+@media (max-width: 1080px) {
+  .ct-plain {
+    height: auto;
+  }
 }
 
 /* 普传没有顶部 flow 线路条，去掉共享样式里为秒传 flow 预留的外壳上边距，与其它页面 Tab 内容对齐 */
@@ -455,7 +562,19 @@ async function startTransfer() {
 .src-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; font-size: 13px; }
 .src-item > i, .src-item > .lp-svg-icon { color: #f59e0b; }
 .src-item-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.src-tip { margin-top: 8px; font-size: 12px; color: var(--text-secondary); display: flex; gap: 6px; align-items: center; }
+.panel-hint {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 7px 14px;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  background: color-mix(in srgb, var(--bg) 22%, var(--card-bg));
+}
+.panel-hint .lp-svg-icon { color: var(--dim); flex: none; }
 
 /* 底部操作条 */
 .ct-plain-footer {
@@ -465,10 +584,11 @@ async function startTransfer() {
   gap: 12px;
   flex-wrap: wrap;
   background: var(--card-bg);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-soft);
-  padding: 10px 14px;
+  border: 0;
+  border-top: 1px solid var(--border-color);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 12px 16px;
 }
 .plain-status-group { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-start; gap: 14px; }
 .plain-stats { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
@@ -488,6 +608,33 @@ async function startTransfer() {
 .plain-task-link:hover { border-color: color-mix(in srgb, var(--brand) 36%, transparent); background: color-mix(in srgb, var(--brand) 10%, transparent); }
 .plain-task-link i, .plain-task-link .lp-svg-icon { font-size: 10px; }
 @keyframes plain-progress-loading { from { transform: translateX(-110%); } to { transform: translateX(310%); } }
+
+@media (max-width: 1080px) {
+  .ct-plain-footer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 11px 14px;
+  }
+  .plain-status-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    width: 100%;
+    flex: none;
+  }
+  .plain-stats { width: 100%; justify-content: space-between; gap: 6px; }
+  .plain-progress { flex: none; width: 100%; min-width: 0; overflow-x: auto; }
+  .footer-island {
+    position: relative;
+    display: flex;
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+  }
+  .footer-island .ct-settings-menu { position: static; margin-right: auto; }
+  .ct-plain .ct-settings-pop { left: 0; right: auto; max-width: 100%; }
+}
 
 @media (max-width: 720px) {
   .plain-status-group { flex-wrap: wrap; gap: 8px 12px; }

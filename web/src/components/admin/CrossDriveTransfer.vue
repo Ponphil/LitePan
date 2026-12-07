@@ -1,15 +1,70 @@
 <template>
   <div class="cross-transfer">
-    <div class="transfer-shell">
-      <div class="transfer-topbar">
-        <div class="tb-side tb-src">
-          <span class="logo-chip s26"><img v-if="srcPan.logo" :src="srcPan.logo" :alt="srcPan.name" @error="hideImg"></span>
-          <div class="tb-title">
-            <span>{{ srcPan.name || '源网盘' }}</span>
-            <small>读取文件指纹</small>
-          </div>
-          <span class="panel-role">源</span>
+    <div v-if="routesLoading" class="route-state">
+      <BusySpinner :size="24" color="var(--primary-color)" />
+      <strong>正在加载秒传线路…</strong>
+      <span>读取服务器优先路线和浏览器兜底路线</span>
+    </div>
+
+    <div v-else-if="routesError" class="route-state">
+      <SvgIcon name="triangle-exclamation" size="24" />
+      <strong>线路加载失败</strong>
+      <span>{{ routesError }}</span>
+      <button type="button" class="route-state__btn" @click="loadRoutes">重试</button>
+    </div>
+
+    <div v-else-if="!routes.length" class="route-state">
+      <SvgIcon name="filter-circle-xmark" size="24" />
+      <strong>暂无可用秒传线路</strong>
+      <span>请先在存储管理中添加可用网盘账号，再刷新线路</span>
+      <button type="button" class="route-state__btn" @click="loadRoutes">刷新线路</button>
+    </div>
+
+    <div v-else-if="!hasRoute" class="route-onboarding">
+      <div class="mx-shell mx-shell--inline mx-shell--light">
+        <div class="mx-bar">
+          <div class="mx-title">秒传星图</div>
+          <div class="mx-status">{{ statusText }}</div>
         </div>
+        <div class="mx-scroll">
+          <CrossDriveTopologyView
+            :routes="routes"
+            :selected-id="mxSelected ? mxSelected.route.id : null"
+            :selected-dir="selectedView ? { from: selectedView.from.driver, to: selectedView.to.driver } : null"
+            theme="light"
+            @select="onMatrixPatchSelect"
+            @reselect="mxSelected = null"
+          />
+        </div>
+        <div class="mx-foot">
+          <button type="button" class="mx-btn go" :disabled="!mxSelected" @click="applyMatrixSelection">
+            使用此线路
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-else class="transfer-shell">
+      <div class="transfer-topbar">
+        <button
+          type="button"
+          class="tb-side tb-src"
+          title="更改源盘目录"
+          :aria-label="`更改源盘目录，${srcHeaderName}`"
+          @click="openPicker('src')"
+        >
+          <span class="logo-chip s26"><img v-if="srcPan.logo" :src="srcPan.logo" :alt="srcPan.name" @error="hideImg"></span>
+          <div class="tb-main">
+            <div class="tb-name-row">
+              <strong class="tb-name" :title="srcHeaderName">{{ srcHeaderName }}</strong>
+              <span class="panel-role">源盘</span>
+            </div>
+            <div class="tb-meta">
+              <span class="tb-path" :title="srcPathTitle">{{ srcPathLabel }}</span>
+              <span class="tb-change"><span>更改目录</span><SvgIcon name="chevron-right" size="10" /></span>
+            </div>
+          </div>
+        </button>
         <div class="tb-mid">
           <button
             v-if="routeBidirectional"
@@ -26,25 +81,48 @@
           </span>
           <span v-if="routeBidirectional" class="tb-swap-hint">可交换</span>
         </div>
-        <div class="tb-side tb-dst">
-          <span class="panel-role dst-role">目标</span>
-          <div class="tb-title tb-title-dst">
-            <span>{{ dstPan.name || '目标网盘' }}</span>
-            <small>秒传命中后转存</small>
+        <button
+          type="button"
+          class="tb-side tb-dst"
+          title="更改落盘目录"
+          :aria-label="`更改落盘目录，${dstHeaderName}`"
+          @click="openPicker('dst')"
+        >
+          <div class="tb-main">
+            <div class="tb-name-row">
+              <span class="panel-role dst-role">落盘</span>
+              <strong class="tb-name" :title="dstHeaderName">{{ dstHeaderName }}</strong>
+            </div>
+            <div class="tb-meta">
+              <span class="tb-change"><SvgIcon name="chevron-right" size="10" /><span>更改目录</span></span>
+              <span class="tb-path" :title="dstPathLabel">{{ dstPathLabel }}</span>
+            </div>
           </div>
           <span class="logo-chip s26"><img v-if="dstPan.logo" :src="dstPan.logo" :alt="dstPan.name" @error="hideImg"></span>
-        </div>
+        </button>
       </div>
 
       <div class="transfer-body">
       <div class="panel src">
-        <div class="panel-pick">
-          <button class="combo" @click="openPicker('src')">
-            <span class="c-ic"><SvgIcon name="hdd" size="1em" /></span>
-            <span class="c-text" :class="{ placeholder: !src }" :title="srcPickerTitle">{{ srcPickerText }}</span>
-            <span class="c-caret"><SvgIcon name="chevron-down" size="1em" /></span>
-          </button>
-        </div>
+        <button
+          type="button"
+          class="tb-side tb-src mobile-endpoint"
+          title="更改源盘目录"
+          :aria-label="`更改源盘目录，${srcHeaderName}`"
+          @click="openPicker('src')"
+        >
+          <span class="logo-chip s26"><img v-if="srcPan.logo" :src="srcPan.logo" :alt="srcPan.name" @error="hideImg"></span>
+          <div class="tb-main">
+            <div class="tb-name-row">
+              <strong class="tb-name" :title="srcHeaderName">{{ srcHeaderName }}</strong>
+              <span class="panel-role">源盘</span>
+            </div>
+            <div class="tb-meta">
+              <span class="tb-path" :title="srcPathTitle">{{ srcPathLabel }}</span>
+              <span class="tb-change"><span>更改目录</span><SvgIcon name="chevron-right" size="10" /></span>
+            </div>
+          </div>
+        </button>
         <div class="tree tree-host" ref="srcTreeRef">
           <div v-if="scanSummary && !phaseStatus" class="tree-scan-banner" :class="{ warn: scanSummary.warn }">
             <SvgIcon :name="scanSummary.warn ? 'triangle-exclamation' : 'circle-check'" size="1em" />
@@ -63,21 +141,42 @@
         </div>
       </div>
 
-      <div class="panel dst">
-        <div class="panel-pick">
-          <button class="combo" @click="openPicker('dst')">
-            <span class="c-ic"><SvgIcon name="hdd" size="1em" /></span>
-            <span class="c-text" :class="{ placeholder: !dst }">{{ dst ? (dst.accName + ' · ' + dst.path) : '选择账号 · 目录' }}</span>
-            <span class="c-caret"><SvgIcon name="chevron-down" size="1em" /></span>
+      <div class="mobile-swap-row">
+        <template v-if="routeBidirectional">
+          <button type="button" class="tb-swap" title="交换源与目标" :disabled="!!running" @click="swap">
+            <SvgIcon name="right-left" size="1em" />
           </button>
-        </div>
+          <span class="tb-swap-hint">可交换</span>
+        </template>
+        <span v-else class="tb-flow" title="单向线路，不可交换"><SvgIcon name="arrow-right-long" size="1em" /></span>
+      </div>
+
+      <div class="panel dst">
+        <button
+          type="button"
+          class="tb-side tb-dst mobile-endpoint"
+          title="更改落盘目录"
+          :aria-label="`更改落盘目录，${dstHeaderName}`"
+          @click="openPicker('dst')"
+        >
+          <div class="tb-main">
+            <div class="tb-name-row">
+              <span class="panel-role dst-role">落盘</span>
+              <strong class="tb-name" :title="dstHeaderName">{{ dstHeaderName }}</strong>
+            </div>
+            <div class="tb-meta">
+              <span class="tb-change"><SvgIcon name="chevron-right" size="10" /><span>更改目录</span></span>
+              <span class="tb-path" :title="dstPathLabel">{{ dstPathLabel }}</span>
+            </div>
+          </div>
+          <span class="logo-chip s26"><img v-if="dstPan.logo" :src="dstPan.logo" :alt="dstPan.name" @error="hideImg"></span>
+        </button>
         <div class="tree">
           <div v-if="!dstTree || !dstTree.length" class="tree-empty">秒传完成后显示已转存文件</div>
           <CrossTransferTree v-else :nodes="dstTree" mode="dst" :depth="0" />
         </div>
       </div>
       </div>
-    </div>
 
     <div class="ct-footer">
       <div class="ct-footer-bar">
@@ -99,7 +198,7 @@
 
         <div class="ct-footer-center">
           <div v-if="showProgressBar" class="ft-center-progress">
-            <p v-if="running === 'probe'" class="ft-prog-hint">正在检测目标盘；支持预判时不会实际转存</p>
+            <p v-if="running === 'probe'" class="ft-prog-hint">正在检测落盘；支持预判时不会实际转存</p>
             <div class="ft-prog-row">
               <div class="ft-track"><i :style="{ width: barWidth + '%' }"></i></div>
               <span class="ft-pct">{{ barWidth }}%</span>
@@ -218,26 +317,29 @@
               </div>
             </Teleport>
           </div>
-          <button
-            class="ct-btn"
-            :class="running === 'probe' ? 'ct-btn-danger' : 'ct-btn-primary'"
-            :disabled="running === 'probe' ? false : !canProbe"
-            @click="running === 'probe' ? stopRun() : probe()"
-          >
-            <SvgIcon :name="running === 'probe' ? 'stop' : 'magnifying-glass'" size="1em" />
-            {{ running === 'probe' ? '停止试探' : '试探秒传' }}
-          </button>
-          <button
-            class="ct-btn"
-            :class="running === 'exec' ? 'ct-btn-danger' : 'ct-btn-go'"
-            :disabled="running === 'exec' ? false : !canStart"
-            @click="running === 'exec' ? stopRun() : start()"
-          >
-            <SvgIcon :name="running === 'exec' ? 'stop' : 'bolt'" size="1em" />
-            {{ running === 'exec' ? '停止' : '开始传输' }}
-          </button>
+          <div class="ct-action-group">
+            <button
+              class="ct-btn ct-action-probe"
+              :class="{ 'ct-btn-danger': running === 'probe' }"
+              :disabled="running === 'probe' ? false : !canProbe"
+              @click="running === 'probe' ? stopRun() : probe()"
+            >
+              <SvgIcon :name="running === 'probe' ? 'stop' : 'magnifying-glass'" size="1em" />
+              {{ running === 'probe' ? '停止试探' : '试探秒传' }}
+            </button>
+            <button
+              class="ct-btn ct-action-transfer"
+              :class="{ 'ct-btn-danger': running === 'exec' }"
+              :disabled="running === 'exec' ? false : !canStart"
+              @click="running === 'exec' ? stopRun() : start()"
+            >
+              <SvgIcon :name="running === 'exec' ? 'stop' : 'bolt'" size="1em" />
+              {{ running === 'exec' ? '停止' : '开始传输' }}
+            </button>
+          </div>
         </div>
       </div>
+    </div>
     </div>
 
     <FolderPickerModal
@@ -249,7 +351,7 @@
       :multi-select="pickerMode === 'src'"
       :initial-location-mode="pickerMode === 'src' ? 'root' : 'preserve'"
       :selection-restore-mode="pickerMode === 'src' ? 'reset' : 'preserve'"
-      :title="pickerMode === 'src' ? '选择源目录' : '选择目标目录'"
+      :title="pickerMode === 'src' ? '选择源目录' : '选择落盘目录'"
       :confirm-text="pickerMode === 'src' ? '确认选择' : '选择当前目录'"
       show-refresh
       @close="pickerOpen = false"
@@ -337,6 +439,8 @@ const footerScrollTips = [
 ]
 
 const routes = ref([])
+const routesLoading = ref(true)
+const routesError = ref("")
 const activeId = ref('')
 const swapped = ref(false)
 let pendingRouteSave = Promise.resolve()
@@ -383,14 +487,15 @@ const currentFooterTip = computed(() => footerScrollTips[footerTipIndex.value] |
 const isScanPhase = computed(() => phaseStatus.value.includes('扫描'))
 const isBaiduMd5Route = computed(() => curRoute.value?.method === 'md5' && srcDriver.value === 'baidu_open')
 const sourceRoots = computed(() => Array.isArray(src.value?.sources) ? src.value.sources : [])
-const srcPickerText = computed(() => {
-  if (!src.value) return '选择账号 · 目录'
-  if (sourceRoots.value.length === 1) return `${src.value.accName} · ${sourceRoots.value[0].path}`
-  return `${src.value.accName} · 已选 ${sourceRoots.value.length} 个目录`
+const srcPathLabel = computed(() => {
+  if (!src.value) return '选择源盘账号 · 目录'
+  if (sourceRoots.value.length === 1) return sourceRoots.value[0].path || '/'
+  return `已选 ${sourceRoots.value.length} 个目录`
 })
-const srcPickerTitle = computed(() => (
-  src.value ? sourceRoots.value.map(item => item.path).join('\n') : ''
+const srcPathTitle = computed(() => (
+  src.value ? sourceRoots.value.map(item => item.path).join('\n') : '选择源盘账号 · 目录'
 ))
+const dstPathLabel = computed(() => dst.value?.path || '选择落盘账号 · 目录')
 
 const accounts = ref([])
 const srcTreeRef = ref(null)
@@ -409,12 +514,14 @@ const dstDriver = computed(() => {
 })
 const srcPan = computed(() => panOf(srcDriver.value))
 const dstPan = computed(() => panOf(dstDriver.value))
+const srcHeaderName = computed(() => src.value?.accName || srcPan.value.name || '源网盘')
+const dstHeaderName = computed(() => dst.value?.accName || dstPan.value.name || '目标盘')
 
 const dstMeta = computed(() => {
   if (!curRoute.value) return null
   return swapped.value ? curRoute.value.from : curRoute.value.to
 })
-const dstName = computed(() => dstMeta.value?.name || '目标盘')
+const dstName = computed(() => dstMeta.value?.name || '落盘')
 const dstConflictPolicies = computed(() => {
   const p = dstMeta.value?.conflict_policies
   return Array.isArray(p) && p.length ? p : ['skip', 'rename', 'overwrite']
@@ -894,7 +1001,7 @@ async function probe() {
       return
     } else if (probeErrors.size) {
       const detail = Array.from(probeErrors).slice(0, 2).join('；')
-      notify('warning', `目标盘试探报错：${detail}（可秒传 ${metrics.ok}/${metrics.total}，其余可能为未命中或受目标盘限制）`)
+      notify('warning', `落盘试探报错：${detail}（可秒传 ${metrics.ok}/${metrics.total}，其余可能为未命中或受落盘限制）`)
     } else {
       notify('success', `试探完成，可秒传 ${metrics.ok}/${metrics.total}`)
     }
@@ -1153,29 +1260,33 @@ function normalizeRouteDirection(route) {
 }
 
 async function loadRoutes() {
+  routesLoading.value = true
+  routesError.value = ""
   const savedRoute = getCrossTransferLastRoute().catch(() => null)
   try {
     routes.value = (await listCrossTransferRoutes()).map(normalizeRouteDirection)
-  } catch (e) {
-    notify('error', '获取线路失败: ' + (e instanceof Error ? e.message : String(e)))
-    return
-  }
-  const direction = (await savedRoute) ?? readCachedRoute()
-  if (!direction || hasRoute.value || matrixOpen.value) return
+    const direction = (await savedRoute) ?? readCachedRoute()
+    if (!direction || hasRoute.value || matrixOpen.value) return
 
-  const { source_driver: source, target_driver: target } = direction
-  const route = routes.value.find(({ from, to, bidirectional }) => (
-    (from.driver === source && to.driver === target)
-    || (bidirectional && to.driver === source && from.driver === target)
-  ))
-  if (!route) {
-    cacheRoute(null)
-    notify('warning', '上次使用的线路已不可用，请重新选择')
-    return
+    const { source_driver: source, target_driver: target } = direction
+    const route = routes.value.find(({ from, to, bidirectional }) => (
+      (from.driver === source && to.driver === target)
+      || (bidirectional && to.driver === source && from.driver === target)
+    ))
+    if (!route) {
+      cacheRoute(null)
+      notify('warning', '上次使用的线路已不可用，请重新选择')
+      return
+    }
+    activeId.value = route.id
+    swapped.value = route.from.driver !== source
+    cacheRoute(direction)
+  } catch (e) {
+    routesError.value = e instanceof Error ? e.message : String(e)
+    notify('error', '获取线路失败: ' + routesError.value)
+  } finally {
+    routesLoading.value = false
   }
-  activeId.value = route.id
-  swapped.value = route.from.driver !== source
-  cacheRoute(direction)
 }
 
 function readCachedRoute() {
@@ -1257,7 +1368,7 @@ function toggleSettingsMenu(e) {
   if (settingsOpen.value) nextTick(() => updateSettingsDropdownPos())
 }
 
-function onDocClick(e) {
+function onDocPointerDown(e) {
   if (!settingsOpen.value) return
   const menu = settingsMenuRef.value
   const panel = settingsDropdownRef.value
@@ -1288,7 +1399,6 @@ watch(showFooterScrollTips, (show) => {
 function activateUi() {
   if (uiActive) return
   uiActive = true
-  document.addEventListener('click', onDocClick)
   window.addEventListener('scroll', onSettingsReposition, true)
   window.addEventListener('resize', onSettingsReposition)
   if (showFooterScrollTips.value) startFooterTipTimer()
@@ -1300,7 +1410,6 @@ function deactivateUi() {
   settingsOpen.value = false
   pickerOpen.value = false
   stopFooterTipTimer()
-  document.removeEventListener('click', onDocClick)
   window.removeEventListener('scroll', onSettingsReposition, true)
   window.removeEventListener('resize', onSettingsReposition)
 }
@@ -1309,17 +1418,23 @@ onMounted(() => {
   loadCtSettings()
   loadRoutes()
   loadAccounts()
+  document.addEventListener('pointerdown', onDocPointerDown, true)
 })
 onActivated(activateUi)
 onDeactivated(deactivateUi)
 onUnmounted(() => {
   abortCtrl.value?.abort()
   deactivateUi()
+  document.removeEventListener('pointerdown', onDocPointerDown, true)
 })
 </script>
 
 <style scoped>
 .cross-transfer {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   color: var(--text);
   --card-bg: var(--surface);
   --app-bg: var(--bg);
@@ -1329,8 +1444,12 @@ onUnmounted(() => {
   --text-regular: var(--text-regular);
   --primary-color: var(--brand);
   --primary-color-end: var(--brand-end);
-}.logo-chip { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }.logo-chip img { object-fit: contain; border-radius: var(--radius-sm); }.logo-chip.s26 { width: 26px; height: 26px; }.logo-chip.s26 img { width: 26px; height: 26px; }.transfer-shell {
+}.logo-chip { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }.logo-chip img { object-fit: contain; border-radius: var(--radius-sm); }.logo-chip.s26 { width: 26px; height: 26px; }.logo-chip.s26 img { width: 26px; height: 26px; }.transfer-topbar .logo-chip.s26 { width: 36px; height: 36px; }.transfer-topbar .logo-chip.s26 img { width: 36px; height: 36px; }.transfer-shell {
   margin-top: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   background: var(--card-bg);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
@@ -1344,7 +1463,7 @@ onUnmounted(() => {
   padding: 10px 14px;
   background: color-mix(in srgb, var(--app-bg) 55%, var(--card-bg));
   border-bottom: 1px solid var(--border-color);
-}.tb-side { display: flex; align-items: center; gap: 8px; min-width: 0; }.tb-side.tb-dst { justify-content: flex-end; }.tb-title { min-width: 0; }.tb-title span { display: block; font-weight: 700; font-size: 14px; line-height: 1.25; }.tb-title small { display: block; font-size: 11px; font-weight: 500; color: var(--text-secondary); }.tb-title-dst { text-align: right; }.panel-role { flex-shrink: 0; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: var(--radius-pill); }.tb-src .panel-role { background: rgba(76,116,223,.12); color: #2952cc; }.dst-role { background: rgba(255,140,66,.16); color: #c2410c; }.tb-mid {
+}.tb-side { position: relative; isolation: isolate; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }.tb-side.tb-dst { justify-content: flex-end; text-align: right; }.tb-side:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 3px; border-radius: var(--radius-sm); }.tb-side::before { content: ""; position: absolute; inset: -8px -10px; z-index: 0; border-radius: var(--radius-md); background: transparent; transition: background-color .15s ease; pointer-events: none; }.tb-side > * { position: relative; z-index: 1; }.tb-side:hover::before, .tb-side:focus-visible::before { background: color-mix(in srgb, var(--primary-color) 7%, transparent); }.tb-main { flex: 1; min-width: 0; display: grid; gap: 3px; }.tb-name-row { display: flex; align-items: center; gap: 8px; min-width: 0; }.tb-dst .tb-name-row { justify-content: flex-end; }.tb-name { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 700; line-height: 1.25; }.tb-meta { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--text-secondary); font-size: 11px; line-height: 1.35; }.tb-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.tb-dst .tb-main { text-align: right; }.tb-dst .tb-meta { justify-content: flex-end; }.tb-change { display: inline-flex; align-items: center; gap: 5px; flex: none; margin-left: 8px; color: var(--primary-color); font-size: 11px; line-height: 1; white-space: nowrap; }.tb-change .lp-svg-icon { width: 10px; height: 10px; }.tb-dst .tb-change { margin-left: 0; margin-right: 8px; }.tb-dst .tb-change .lp-svg-icon { transform: rotate(180deg); }.tb-title { min-width: 0; }.tb-title span { display: block; font-weight: 700; font-size: 14px; line-height: 1.25; }.tb-title small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 500; color: var(--text-secondary); }.tb-title-dst { text-align: right; }.panel-role { flex-shrink: 0; display: inline-flex; align-items: center; padding: 2px 7px; border: 1px solid transparent; border-radius: 6px; font-size: 10.5px; font-weight: 650; line-height: 1.45; letter-spacing: .02em; }.tb-src .panel-role { background: rgba(76,116,223,.09); border-color: rgba(76,116,223,.1); color: #315cc8; }.dst-role { background: rgba(255,140,66,.1); border-color: rgba(194,65,12,.1); color: #b45309; }.tb-mid {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1378,7 +1497,7 @@ onUnmounted(() => {
 }.tb-swap:hover {
   background: rgba(76,116,223,.16);
   border-color: rgba(76,116,223,.3);
-}.tb-swap-hint { font-size: 10px; color: var(--text-secondary); white-space: nowrap; line-height: 1; }.transfer-body { display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; }.panel { background: var(--card-bg); min-width: 0; overflow: hidden; display: flex; flex-direction: column; }.panel.src { border-right: 1px solid var(--border-color); }.panel-pick { padding: 12px 16px; border-bottom: 1px solid var(--border-color); box-sizing: border-box; }.combo {
+}.tb-swap-hint { font-size: 10px; color: var(--text-secondary); white-space: nowrap; line-height: 1; }.transfer-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; }.panel { background: var(--card-bg); min-width: 0; overflow: hidden; display: flex; flex-direction: column; }.panel.src { border-right: 1px solid var(--border-color); }.panel-pick { padding: 12px 16px; border-bottom: 1px solid var(--border-color); box-sizing: border-box; }.combo {
   width: 100%;
   height: 40px;
   box-sizing: border-box;
@@ -1401,7 +1520,7 @@ onUnmounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: 20px;
-}.combo .c-text.placeholder { color: var(--text-secondary); }.combo .c-caret { color: var(--text-secondary); flex: 0 0 auto; line-height: 1; }.tree { padding: 6px; height: 300px; overflow: auto; }.tree-host { position: relative; }.tree-empty { color: var(--text-secondary); padding: 28px 12px; text-align: center; }.tree-scan-banner {
+}.combo .c-text.placeholder { color: var(--text-secondary); }.combo .c-caret { color: var(--text-secondary); flex: 0 0 auto; line-height: 1; }.tree { flex: 1; min-height: 0; height: auto; padding: 6px; overflow: auto; }.tree-host { position: relative; }.tree-empty { color: var(--text-secondary); padding: 28px 12px; text-align: center; }.tree-scan-banner {
   display: flex; align-items: flex-start; gap: 8px;
   margin: 4px 6px 8px; padding: 8px 10px; border-radius: var(--radius-md);
   font-size: 12px; line-height: 1.45; color: var(--text-secondary);
@@ -1424,17 +1543,18 @@ onUnmounted(() => {
   0% { transform: translateX(-120%); }
   100% { transform: translateX(320%); }
 }.ct-footer {
-  margin-top: 10px;
+  margin-top: 0;
   background: linear-gradient(180deg, var(--card-bg), color-mix(in srgb, var(--app-bg) 40%, var(--card-bg)));
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-soft);
+  border: 0;
+  border-top: 1px solid var(--border-color);
+  border-radius: 0;
+  box-shadow: none;
   overflow: visible;
 }.ct-footer-bar {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 10px 14px;
+  padding: 12px 16px;
 }.ct-footer-left {
   flex: 0 0 auto;
   min-width: 0;
@@ -1528,14 +1648,41 @@ onUnmounted(() => {
 }.footer-island {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px;
+  gap: 8px;
+  padding: 0;
   flex-shrink: 0;
-  border-radius: var(--radius-md);
-  background: var(--card-bg);
-  border: 1px solid var(--border-color);
-  box-shadow: var(--shadow-soft);
-}.footer-island .ct-settings-trigger { border: none; background: transparent; box-shadow: none; }.ct-relay-inline-hint {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.ct-action-group {
+  display: flex;
+  flex: none;
+  width: 176px;
+  height: 38px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.ct-action-group .ct-btn {
+  justify-content: center;
+  flex: 1 1 50%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
+  font-size: 12px;
+}
+.ct-action-group .ct-btn:first-child { border-radius: 10px 0 0 10px; }
+.ct-action-group .ct-btn:last-child { border-radius: 0 10px 10px 0; }
+.ct-action-probe:not(:disabled):not(.ct-btn-danger) { background: linear-gradient(135deg, var(--primary-color), var(--primary-color-end)); color: #fff; }
+.ct-action-transfer:not(:disabled):not(.ct-btn-danger) { background: linear-gradient(135deg, #16a34a, #22c55e); color: #fff; }
+.ct-action-group .ct-btn + .ct-btn { box-shadow: inset 1px 0 0 rgba(255,255,255,.28); }
+.ct-action-probe:not(:disabled):not(.ct-btn-danger):hover,
+.ct-action-transfer:not(:disabled):not(.ct-btn-danger):hover { filter: brightness(.96); }
+.ct-action-group .ct-btn:disabled { opacity: 1; background: var(--surface-sunken); border: 1px solid var(--border); color: var(--text-muted); box-shadow: none; filter: none; }
+.ct-action-group .ct-btn:disabled + .ct-btn:disabled { border-left-color: var(--border); }.footer-island .ct-settings-trigger { border: none; background: transparent; box-shadow: none; }.ct-relay-inline-hint {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1654,21 +1801,119 @@ onUnmounted(() => {
   background: var(--brutal-yellow);
   color: var(--brutal-ink);
   box-shadow: none;
-}@media (max-width: 1080px) {
-  .transfer-topbar { grid-template-columns: 1fr; gap: 8px; text-align: center; }
-  .tb-side.tb-src, .tb-side.tb-dst { justify-content: center; }
-  .tb-title-dst { text-align: center; }
+}.route-state {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--card-bg);
+  color: var(--text-secondary);
+  text-align: center;
+}
+.route-state strong { color: var(--text-main); font-size: 14px; }
+.route-state span { max-width: 420px; font-size: 12px; line-height: 1.55; }
+.route-state__btn { margin-top: 6px; padding: 8px 14px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--card-bg); color: var(--text-regular); font-size: 12px; font-weight: 600; cursor: pointer; }
+.route-state__btn:hover { border-color: color-mix(in srgb, var(--primary-color) 35%, var(--border-color)); color: var(--primary-color); }
+.route-onboarding { flex: 1; min-height: 0; display: flex; }
+.route-onboarding .mx-shell--inline { width: 100%; max-height: none; height: 100%; border-radius: var(--radius-lg); box-shadow: none; }
+.route-onboarding .mx-shell--light {
+  color: var(--text);
+  background: #f8fbff;
+  border: 1px solid var(--border-color);
+  box-shadow: none;
+}
+.mx-shell--light .mx-bar { color: var(--text); border-bottom: 1px solid var(--border-color); padding-bottom: 12px; }
+.mx-shell--light .mx-title { color: var(--text); }
+.mx-shell--light .mx-status { color: var(--text-secondary); }
+.mx-shell--light .mx-scroll { color: var(--text); }
+.mx-shell--light .mx-foot { border-top: 1px solid var(--border-color); }
+.mx-shell--light .mx-btn { border-color: var(--border-color); background: var(--card-bg); color: var(--text-secondary); }
+.mx-shell--light .mx-btn.go { border-color: transparent; background: linear-gradient(135deg, var(--primary-color), var(--primary-color-end)); color: #fff; box-shadow: 0 5px 14px rgba(76, 116, 223, 0.22); }
+.mx-shell--light .mx-btn.go:disabled { opacity: 1; background: var(--surface-sunken); border-color: var(--border-color); color: var(--text-muted); box-shadow: none; }
+.route-onboarding .mx-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 有剩余高度时上下均分；星图高于容器时 auto margin 归零，仍从顶部开始滚动。 */
+.route-onboarding .mx-scroll > * { width: 100%; margin-block: auto; }
+
+.tb-side.mobile-endpoint,
+.mobile-swap-row { display: none; }
+
+@media (max-width: 1080px) {
+  .transfer-topbar { display: none; }
+  .tb-side.mobile-endpoint {
+    display: flex;
+    width: 100%;
+    min-height: 58px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--card-bg);
+  }
+  .mobile-swap-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 42px;
+    padding: 3px 0;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--card-bg);
+  }
+  .mobile-swap-row .tb-swap .lp-svg-icon,
+  .mobile-swap-row .tb-flow .lp-svg-icon {
+    transform: rotate(90deg);
+  }
+  .transfer-shell { flex: none; }
+  .transfer-body { flex: none; }
+  .tree { flex: none; height: 300px; }
+  .cross-transfer { height: auto; }
+  .transfer-topbar { grid-template-columns: 1fr; gap: 8px; text-align: left; }
+  .tb-side.tb-src, .tb-side.tb-dst { justify-content: flex-start; }
+  .tb-title-dst { text-align: left; }
+  .tb-dst { text-align: left; }
+  .tb-dst .logo-chip { order: 1; }
+  .tb-dst .tb-main { order: 2; text-align: left; }
+  .tb-dst .tb-name-row { justify-content: flex-start; }
+  .tb-dst .tb-name { order: 1; }
+  .tb-dst .panel-role { order: 2; }
+  .tb-dst .tb-meta { justify-content: flex-start; }
+  .tb-dst .tb-path { order: 1; }
+  .tb-dst .tb-change { order: 2; margin-left: 8px; margin-right: 0; }
+  .tb-dst .tb-change .lp-svg-icon { transform: none; }
   .tb-swap-hint { display: none; }
   .transfer-body { grid-template-columns: 1fr; }
   .panel.src { border-right: none; border-bottom: 1px solid var(--border-color); }
-  .ct-footer-bar { flex-wrap: wrap; row-gap: 8px; }
+  .ct-footer-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 11px 14px;
+  }
+  .ct-footer-left { width: 100%; }
+  .ft-stats { width: 100%; justify-content: space-between; gap: 6px; }
   .ct-footer-center {
-    flex: 1 1 100%;
-    order: 3;
+    width: 100%;
     padding: 0;
+    order: initial;
   }
   .ct-footer-center .ft-prog-row { max-width: 100%; }
-  .footer-island { margin-left: auto; flex-wrap: wrap; }
+  .footer-island {
+    display: flex;
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+  }
+  .footer-island .ct-settings-menu { margin-right: auto; }
 }/* ===== 秒传航线图弹层：整套深色（与航线画布一体，参照演示） ===== */
 .mx-shell {
   display: flex;
