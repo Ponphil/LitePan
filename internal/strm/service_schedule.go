@@ -100,6 +100,17 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 	if !ok {
 		return
 	}
+	if !task.InitialScanDone {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		current, err := s.repo.Get(ctx, task.ID)
+		cancel()
+		if err != nil {
+			releaseFiles()
+			s.log.Warn("读取 STRM 首扫状态失败", "task_id", task.ID, "err", err)
+			return
+		}
+		task = current
+	}
 	taskConcurrency := s.settings.Int(settings.KeyStrmTaskConcurrency)
 	s.mu.Lock()
 	if !s.canStartTaskLocked(task, taskConcurrency) {
@@ -140,6 +151,10 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 		reportProgress := s.beginLiveScan(task.ID)
 		defer s.endLiveScan(task.ID)
 		audit := s.beginScanAudit(task, request)
+		var recordChange scanChangeRecorder
+		if audit != nil {
+			recordChange = audit.record
+		}
 
 		_ = s.updateScanPersist(task.ID, domain.StrmScanPatch{
 			Status:       domain.StrmStatusRunning,
@@ -183,11 +198,14 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 			Settings:       s.scanSettings(),
 			Log:            s.log,
 			OnProgress:     reportProgress,
-			recordChange:   audit.record,
+			recordChange:   recordChange,
+			forceFullScope: !task.InitialScanDone && runMode == domain.StrmRunModeAuto,
 		}, runMode)
 		audit.finish(result, err)
 		patch := scanPatchAfterRun(err, result)
 		patch.LastScan = time.Now()
+		patch.InitialScanDone = !task.InitialScanDone && result.fullScope &&
+			patch.LastScanStatus == "ok" && ctx.Err() == nil
 		if err != nil && !errors.Is(err, context.Canceled) {
 			s.log.Error("STRM 任务执行失败",
 				"task_id", task.ID,

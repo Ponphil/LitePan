@@ -12,7 +12,9 @@ import (
 
 	"litepan/internal/core/driverexec"
 	"litepan/internal/domain"
+	"litepan/internal/driver"
 	"litepan/internal/file"
+	"litepan/internal/settings"
 	"litepan/internal/store"
 )
 
@@ -38,37 +40,27 @@ func TestStrmRunHistoryThroughTask(t *testing.T) {
 	}
 	run := func(source domain.StrmRunSource) []domain.StrmRun {
 		t.Helper()
-		if _, err := svc.RunTaskNow(ctx, taskID, domain.StrmRunModeFull, source); err != nil {
-			t.Fatal(err)
-		}
-		deadline := time.Now().Add(5 * time.Second)
-		for svc.IsTaskFileOperationBusy(taskID) {
-			if time.Now().After(deadline) {
-				t.Fatal("等待 STRM 执行结束超时")
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		runs, err := svc.ListRunHistory(ctx, taskID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		_, runs := runHistoryTestScan(t, svc, taskID, domain.StrmRunModeFull, source)
 		return runs
 	}
 	runs := run(domain.StrmRunManual)
-	if len(runs) != 1 || runs[0].Source != domain.StrmRunManual || runs[0].Status != "ok" {
+	if len(runs) != 0 {
 		t.Fatalf("首次账单 = %+v", runs)
 	}
-	first, err := svc.ListRunEntries(ctx, taskID, runs[0].ID, domain.StrmRunCreated, 0)
-	if err != nil || len(first.Items) != 2 {
-		t.Fatalf("首次生成明细 = %+v，%v", first, err)
+	task, err := db.StrmTasks.Get(ctx, taskID)
+	if err != nil || !task.InitialScanDone || task.GeneratedCount != 2 || task.LastScanStatus != "ok" {
+		t.Fatalf("首次扫描状态 = %+v，%v", task, err)
 	}
 
 	if err := os.WriteFile(filepath.Join(svc.strmDir, "任务", "旧电影-poster.jpg"), []byte("图片"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	drive.items["lib"] = []domain.FileItem{{ID: "replaced", Name: "保留.mkv", Size: 100 << 20}}
+	drive.items["lib"] = []domain.FileItem{
+		{ID: "replaced", Name: "保留.mkv", Size: 100 << 20},
+		{ID: "new", Name: "新增.mkv", Size: 100 << 20},
+	}
 	runs = run(domain.StrmRunAutomation)
-	if len(runs) != 2 || runs[0].Source != domain.StrmRunAutomation || runs[0].Status != "ok" {
+	if len(runs) != 1 || runs[0].Source != domain.StrmRunAutomation || runs[0].Status != "ok" {
 		t.Fatalf("自动联动账单 = %+v", runs)
 	}
 	deletedRun := runs[0].ID
@@ -81,8 +73,12 @@ func TestStrmRunHistoryThroughTask(t *testing.T) {
 		len(page.Items) != 1 || page.Items[0].Path != "任务/保留.strm" {
 		t.Fatalf("改写明细 = %+v，%v", page, err)
 	}
+	if page, err := svc.ListRunEntries(ctx, taskID, deletedRun, domain.StrmRunCreated, 0); err != nil ||
+		len(page.Items) != 1 || page.Items[0].Path != "任务/新增.strm" {
+		t.Fatalf("新增明细 = %+v，%v", page, err)
+	}
 	runs = run(domain.StrmRunManual)
-	if len(runs) != 2 || runs[0].ID != deletedRun {
+	if len(runs) != 1 || runs[0].ID != deletedRun {
 		t.Fatalf("无变更执行覆盖清理账单：%+v", runs)
 	}
 	if err := os.WriteFile(filepath.Join(svc.strmDir, "任务", "同名.strm"), []byte("https://example.test/third-party"), 0o644); err != nil {
@@ -90,7 +86,7 @@ func TestStrmRunHistoryThroughTask(t *testing.T) {
 	}
 	drive.items["lib"] = append(drive.items["lib"], domain.FileItem{ID: "conflict", Name: "同名.mkv", Size: 100 << 20})
 	runs = run(domain.StrmRunManual)
-	if len(runs) != 3 || runs[0].Status != "partial" {
+	if len(runs) != 2 || runs[0].Status != "partial" {
 		t.Fatalf("同名冲突应记录为部分失败：%+v", runs)
 	}
 	if page, err := svc.ListRunEntries(ctx, taskID, runs[0].ID, domain.StrmRunFailed, 0); err != nil ||
@@ -101,6 +97,143 @@ func TestStrmRunHistoryThroughTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertRunNotFound(t, svc, taskID, deletedRun)
+}
+
+type historyScanDriver struct {
+	*metadataTestDriver
+	err error
+}
+
+func (d *historyScanDriver) ListFiles(ctx context.Context, parentID string) ([]domain.FileItem, error) {
+	if d.err != nil {
+		return nil, d.err
+	}
+	return d.metadataTestDriver.ListFiles(ctx, parentID)
+}
+
+func TestStrmInitialScanWaitsForFullSuccess(t *testing.T) {
+	ctx := t.Context()
+	svc, db := testService(t)
+	svc.runs, svc.branches, svc.strmDir = db.StrmRuns, db.StrmBranches, t.TempDir()
+	drive := &historyScanDriver{metadataTestDriver: &metadataTestDriver{
+		items: map[string][]domain.FileItem{
+			"lib":    {{ID: "branch", Name: "监控", IsDir: true}},
+			"branch": {{ID: "branch-movie", Name: "分支电影.mkv", Size: 100 << 20}},
+		},
+		listCalls: map[string]int{},
+	}}
+	svc.files = file.NewService(driverexec.New(metadataTestProvider{drv: drive}, nil), nil, nil, nil, nil, nil)
+	accountID, err := db.Accounts.Create(ctx, &domain.Account{Name: "测试账号", DriverType: "mock", Config: "{}", IsActive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := svc.CreateTask(ctx, &domain.StrmTask{
+		Name: "首扫任务", AccountID: accountID, ParentID: "lib", Path: "/库",
+		Recursive: true, BranchCheckEnabled: true, Extensions: "mkv",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.StrmBranches.Create(ctx, &domain.StrmBranch{
+		TaskID: task.ID, AccountID: accountID, ParentID: "branch", Path: "/库/监控",
+		RelativePath: "监控", Recursive: true, BranchType: domain.StrmBranchTypeTemporary,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	scan := func(mode string, runErr error, wantStatus string, wantDone bool) *domain.StrmTask {
+		t.Helper()
+		drive.err = runErr
+		current, runs := runHistoryTestScan(t, svc, task.ID, mode, domain.StrmRunManual)
+		if current.InitialScanDone != wantDone || current.LastScanStatus != wantStatus || len(runs) != 0 {
+			t.Fatalf("首扫状态 = %+v，账单 = %+v", current, runs)
+		}
+		return current
+	}
+	scan(domain.StrmRunModeBranch, nil, "ok", false)
+	if drive.listCalls["lib"] != 0 {
+		t.Fatal("显式分支扫描擅自读取了任务根目录")
+	}
+	scan(domain.StrmRunModeAuto, context.Canceled, "stopped", false)
+	scan(domain.StrmRunModeAuto, errors.New("模拟远端读取失败"), "failed", false)
+	conflict := filepath.Join(svc.strmDir, task.OutputFolder, "冲突.strm")
+	if err := os.WriteFile(conflict, []byte("https://example.test/foreign"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	drive.items["lib"] = append(drive.items["lib"], domain.FileItem{ID: "conflict", Name: "冲突.mkv", Size: 100 << 20})
+	scan(domain.StrmRunModeAuto, nil, "partial", false)
+	if err := os.Remove(conflict); err != nil {
+		t.Fatal(err)
+	}
+	for i := range strmAuditBatchSize + 2 {
+		drive.items["lib"] = append(drive.items["lib"], domain.FileItem{
+			ID: fmt.Sprintf("movie-%d", i), Name: fmt.Sprintf("电影 %d.mkv", i), Size: 100 << 20,
+		})
+	}
+	if current := scan(domain.StrmRunModeAuto, nil, "ok", true); current.GeneratedCount != strmAuditBatchSize+3 {
+		t.Fatalf("首扫没有按完整范围生成 STRM：%+v", current)
+	}
+	rootCalls := drive.listCalls["lib"]
+	drive.items["branch"] = append(drive.items["branch"], domain.FileItem{ID: "next", Name: "后续.mkv", Size: 100 << 20})
+	_, runs := runHistoryTestScan(t, svc, task.ID, domain.StrmRunModeAuto, domain.StrmRunScheduled)
+	if len(runs) != 1 || runs[0].Mode != domain.StrmRunModeBranch || drive.listCalls["lib"] != rootCalls {
+		t.Fatalf("首扫后未正常切回分支账单：%+v，调用 %+v", runs, drive.listCalls)
+	}
+}
+
+func TestStrmInitialScanRejectsIncomplete115Inventory(t *testing.T) {
+	ctx := t.Context()
+	svc, db := testService(t)
+	svc.runs, svc.dirCache, svc.strmDir = db.StrmRuns, db.StrmDirCache, t.TempDir()
+	if err := svc.settings.Update(ctx, map[string]string{settings.KeyStrmTool115TreeEnabled: "true"}); err != nil {
+		t.Fatal(err)
+	}
+	drive := &enhancedTestDriver{
+		entries:  []driver.FullListEntry{{FileID: "movie", ParentID: "lib", Name: "电影.mkv", Size: 100 << 20}},
+		dirPaths: map[string]string{"lib": "/库"}, incompleteReason: "模拟远端清单不完整",
+	}
+	svc.files = file.NewService(driverexec.New(metadataTestProvider{drv: drive}, nil), nil, nil, nil, nil, nil)
+	accountID, err := db.Accounts.Create(ctx, &domain.Account{Name: "测试账号", DriverType: "115_open", Config: "{}", IsActive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := svc.CreateTask(ctx, &domain.StrmTask{Name: "115 首扫", AccountID: accountID, ParentID: "lib", Path: "/库", Recursive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, runs := runHistoryTestScan(t, svc, task.ID, domain.StrmRunModeAuto, domain.StrmRunScheduled)
+	if current.InitialScanDone || current.LastScanStatus != "protected" || len(runs) != 0 {
+		t.Fatalf("不完整清单错误开启了账单：%+v，账单 %+v", current, runs)
+	}
+	drive.incompleteReason = ""
+	current, runs = runHistoryTestScan(t, svc, task.ID, domain.StrmRunModeAuto, domain.StrmRunScheduled)
+	if !current.InitialScanDone || current.LastScanStatus != "ok" || len(runs) != 0 {
+		t.Fatalf("完整清单未正常完成首扫：%+v，账单 %+v", current, runs)
+	}
+}
+
+func runHistoryTestScan(t *testing.T, svc *Service, taskID int64, mode string, source domain.StrmRunSource) (*domain.StrmTask, []domain.StrmRun) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := svc.RunTaskNow(ctx, taskID, mode, source); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for svc.IsTaskFileOperationBusy(taskID) {
+		if time.Now().After(deadline) {
+			t.Fatal("等待 STRM 执行结束超时")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	task, err := svc.GetTask(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := svc.ListRunHistory(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task, runs
 }
 
 func TestStrmRunAuditKeepsActualChangesAfterStop(t *testing.T) {
@@ -222,5 +355,11 @@ func createHistoryTestTask(t *testing.T, svc *Service, db *store.Store, name str
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := db.StrmTasks.UpdateScan(t.Context(), task.ID, domain.StrmScanPatch{
+		Status: task.Status, InitialScanDone: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	task.InitialScanDone = true
 	return task
 }

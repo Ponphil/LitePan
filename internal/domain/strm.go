@@ -68,8 +68,9 @@ type StrmTask struct {
 	UpdatedCount   int64
 	RemovedCount   int64
 
-	LastScan       time.Time
-	LastScanStatus string
+	LastScan        time.Time
+	LastScanStatus  string
+	InitialScanDone bool
 
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -95,15 +96,16 @@ type StrmBranch struct {
 
 // StrmScanPatch 是单次扫描执行后要回写的统计信息。
 type StrmScanPatch struct {
-	Status         string
-	PausedReason   string
-	ErrorMessage   string
-	ScannedCount   int64
-	GeneratedCount int64
-	UpdatedCount   int64
-	RemovedCount   int64
-	LastScan       time.Time
-	LastScanStatus string
+	Status          string
+	PausedReason    string
+	ErrorMessage    string
+	ScannedCount    int64
+	GeneratedCount  int64
+	UpdatedCount    int64
+	RemovedCount    int64
+	LastScan        time.Time
+	LastScanStatus  string
+	InitialScanDone bool // 只标记完成
 }
 
 // StrmTaskRepository 定义 STRM 任务持久化端口。

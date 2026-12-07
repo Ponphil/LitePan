@@ -53,6 +53,7 @@ type ScanDeps struct {
 	OnProgress     ScanProgressReporter
 	Failures       *FailureCollector
 	recordChange   scanChangeRecorder
+	forceFullScope bool // 扫描完整任务范围，沿用原触发方式的清理保护
 }
 
 type ScanResult struct {
@@ -63,6 +64,7 @@ type ScanResult struct {
 	Protected      bool   // 安全保护阻止了本次本地清理
 	ProtectReason  string // 保护原因（写入任务状态与通知）
 	Failures       []ScanFailure
+	fullScope      bool
 }
 
 type scanScope struct {
@@ -105,7 +107,11 @@ func ScanTask(ctx context.Context, task *domain.StrmTask, deps ScanDeps, runMode
 		failures = NewFailureCollector()
 	}
 	deps.Failures = failures
-	defer func() { result.Failures = failures.Items() }()
+	useBranch := !deps.forceFullScope && useBranchScan(runMode, task)
+	defer func() {
+		result.Failures = failures.Items()
+		result.fullScope = !useBranch
+	}()
 	log := deps.Log
 	if log == nil {
 		log = slog.Default()
@@ -116,14 +122,13 @@ func ScanTask(ctx context.Context, task *domain.StrmTask, deps ScanDeps, runMode
 	if root == "" {
 		root = "strm"
 	}
-	enhanced, err := useEnhancedScan(ctx, task, deps, runMode)
+	enhanced, err := useEnhancedScan(ctx, task, deps, useBranch)
 	if err != nil {
 		return result, err
 	}
 	if enhanced {
 		return scanEnhancedTask(ctx, task, deps, root, rules, failures, runMode)
 	}
-	useBranch := useBranchScan(runMode, task)
 	var allBranches []*domain.StrmBranch
 	if useBranch && deps.Branches != nil {
 		_, _ = deps.Branches.DeleteExpired(ctx, task.ID)

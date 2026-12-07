@@ -34,7 +34,7 @@ type scanAudit struct {
 }
 
 func (s *Service) beginScanAudit(task *domain.StrmTask, request pendingScan) *scanAudit {
-	if s.runs == nil {
+	if s.runs == nil || !task.InitialScanDone {
 		return nil
 	}
 	mode := domain.StrmRunModeFull

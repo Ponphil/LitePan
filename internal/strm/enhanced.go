@@ -38,17 +38,11 @@ func describeEnhancedDirs(entries []driver.FullListEntry) map[string]unresolvedE
 	return details
 }
 
-func useEnhancedScan(ctx context.Context, task *domain.StrmTask, deps ScanDeps, runMode string) (bool, error) {
-	if !deps.Settings.Tool115TreeEnabled || !task.Recursive {
+func useEnhancedScan(ctx context.Context, task *domain.StrmTask, deps ScanDeps, useBranch bool) (bool, error) {
+	if useBranch || !deps.Settings.Tool115TreeEnabled || !task.Recursive {
 		return false, nil
 	}
 	if deps.Files == nil || deps.DirCache == nil {
-		return false, nil
-	}
-	if runMode == domain.StrmRunModeBranch {
-		return false, nil
-	}
-	if task.BranchCheckEnabled && runMode != domain.StrmRunModeFull {
 		return false, nil
 	}
 	return deps.Files.SupportsFullList(ctx, task.AccountID)
