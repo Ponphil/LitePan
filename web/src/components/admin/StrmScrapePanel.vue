@@ -32,6 +32,7 @@ import {
 import AdminEmptyState from "@/components/admin/AdminEmptyState.vue";
 import StrmScrapeScopePicker from "@/components/admin/StrmScrapeScopePicker.vue";
 import StrmScrapeWorkDetailView from "@/components/admin/StrmScrapeWorkDetail.vue";
+import ScrapeNamingTips from "@/components/admin/ScrapeNamingTips.vue";
 import AppButton from "@/components/base/AppButton.vue";
 import AppDropdown from "@/components/base/AppDropdown.vue";
 import AppInput from "@/components/base/AppInput.vue";
@@ -191,10 +192,16 @@ const matchTypeOptions = [
 
 const sortMenuOpen = ref(false);
 const namingTipOpen = ref(false);
+const mobileFilterOpen = ref(false);
+const mobileMoreOpen = ref(false);
+const mobileNamingTipOpen = ref(false);
 const searchOpen = ref(false);
 const searchInputEl = ref<HTMLInputElement | null>(null);
 const currentSortLabel = computed(
   () => sortOptions.find((o) => o.value === sortKey.value)?.label ?? "排序",
+);
+const mobileFilterActive = computed(
+  () => typeFilter.value !== "all" || filter.value !== "all" || updatingOnly.value,
 );
 const currentListQuery = computed<StrmScrapeItemListQuery>(() => ({
   keyword: keyword.value.trim(),
@@ -270,7 +277,7 @@ function selectStatus(value: string | number | boolean) {
   filter.value = String(value) as FilterKey;
 }
 
-async function loadFeatured(taskId: number) {
+async function loadFeatured(taskId: number, preferLatest = false) {
   const seq = ++featuredRequest;
   featuredLoading.value = true;
   if (stats.value.ok === 0) {
@@ -283,9 +290,12 @@ async function loadFeatured(taskId: number) {
   try {
     const result = await fetchStrmScrapeFeatured(taskId);
     if (seq !== featuredRequest || selectedTaskId.value !== taskId) return;
-    const previousId = currentFeatured.value?.item.id;
+    const previousId = preferLatest ? null : currentFeatured.value?.item.id;
     featured.value = result;
-    featuredIndex.value = Math.max(0, result.findIndex(({ item }) => item.id === previousId));
+    // 刮削完成/重建索引时回到最新一项，避免保留旧作品导致看不到“最近入库”变化。
+    featuredIndex.value = preferLatest
+      ? 0
+      : Math.max(0, result.findIndex(({ item }) => item.id === previousId));
     loadedFeaturedTaskId = taskId;
   } catch {
     if (seq !== featuredRequest || selectedTaskId.value !== taskId) return;
@@ -473,7 +483,7 @@ async function loadItems(opts?: {
     if (seq !== loadItemsSeq || selectedTaskId.value !== taskId) return false;
     applyListResult(data, append);
     if (!append && (loadedFeaturedTaskId !== taskId || opts?.refreshIndex || opts?.reloadFeatured)) {
-      void loadFeatured(taskId);
+      void loadFeatured(taskId, Boolean(opts?.refreshIndex || opts?.reloadFeatured));
     }
     await nextTick();
     if (!append) {
@@ -1027,6 +1037,58 @@ defineExpose({
           </div>
           <div class="scrape-panel__head-actions">
             <span v-if="totalMatched > 0" class="scrape-toolbar__count" :title="`已加载 ${loadedCount} / ${totalMatched} 项`">{{ totalMatched }} 部</span>
+            <AppDropdown v-model:open="mobileFilterOpen" trigger="click" align="right" :min-width="250">
+              <template #trigger="{ open, toggle }">
+                <button
+                  type="button"
+                  class="scrape-icon-btn scrape-mobile-filter"
+                  :class="{ 'scrape-icon-btn--active': mobileFilterActive }"
+                  :aria-expanded="open"
+                  aria-label="筛选刮削内容"
+                  title="筛选"
+                  @click.stop="toggle"
+                >
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" width="16" height="16" aria-hidden="true">
+                    <path d="M3 4h10M5 8h6M7 12h2" stroke-linecap="round" />
+                  </svg>
+                  <span v-if="mobileFilterActive" class="scrape-mobile-dot" aria-hidden="true" />
+                </button>
+              </template>
+              <template #panel="{ close }">
+                <div class="scrape-mobile-menu">
+                  <div class="scrape-mobile-menu__title">筛选</div>
+                  <div class="scrape-mobile-menu__section">类型</div>
+                  <div class="scrape-mobile-menu__grid">
+                    <button
+                      v-for="option in typeOptions"
+                      :key="option.value"
+                      type="button"
+                      class="scrape-mobile-menu__choice"
+                      :class="{ 'is-active': typeFilter === option.value && !updatingOnly }"
+                      @click="applyType(option.value); close()"
+                    >{{ option.label }}</button>
+                  </div>
+                  <div class="scrape-mobile-menu__section">状态</div>
+                  <div class="scrape-mobile-menu__grid">
+                    <button
+                      v-for="option in statusOptions"
+                      :key="option.value"
+                      type="button"
+                      class="scrape-mobile-menu__choice"
+                      :class="{ 'is-active': filter === option.value }"
+                      @click="filter = option.value; close()"
+                    >{{ option.label }}</button>
+                  </div>
+                  <button
+                    type="button"
+                    class="scrape-mobile-menu__choice scrape-mobile-menu__choice--wide"
+                    :class="{ 'is-active': updatingOnly }"
+                    :aria-pressed="updatingOnly"
+                    @click="toggleUpdating(); close()"
+                  >追更中</button>
+                </div>
+              </template>
+            </AppDropdown>
             <button
               type="button"
               class="scrape-icon-btn"
@@ -1035,7 +1097,7 @@ defineExpose({
               :aria-expanded="searchOpen"
               @click="toggleSearch"
             ><SvgIcon name="magnifying-glass" :size="16" /></button>
-            <AppDropdown v-model:open="sortMenuOpen" trigger="click" align="right">
+            <AppDropdown v-model:open="sortMenuOpen" trigger="click" align="right" class="scrape-desktop-only">
               <template #trigger="{ open, toggle }">
                 <button type="button" class="scrape-icon-btn" :aria-expanded="open" aria-label="排序" :title="currentSortLabel" @click.stop="toggle">
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" width="16" height="16" aria-hidden="true">
@@ -1051,13 +1113,13 @@ defineExpose({
                 </div>
               </template>
             </AppDropdown>
-            <button type="button" class="scrape-icon-btn" aria-label="刷新索引" title="重建刮削索引" :disabled="refreshing" @click="refreshAll">
+            <button type="button" class="scrape-icon-btn scrape-desktop-only" aria-label="刷新索引" title="重建刮削索引" :disabled="refreshing" @click="refreshAll">
               <SvgIcon name="hand-sync-alt" :size="16" />
             </button>
-            <button type="button" class="scrape-icon-btn" aria-label="STRM 刮削设置" title="STRM 刮削设置" @click="emit('open-settings')">
+            <button type="button" class="scrape-icon-btn scrape-desktop-only" aria-label="STRM 刮削设置" title="STRM 刮削设置" @click="emit('open-settings')">
               <SvgIcon name="hand-settings" :size="16" />
             </button>
-            <AppDropdown v-model:open="namingTipOpen" trigger="click" align="right" :min-width="340">
+            <AppDropdown v-model:open="namingTipOpen" trigger="click" align="right" :min-width="340" class="scrape-desktop-only">
               <template #trigger="{ open, toggle }">
                 <button
                   type="button"
@@ -1071,18 +1133,64 @@ defineExpose({
                 </button>
               </template>
               <template #panel>
-                <div class="scrape-naming-panel">
-                  <div class="scrape-naming-panel__title">刮削小提示</div>
-                  <p class="scrape-naming-panel__lead">
-                    这里是辅助刮削，识别能力有限。若库里的命名比较杂乱，可能会出现漏刮或认不准；把目录和文件名整理得清楚一些，成功率会高很多。
-                  </p>
-                  <div class="scrape-naming-panel__subtitle">可以参考这样命名</div>
-                  <ul class="scrape-naming-panel__list">
-                    <li>电影目录：<code>片名 (年份)</code></li>
-                    <li>剧集目录：<code>剧名 (年份)</code>，集文件用 <code>SxxExx</code></li>
-                    <li>发布组、分辨率等信息，尽量别塞进作品目录名里</li>
-                    <li>已经比较乱的库，先稍微整理一下再刮，会轻松不少</li>
-                  </ul>
+                <ScrapeNamingTips />
+              </template>
+            </AppDropdown>
+            <AppDropdown v-model:open="mobileMoreOpen" trigger="click" align="right" :min-width="210">
+              <template #trigger="{ open, toggle }">
+                <button
+                  type="button"
+                  class="scrape-icon-btn scrape-mobile-more"
+                  :aria-expanded="open"
+                  aria-label="更多操作"
+                  title="更多"
+                  @click.stop="toggle"
+                ><span aria-hidden="true">···</span></button>
+              </template>
+              <template #panel="{ close }">
+                <div class="scrape-mobile-menu">
+                  <div class="scrape-mobile-menu__title">更多</div>
+                  <div class="scrape-mobile-menu__section">排序</div>
+                  <div class="scrape-mobile-menu__grid scrape-mobile-menu__grid--one">
+                    <button
+                      v-for="opt in sortOptions"
+                      :key="opt.value"
+                      type="button"
+                      class="scrape-mobile-menu__choice"
+                      :class="{ 'is-active': sortKey === opt.value }"
+                      @click="applySort(opt.value); close()"
+                    >{{ opt.label }}</button>
+                  </div>
+                  <div class="scrape-mobile-menu__tools">
+                    <button
+                      type="button"
+                      class="scrape-mobile-menu__tool"
+                      title="刷新索引"
+                      aria-label="刷新索引"
+                      :disabled="refreshing"
+                      @click="refreshAll(); close()"
+                    >
+                      <SvgIcon name="hand-sync-alt" :size="16" />
+                    </button>
+                    <button
+                      type="button"
+                      class="scrape-mobile-menu__tool"
+                      title="STRM 刮削设置"
+                      aria-label="STRM 刮削设置"
+                      @click="emit('open-settings'); close()"
+                    >
+                      <SvgIcon name="hand-settings" :size="16" />
+                    </button>
+                    <button
+                      type="button"
+                      class="scrape-mobile-menu__tool"
+                      title="命名提示"
+                      aria-label="命名提示"
+                      @click="close(); mobileNamingTipOpen = true"
+                    >
+                      <SvgIcon name="circle-info" :size="16" />
+                    </button>
+                  </div>
                 </div>
               </template>
             </AppDropdown>
@@ -1224,6 +1332,24 @@ defineExpose({
       @close="scopeOpen = false"
       @save="saveScope"
     />
+
+    <AppModal
+      :open="mobileNamingTipOpen"
+      bare
+      @close="mobileNamingTipOpen = false"
+    >
+      <div class="scrape-naming-modal">
+        <button
+          type="button"
+          class="scrape-naming-modal__close"
+          aria-label="关闭命名提示"
+          @click="mobileNamingTipOpen = false"
+        >
+          ×
+        </button>
+        <ScrapeNamingTips />
+      </div>
+    </AppModal>
 
     <AppModal :open="matchOpen" title="重新匹配元数据" size="account" @close="closeRematch">
       <div v-if="matchItem" class="scrape-match">
@@ -1525,11 +1651,52 @@ defineExpose({
   .scrape-types { display: none; }
   .scrape-head-select--type { display: block; }
 }
+.scrape-naming-modal {
+  position: relative;
+  width: min(92vw, 390px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+.scrape-naming-modal :deep(.scrape-naming-panel) {
+  max-width: none;
+  padding: 34px 20px 18px;
+}
+.scrape-naming-modal__close {
+  position: absolute;
+  top: 7px;
+  right: 9px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.scrape-naming-modal__close:hover {
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+
+.scrape-mobile-filter, .scrape-mobile-more { display: none; }
+
 @media (max-width: 720px) {
-  .scrape-panel__head { gap: 5px; padding-inline: 6px; }
+  .scrape-panel__head { gap: 5px; padding-inline: 6px; overflow-x: hidden; }
   .scrape-panel__head-left, .scrape-panel__head-actions { gap: 4px; }
   .scrape-panel__head h2, .scrape-toolbar__count { display: none; }
   .scrape-head-select--task { width: 86px; }
+  .scrape-head-select--type, .scrape-head-select--status, .scrape-filter--live { display: none; }
+  .scrape-desktop-only { display: none !important; }
+  .scrape-scope-button { max-width: 72px; overflow: hidden; text-overflow: ellipsis; }
+  .scrape-mobile-filter, .scrape-mobile-more { display: grid; }
+  .scrape-mobile-filter { position: relative; }
+  .scrape-mobile-dot { position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: #4ade80; }
   .scrape-feature__switch { padding-right: 8px; }
   .scrape-card__mark, .scrape-card__updating { top: 5px; padding-inline: 4px; font-size: 9px; }
   .scrape-card__mark { left: 5px; }
@@ -1539,41 +1706,70 @@ defineExpose({
   .scrape-card__poster img { transition: none; }
   .scrape-filter--live::before { animation: none; }
 }
-.scrape-naming-panel {
-  padding: 12px 14px;
-  max-width: 360px;
+.scrape-mobile-menu {
+  min-width: 230px;
+  max-height: min(68vh, 520px);
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-pop);
 }
-.scrape-naming-panel__title {
-  font-size: 13px;
-  font-weight: 700;
+.scrape-mobile-menu__title {
+  padding: 4px 8px 7px;
   color: var(--text);
-  margin-bottom: 6px;
-}
-.scrape-naming-panel__subtitle {
   font-size: 12px;
   font-weight: 700;
-  color: var(--text);
-  margin: 10px 0 6px;
 }
-.scrape-naming-panel__lead {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.55;
+.scrape-mobile-menu__section {
+  padding: 8px 8px 5px;
   color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 650;
 }
-.scrape-naming-panel__list {
-  margin: 0;
-  padding-left: 1.1em;
-  font-size: 12px;
-  line-height: 1.65;
+.scrape-mobile-menu__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.scrape-mobile-menu__grid--one { grid-template-columns: 1fr; }
+.scrape-mobile-menu__choice {
+  min-height: 34px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
   color: var(--text);
-}
-.scrape-naming-panel__list code {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--border-soft);
   font-size: 11px;
+  text-align: left;
+  cursor: pointer;
 }
+.scrape-mobile-menu__choice:hover { background: var(--border-soft); }
+.scrape-mobile-menu__choice.is-active { color: var(--brand); border-color: color-mix(in srgb, var(--brand) 24%, transparent); background: var(--accent-soft); font-weight: 650; }
+.scrape-mobile-menu__choice--wide { width: 100%; margin-top: 8px; }
+.scrape-mobile-menu__tools {
+  display: flex;
+  justify-content: space-around;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 4px 3px;
+  border-top: 1px solid var(--border-soft);
+}
+.scrape-mobile-menu__tool {
+  width: 34px;
+  height: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.scrape-mobile-menu__tool:hover:not(:disabled) { color: var(--brand); border-color: color-mix(in srgb, var(--brand) 32%, var(--border)); background: color-mix(in srgb, var(--brand) 6%, var(--surface)); }
+.scrape-mobile-menu__tool:disabled { opacity: .5; cursor: default; }
 .scrape-sort-menu {
   min-width: 180px;
   padding: 4px;
