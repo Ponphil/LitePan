@@ -126,7 +126,7 @@ async function clearCache() {
       </div>
     </div>
     <div class="cloud-tools__grid">
-      <ProxyToolsPanel :search-query="searchQuery" />
+      <ProxyToolsPanel :search-query="searchQuery" feature-first />
       <ToolCard
         v-show="matches('115 STRM 增强')"
         :enabled="status.enabled"
@@ -239,8 +239,25 @@ async function clearCache() {
 
 .cloud-tools__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
-  align-items: start;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
   gap: 16px;
+}
+
+/* 重点卡：Emby/Jellyfin 反代占满第一行，其余工具按 3 列排列。 */
+.cloud-tools__grid :deep(.tool-card--feature) {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 1100px) {
+  .cloud-tools__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .cloud-tools__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

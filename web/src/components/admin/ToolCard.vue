@@ -1,13 +1,11 @@
 <script setup lang="ts">
 // 增强工具卡片的公共外壳。
-import { computed } from "vue";
-
 type ToolCardTag = {
   label: string;
   variant?: "default" | "warn";
 };
 
-const props = withDefaults(defineProps<{
+withDefaults(defineProps<{
   enabled: boolean;
   name: string;
   driver: string;
@@ -20,6 +18,8 @@ const props = withDefaults(defineProps<{
   statValue?: string | number;
   statLabel?: string;
   compactStat?: boolean;
+  // 重点卡：加宽左侧 logo 栏，不改变右侧内容结构。
+  feature?: boolean;
 }>(), {
   logoSrc: "",
   logoAlt: "",
@@ -29,16 +29,14 @@ const props = withDefaults(defineProps<{
   statValue: "",
   statLabel: "",
   compactStat: false,
+  feature: false,
 });
 
-const stateClass = computed(() => (props.enabled ? "is-enabled" : "is-disabled"));
 </script>
 
 <template>
-  <article class="tool-card" :class="stateClass">
-    <span class="tool-card__bar" :class="stateClass" />
-
-    <div class="tool-card__head">
+  <article class="tool-card" :class="{ 'tool-card--feature': feature }">
+    <div class="tool-card__rail">
       <slot name="logo">
         <img
           v-if="logoSrc"
@@ -49,36 +47,40 @@ const stateClass = computed(() => (props.enabled ? "is-enabled" : "is-disabled")
         />
         <div v-else-if="logoText" class="tool-card__logo tool-card__logo--text" aria-hidden="true">{{ logoText }}</div>
       </slot>
-
-      <div class="tool-card__meta">
-        <h3 class="tool-card__name">
-          {{ name }}
-          <span
-            v-for="tag in tags"
-            :key="`${name}-${tag.label}`"
-            class="tool-card__tag"
-            :class="{ 'tool-card__tag--warn': tag.variant === 'warn' }"
-          >
-            {{ tag.label }}
-          </span>
-        </h3>
-        <p class="tool-card__driver">{{ driver }}</p>
-      </div>
-
-      <slot name="toggle" />
     </div>
 
-    <div class="tool-card__desc">
-      <slot />
-    </div>
+    <div class="tool-card__main">
+      <div class="tool-card__head">
+        <div class="tool-card__meta">
+          <h3 class="tool-card__name">
+            {{ name }}
+            <span
+              v-for="tag in tags"
+              :key="`${name}-${tag.label}`"
+              class="tool-card__tag"
+              :class="{ 'tool-card__tag--warn': tag.variant === 'warn' }"
+            >
+              {{ tag.label }}
+            </span>
+          </h3>
+          <p class="tool-card__driver">{{ driver }}</p>
+        </div>
 
-    <div class="tool-card__row">
-      <div class="tool-card__stat" :class="{ 'tool-card__stat--compact': compactStat }">
-        <span class="tool-card__num">{{ statValue }}</span>
-        <span v-if="statLabel" class="tool-card__label">{{ statLabel }}</span>
+        <slot name="toggle" />
       </div>
-      <div class="tool-card__actions">
-        <slot name="actions" />
+
+      <div class="tool-card__desc">
+        <slot />
+      </div>
+
+      <div class="tool-card__row">
+        <div class="tool-card__stat" :class="{ 'tool-card__stat--compact': compactStat }">
+          <span class="tool-card__num">{{ statValue }}</span>
+          <span v-if="statLabel" class="tool-card__label">{{ statLabel }}</span>
+        </div>
+        <div class="tool-card__actions">
+          <slot name="actions" />
+        </div>
       </div>
     </div>
   </article>
@@ -88,56 +90,34 @@ const stateClass = computed(() => (props.enabled ? "is-enabled" : "is-disabled")
 .tool-card {
   position: relative;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  padding: 14px;
+  border-radius: var(--radius-card);
   overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
   transition: var(--transition);
 }
 
 .tool-card:hover {
+  border-color: color-mix(in srgb, var(--brand) 24%, var(--border));
   box-shadow: var(--shadow-card);
 }
 
-.tool-card.is-enabled {
-  border-color: color-mix(in srgb, var(--success) 40%, var(--border));
-}
-
-.tool-card__bar {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 4px;
-}
-
-.tool-card__bar.is-enabled {
-  background: linear-gradient(180deg, var(--success), #059669);
-}
-
-.tool-card__bar.is-disabled {
-  background: linear-gradient(180deg, #9ca3af, #6b7280);
-}
-
-.tool-card__head {
+.tool-card__rail {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.tool-card__meta {
-  flex: 1;
-  min-width: 0;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12px;
+  background: var(--surface-sunken);
+  border-right: 1px dashed color-mix(in srgb, var(--border) 72%, var(--text-muted) 28%);
 }
 
 .tool-card__logo {
-  width: 42px;
-  height: 42px;
-  border-radius: var(--radius-md);
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
   flex-shrink: 0;
   object-fit: cover;
 }
@@ -146,27 +126,47 @@ const stateClass = computed(() => (props.enabled ? "is-enabled" : "is-disabled")
   display: grid;
   place-items: center;
   color: #fff;
-  font-size: 17px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.3px;
   background: linear-gradient(145deg, #7167e8, #3f8eea);
+}
+
+.tool-card__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 12px 13px;
+}
+
+.tool-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tool-card__meta {
+  flex: 1;
+  min-width: 0;
 }
 
 .tool-card__name {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 650;
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
   line-height: 1.35;
+  color: var(--text);
 }
 
 .tool-card__tag {
-  font-size: 11px;
-  font-weight: 500;
-  padding: 1px 8px;
+  font-size: 9px;
+  font-weight: 600;
+  padding: 1px 6px;
   border-radius: var(--radius-pill);
   background: var(--info-soft);
   color: var(--info);
@@ -178,21 +178,24 @@ const stateClass = computed(() => (props.enabled ? "is-enabled" : "is-disabled")
 }
 
 .tool-card__driver {
-  margin: 2px 0 0;
-  font-size: 12px;
+  margin: 3px 0 0;
+  font-size: 10.5px;
   line-height: 1.4;
   color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tool-card__desc {
   display: -webkit-box;
   flex: 0 0 36px;
   height: 36px;
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: 13px;
+  font-size: 11.5px;
   line-height: 18px;
   color: var(--text-regular);
 }
@@ -202,25 +205,24 @@ const stateClass = computed(() => (props.enabled ? "is-enabled" : "is-disabled")
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-xs);
   padding: 1px 5px;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .tool-card__row {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
-  margin-top: 10px;
+  margin-top: auto;
   padding-top: 10px;
-  border-top: 1px dashed var(--border);
 }
 
 .tool-card__stat {
   display: flex;
   align-items: baseline;
   min-width: 0;
-  gap: 6px;
+  gap: 5px;
 }
 
 .tool-card__stat--compact {
@@ -235,14 +237,17 @@ const stateClass = computed(() => (props.enabled ? "is-enabled" : "is-disabled")
 }
 
 .tool-card__num {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 
 .tool-card__label {
-  font-size: 12px;
+  font-size: 9.5px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--text-muted);
 }
 
@@ -251,5 +256,69 @@ const stateClass = computed(() => (props.enabled ? "is-enabled" : "is-disabled")
   align-items: center;
   flex: 0 0 auto;
   gap: 8px;
+}
+
+.tool-card--feature {
+  grid-template-columns: 54px minmax(0, 1fr);
+  min-height: 154px;
+}
+
+.tool-card--feature .tool-card__rail {
+  padding-top: 16px;
+}
+
+.tool-card--feature .tool-card__logo {
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-md);
+}
+
+.tool-card--feature .tool-card__logo--text {
+  font-size: 16px;
+}
+
+.tool-card--feature .tool-card__main {
+  padding: 15px 18px;
+}
+
+.tool-card--feature .tool-card__name {
+  font-size: 17px;
+}
+
+.tool-card--feature .tool-card__driver {
+  font-size: 11.5px;
+  margin-top: 4px;
+}
+
+.tool-card--feature .tool-card__desc {
+  flex: 0 0 auto;
+  height: auto;
+  max-width: 68ch;
+  margin-top: 9px;
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.tool-card--feature .tool-card__row {
+  padding-top: 12px;
+}
+
+.tool-card--feature .tool-card__num {
+  font-size: 20px;
+}
+
+.tool-card--feature .tool-card__label {
+  font-size: 10.5px;
+}
+
+@media (max-width: 720px) {
+  .tool-card--feature .tool-card__logo {
+    width: 34px;
+    height: 34px;
+  }
+
+  .tool-card--feature .tool-card__main {
+    padding: 13px 14px;
+  }
 }
 </style>

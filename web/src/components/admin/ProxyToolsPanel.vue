@@ -18,7 +18,7 @@ import AppModal from "@/components/base/AppModal.vue";
 import ToolCard from "@/components/admin/ToolCard.vue";
 import ProxyWorkspace, { type ProxyField, type ProxyWorkspaceItem } from "@/components/admin/ProxyWorkspace.vue";
 
-const props = withDefaults(defineProps<{ searchQuery?: string }>(), { searchQuery: "" });
+const props = withDefaults(defineProps<{ searchQuery?: string; featureFirst?: boolean }>(), { searchQuery: "", featureFirst: false });
 
 function matches(title: string) {
   return containsQuery(title, props.searchQuery);
@@ -477,6 +477,7 @@ onMounted(async () => {
     <ToolCard
       v-show="matches('Emby/Jellyfin 反代')"
       :enabled="embyEnabled"
+      :feature="featureFirst"
       name="Emby/Jellyfin 反代"
       driver="STRM 直连 · 多媒体服务"
       logo-src="/logos/emby.png"
