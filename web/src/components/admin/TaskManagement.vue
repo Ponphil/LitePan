@@ -1826,17 +1826,21 @@ watch(activeTab, (tab) => {
   }
 }
 
-@media (max-width: 480px) {
-  .task-tabs { gap: 6px; }
+@media (max-width: 520px) {
+  .task-tabs {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
 
   .task-tabs :deep(.tabbar__tabs) {
     display: grid;
-    flex: 1 1 100%;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    flex: 1 0 100%;
+    grid-template-columns: repeat(4, minmax(max-content, 1fr));
     gap: 2px;
   }
 
   .task-tabs :deep(.tabbar__tab) {
+    justify-content: center;
     padding-inline: 4px;
     font-size: 13px;
     white-space: nowrap;
