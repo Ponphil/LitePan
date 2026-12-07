@@ -778,7 +778,7 @@ onBeforeUnmount(() => {
 
   .admin__body {
     grid-column: 1;
-    padding: 16px 14px 20px;
+    padding: 16px 14px calc(84px + env(safe-area-inset-bottom));
   }
 }
 </style>

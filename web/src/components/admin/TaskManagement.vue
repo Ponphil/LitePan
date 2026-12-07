@@ -1169,7 +1169,7 @@ watch(activeTab, (tab) => {
                   <AdminTableActionBtn icon="log" title="查看同步账单" @click="historyOpen = true" />
                 </div>
               </th>
-              <th class="strm-task-table__actions">操作</th>
+              <th class="strm-task-table__actions admin-table__actions">操作</th>
             </tr>
           </thead>
           <tbody ref="strmTaskList">
@@ -1819,34 +1819,6 @@ watch(activeTab, (tab) => {
     min-width: 160px;
   }
 
-  .strm-task-table th:last-child,
-  .strm-task-table td:last-child {
-    width: 48px;
-    text-align: right;
-  }
-}
-
-@media (max-width: 520px) {
-  .task-tabs {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .task-tabs :deep(.tabbar__tabs) {
-    display: grid;
-    flex: 1 0 100%;
-    grid-template-columns: repeat(4, minmax(max-content, 1fr));
-    gap: 2px;
-  }
-
-  .task-tabs :deep(.tabbar__tab) {
-    justify-content: center;
-    padding-inline: 4px;
-    font-size: 13px;
-    white-space: nowrap;
-  }
-
-  .task-tabs :deep(.tabbar__actions) { margin-inline-start: auto; }
 }
 
 .strm-form {

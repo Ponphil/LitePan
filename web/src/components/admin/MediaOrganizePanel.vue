@@ -1908,11 +1908,6 @@ defineExpose({
     min-width: 150px;
   }
 
-  .organize-table th:last-child,
-  .organize-table td:last-child {
-    width: 48px;
-    text-align: right;
-  }
 }
 
 .organize-plan-subtitle {

@@ -563,7 +563,7 @@ defineExpose({
             <tr>
               <th>目录信息</th>
               <th>最后刷新</th>
-              <th class="retention-table__actions">操作</th>
+              <th class="retention-table__actions admin-table__actions">操作</th>
             </tr>
           </thead>
           <tbody ref="retentionTaskList">
@@ -835,17 +835,6 @@ defineExpose({
   .retention-table th,
   .retention-table td {
     padding: 10px 8px;
-  }
-
-  /* 窄屏下操作列收成图标宽度，因此改为右对齐 */
-  .retention-table th:last-child,
-  .retention-table td:last-child {
-    width: 48px;
-    text-align: right;
-  }
-
-  .retention-table__action-cell {
-    padding-right: 8px;
   }
 
   .retention-name {

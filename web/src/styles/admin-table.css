@@ -41,6 +41,16 @@
   white-space: nowrap;
 }
 
+/* 小屏操作列统一收成图标宽度并右对齐，页面只保留各自的桌面端列宽。 */
+@media (max-width: 720px) {
+  .admin-table th.admin-table__actions,
+  .admin-table td.admin-table__actions {
+    width: 48px;
+    padding-inline: 8px;
+    text-align: right;
+  }
+}
+
 .admin-table__action-btn {
   display: inline-flex;
   align-items: center;

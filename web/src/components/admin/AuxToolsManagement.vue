@@ -121,7 +121,13 @@ async function handleDrawerSave() {
             开始刮削
           </AppButton>
         </template>
-        <AppButton v-else-if="isEnhancedTab" type="button" variant="secondary" @click="enhancedSearchOpen = true">
+        <AppButton
+          v-else-if="isEnhancedTab"
+          type="button"
+          variant="secondary"
+          class="aux-tools-search-action"
+          @click="enhancedSearchOpen = true"
+        >
           搜索工具
         </AppButton>
       </template>
@@ -155,3 +161,12 @@ async function handleDrawerSave() {
     </AdminSettingsDrawer>
   </div>
 </template>
+
+<style scoped>
+/* 小屏 topmenu 只保留 tabs；搜索入口在手机屏幕内隐藏。 */
+@media (max-width: 768px) {
+  .aux-tools-search-action {
+    display: none;
+  }
+}
+</style>

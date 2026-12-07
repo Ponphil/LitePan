@@ -20,6 +20,11 @@ const SETTINGS_KEY: Record<string, string> = {
 };
 
 const CACHE_PREFIX = "litepan:admin:band:";
+const mobileQuery = window.matchMedia("(max-width: 768px)");
+const isMobile = ref(mobileQuery.matches);
+mobileQuery.addEventListener("change", (event) => {
+  isMobile.value = event.matches;
+});
 
 /** 服务端快照（按页面键）。 */
 const serverValue = ref<Record<string, boolean>>({});
@@ -76,7 +81,11 @@ export function useBandVisible(pageKey: string | { value: string }) {
   void ensureBandSettings();
 
   const hidden = computed<boolean>({
-    get: () => (loaded.value ? Boolean(serverValue.value[pageOf()]) : readCache(pageOf())),
+    get: () => {
+      // 小屏信息栏固定显示收起态，不再允许隐藏；桌面端仍保留隐藏偏好。
+      if (isMobile.value) return false;
+      return loaded.value ? Boolean(serverValue.value[pageOf()]) : readCache(pageOf());
+    },
     set: (value) => {
       const page = pageOf();
       serverValue.value = { ...serverValue.value, [page]: value };

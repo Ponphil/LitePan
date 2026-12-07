@@ -126,22 +126,56 @@ const emit = defineEmits<{ "update:modelValue": [string] }>();
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .tabbar {
     min-height: 44px;
-    padding-right: 8px;
-    gap: 8px;
+    padding: 0;
+    gap: 0;
   }
 
+  .tabbar__tabs {
+    overflow-x: hidden;
+  }
+
+  /* 小屏固定单行：四个 tab 等宽，不再换行。 */
   .tabbar__tab {
+    flex: 1 1 0;
+    min-width: 0;
     min-height: 44px;
-    padding: 0 14px;
-    font-size: 13px;
+    justify-content: center;
+    padding: 0 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+  }
+
+  .tabbar__tab:last-child.tabbar__tab--active {
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  }
+
+  .tabbar__tab:first-child:last-child.tabbar__tab--active {
+    border-radius: var(--radius-md);
   }
 
   .tabbar__actions {
-    gap: 6px;
-    padding-left: 6px;
+    gap: 0;
+    padding-left: 0;
+  }
+
+  /* 移动端 topmenu 只保留 tabs；所有普通操作按钮统一到右下角。 */
+  .tabbar__actions :deep(.btn) {
+    position: fixed;
+    right: max(14px, calc(env(safe-area-inset-right) + 14px));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    z-index: 60;
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 999px;
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--brand) 32%, transparent);
+  }
+
+  .tabbar__actions :deep(.btn:disabled) {
+    box-shadow: none;
   }
 }
 

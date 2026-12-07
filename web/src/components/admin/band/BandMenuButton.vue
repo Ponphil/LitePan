@@ -38,7 +38,7 @@ function onSelect(key: string) {
 
 <template>
   <AppDropdown
-    v-if="mobile || panelHidden"
+    v-if="!mobile && panelHidden"
     :items="items"
     align="center"
     :min-width="0"

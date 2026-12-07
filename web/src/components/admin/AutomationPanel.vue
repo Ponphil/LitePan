@@ -23,7 +23,7 @@
                 <th class="col-flow">执行流程</th>
                 <th class="col-last">上次结果</th>
                 <th class="col-next">下次执行</th>
-                <th class="col-op">操作</th>
+                <th class="col-op admin-table__actions">操作</th>
               </tr>
             </thead>
             <tbody ref="automationRuleList">
@@ -2563,9 +2563,6 @@ defineExpose({
 .col-next { width: 13%; }
 .col-op { width: 20%; }
 
-.automation-table th.col-op {
-  text-align: center;
-}
 
 .next-cell {
   white-space: nowrap;

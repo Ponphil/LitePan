@@ -579,7 +579,7 @@ defineExpose({
             <th class="fuse-mount-table__source-col">源目录</th>
             <th class="fuse-mount-table__path-col">容器路径</th>
             <th class="fuse-mount-table__auto-col">自动挂载</th>
-            <th class="fuse-mount-table__actions">操作</th>
+            <th class="fuse-mount-table__actions admin-table__actions">操作</th>
           </tr>
         </thead>
         <tbody ref="fuseMountList">
@@ -1035,11 +1035,6 @@ defineExpose({
     text-align: center;
   }
 
-  .fuse-mount-table th:last-child,
-  .fuse-mount-table td:last-child {
-    width: 48px;
-    text-align: right;
-  }
 }
 
 .fuse-form {
