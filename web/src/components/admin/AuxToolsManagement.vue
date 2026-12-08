@@ -26,6 +26,7 @@ const enhancedSearchOpen = ref(false);
 const cloudToolsRef = ref<{ clearSearch: () => void } | null>(null);
 const scrapeSettingsVisited = ref(false);
 const scrapePanelRef = ref<InstanceType<typeof StrmScrapePanelComponent> | null>(null);
+const scrapeDetailOpen = ref(false);
 const scrapeSettingsRef = ref<SettingsPanelExpose | null>(null);
 const scrapePanelDirty = ref(false);
 
@@ -109,17 +110,19 @@ async function handleDrawerSave() {
     <SectionTabBar :model-value="activeTab" :tabs="tabs" @update:model-value="setActiveTab">
       <template #actions>
         <template v-if="isScrapeTab">
-          <AppButton
-            v-if="scrapePanelRef?.running"
-            type="button"
-            variant="secondary"
-            @click="scrapePanelRef?.stopScrape()"
-          >
-            停止刮削
-          </AppButton>
-          <AppButton v-else type="button" variant="primary" @click="scrapePanelRef?.startScrape()">
-            开始刮削
-          </AppButton>
+          <div class="scrape-topbar-actions" :class="{ 'is-detail-open': scrapeDetailOpen }">
+            <AppButton
+              v-if="scrapePanelRef?.running"
+              type="button"
+              variant="secondary"
+              @click="scrapePanelRef?.stopScrape()"
+            >
+              停止刮削
+            </AppButton>
+            <AppButton v-else type="button" variant="primary" @click="scrapePanelRef?.startScrape()">
+              开始刮削
+            </AppButton>
+          </div>
         </template>
         <AppButton
           v-else-if="isEnhancedTab"
@@ -138,6 +141,7 @@ async function handleDrawerSave() {
       v-show="isScrapeTab"
       ref="scrapePanelRef"
       @open-settings="openScrapeSettings"
+      @detail-change="scrapeDetailOpen = $event"
     />
     <CloudToolsPanel
       v-if="tabsVisited[ENHANCED_TAB]"
@@ -166,6 +170,11 @@ async function handleDrawerSave() {
 /* 小屏 topmenu 只保留 tabs；搜索入口在手机屏幕内隐藏。 */
 @media (max-width: 768px) {
   .aux-tools-search-action {
+    display: none;
+  }
+
+  /* 详情页里不再保留海报墙首页的开始/停止刮削 FAB。 */
+  .scrape-topbar-actions.is-detail-open {
     display: none;
   }
 }

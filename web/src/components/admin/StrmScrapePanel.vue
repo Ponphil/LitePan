@@ -55,7 +55,7 @@ import {
 } from "@/utils/tmdbHit";
 import SvgIcon from "@/components/icons/SvgIcon.vue";
 
-const emit = defineEmits<{ "open-settings": [] }>();
+const emit = defineEmits<{ "open-settings": []; "detail-change": [open: boolean] }>();
 
 type FilterKey = "all" | StrmScrapeItemStatus;
 type TypeFilter = "all" | "movie" | "tv";
@@ -114,6 +114,7 @@ let loadedFeaturedTaskId: number | null = null;
 let featuredRequest = 0;
 const detailItem = ref<StrmScrapeItem | null>(null);
 const detail = ref<StrmScrapeWorkDetail | null>(null);
+watch(detailItem, (item) => emit("detail-change", Boolean(item)));
 const detailView = ref<InstanceType<typeof StrmScrapeWorkDetailView> | null>(null);
 const detailLoading = ref(false);
 const detailError = ref("");
@@ -948,6 +949,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  emit("detail-change", false);
   disconnectLoadMoreObserver();
   detailRequest += 1;
   featuredRequest += 1;
