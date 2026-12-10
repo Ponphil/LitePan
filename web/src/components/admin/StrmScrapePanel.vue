@@ -1519,7 +1519,7 @@ defineExpose({
 .scrape-panel__head h2 { margin: 0 4px 0 0; font-size: 14px; font-weight: 750; }
 .scrape-panel__head-actions { margin-left: auto; }
 .scrape-types { padding-inline: 2px; }
-.scrape-select, .scrape-scope-button, .scrape-icon-btn, .scrape-filter {
+.scrape-scope-button, .scrape-icon-btn, .scrape-filter {
   min-height: 29px;
   padding: 4px 7px;
   border: 1px solid #ffffff36;
@@ -1688,7 +1688,7 @@ defineExpose({
 
 .scrape-mobile-filter, .scrape-mobile-more { display: none; }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .scrape-panel__head { gap: 5px; padding-inline: 6px; overflow-x: hidden; }
   .scrape-panel__head-left, .scrape-panel__head-actions { gap: 4px; }
   .scrape-panel__head h2, .scrape-toolbar__count { display: none; }

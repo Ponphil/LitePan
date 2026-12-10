@@ -1,8 +1,8 @@
 /* ============================================================
  * 跨盘传输共用样式（跨盘普传 / 跨盘秒传共用外壳层）
  *
- * 来源：CrossDriveTransfer.vue <style> 中可复用段落，抽取时以
- * `.xfer-ui` 前缀限定作用域，避免 .panel/.tree/.combo 等通用类名
+ * 来源：CrossDriveTransfer.vue \3c style> 中可复用段落，抽取时以
+ * `.xfer-ui` 前缀限定作用域，避免 .panel/.tree 等通用类名
  * 污染其它页面。秒传页仍保留自身 scoped 样式（零回归），普传页
  * 根节点挂 xfer-ui 后复用以下规则；后续可将秒传页逐步迁移到本文件。
  * ============================================================ */
@@ -109,10 +109,6 @@
 .xfer-ui .tb-change .lp-svg-icon { width: 10px; height: 10px; }
 .xfer-ui .tb-dst .tb-change { margin-left: 0; margin-right: 8px; }
 .xfer-ui .tb-dst .tb-change .lp-svg-icon { transform: rotate(180deg); }
-.xfer-ui .tb-title { min-width: 0; }
-.xfer-ui .tb-title span { display: block; font-weight: 700; font-size: 14px; line-height: 1.25; }
-.xfer-ui .tb-title small { display: block; font-size: 11px; font-weight: 500; color: var(--text-secondary); }
-.xfer-ui .tb-title-dst { text-align: right; }
 .xfer-ui .panel-role {
   flex-shrink: 0;
   display: inline-flex;
@@ -168,36 +164,6 @@
 .xfer-ui .transfer-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; }
 .xfer-ui .panel { background: var(--card-bg); min-width: 0; overflow: hidden; display: flex; flex-direction: column; }
 .xfer-ui .panel.src { border-right: 1px solid var(--border-color); }
-.xfer-ui .panel-pick { padding: 12px 16px; border-bottom: 1px solid var(--border-color); box-sizing: border-box; }
-.xfer-ui .combo {
-  width: 100%;
-  height: 40px;
-  box-sizing: border-box;
-  border: none;
-  border-radius: var(--radius-md);
-  padding: 0 14px;
-  background: var(--app-bg);
-  color: var(--text-main);
-  font-size: 14px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  text-align: left;
-  transition: background 0.15s;
-}
-.xfer-ui .combo:hover { background: rgba(127, 127, 127, 0.12); }
-.xfer-ui .combo .c-ic { color: var(--primary-color); flex: 0 0 auto; line-height: 1; }
-.xfer-ui .combo .c-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 20px;
-}
-.xfer-ui .combo .c-text.placeholder { color: var(--text-secondary); }
-.xfer-ui .combo .c-caret { color: var(--text-secondary); flex: 0 0 auto; line-height: 1; }
 .xfer-ui .tree { flex: 1; min-height: 0; height: auto; padding: 6px; overflow: auto; }
 .xfer-ui .tree-empty { color: var(--text-secondary); padding: 28px 12px; text-align: center; }
 
@@ -369,20 +335,6 @@
   white-space: nowrap;
 }
 .xfer-ui .ct-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.xfer-ui .ct-btn-primary {
-  background: linear-gradient(135deg, var(--primary-color), var(--primary-color-end));
-  border-color: transparent;
-  color: #fff;
-  box-shadow: var(--shadow-brand);
-}
-.xfer-ui .ct-btn-primary:not(:disabled):hover { filter: brightness(1.06); }
-.xfer-ui .ct-btn-go {
-  background: linear-gradient(135deg, #16a34a, #22c55e);
-  border-color: transparent;
-  color: #fff;
-  box-shadow: var(--shadow-brand);
-}
-.xfer-ui .ct-btn-go:not(:disabled):hover { filter: brightness(1.06); }
 .xfer-ui .ct-btn-danger { background: rgba(239, 68, 68, 0.1); border-color: rgba(239, 68, 68, 0.3); color: #dc2626; }
 .xfer-ui .ct-btn-danger:not(:disabled):hover { background: rgba(239, 68, 68, 0.18); }
 
@@ -416,10 +368,8 @@
   .xfer-ui .transfer-shell { flex: none; }
   .xfer-ui .transfer-body { flex: none; }
   .xfer-ui .tree { flex: none; height: 300px; }
-  .xfer-ui .transfer-topbar { grid-template-columns: 1fr; gap: 8px; text-align: left; }
   .xfer-ui .tb-side.tb-src,
   .xfer-ui .tb-side.tb-dst { justify-content: flex-start; }
-  .xfer-ui .tb-title-dst { text-align: left; }
   .xfer-ui .tb-side.tb-dst { text-align: left; }
   .xfer-ui .tb-dst .logo-chip { order: 1; }
   .xfer-ui .tb-dst .tb-main { order: 2; text-align: left; }

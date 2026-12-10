@@ -102,7 +102,6 @@
 }
 
 :root[data-skin="brutal"] .cross-transfer .transfer-topbar,
-:root[data-skin="brutal"] .cross-transfer .panel-pick,
 :root[data-skin="brutal"] .cross-transfer .panel.src {
   border-color: var(--brutal-ink);
 }
@@ -116,7 +115,6 @@
 :root[data-skin="brutal"] .cross-transfer .panel-role,
 :root[data-skin="brutal"] .cross-transfer .tb-flow,
 :root[data-skin="brutal"] .cross-transfer .tb-swap,
-:root[data-skin="brutal"] .cross-transfer .combo,
 :root[data-skin="brutal"] .cross-transfer .tree-scan-banner,
 :root[data-skin="brutal"] .cross-transfer .tree-phase-bar,
 :root[data-skin="brutal"] .cross-transfer .tree-phase-bar-indeterminate,
@@ -156,15 +154,6 @@
 :root[data-skin="brutal"] .cross-transfer .tb-swap:hover {
   background: var(--brutal-yellow);
   border-color: var(--brutal-ink);
-}
-
-:root[data-skin="brutal"] .cross-transfer .combo {
-  border: 1px solid var(--brutal-ink);
-  background: #fff;
-}
-
-:root[data-skin="brutal"] .cross-transfer .combo:hover {
-  background: var(--brutal-yellow);
 }
 
 :root[data-skin="brutal"] .cross-transfer .tree-scan-banner,
@@ -241,18 +230,6 @@
 :root[data-skin="brutal"] .cross-transfer .ct-btn:not(:disabled):active {
   transform: translate(2px, 2px);
   box-shadow: 1px 1px 0 var(--brutal-ink);
-}
-
-:root[data-skin="brutal"] .cross-transfer .ct-btn-primary {
-  background: var(--brand);
-  border-color: var(--brutal-ink);
-  color: #fff;
-}
-
-:root[data-skin="brutal"] .cross-transfer .ct-btn-go {
-  background: var(--brutal-green);
-  border-color: var(--brutal-ink);
-  color: var(--brutal-ink);
 }
 
 :root[data-skin="brutal"] .cross-transfer .ct-btn-danger {

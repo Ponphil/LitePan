@@ -17,7 +17,8 @@ function collapseThreshold(width: number) {
 
 const screenThreshold = ref(collapseThreshold(window.innerWidth));
 const measureRef = ref<HTMLElement | null>(null);
-const collapsed = ref(false);
+const ellipsisMeasureRef = ref<HTMLElement | null>(null);
+const adaptiveTailStart = ref<number | null>(null);
 const menuOpen = ref(false);
 const rootRef = ref<HTMLElement | null>(null);
 
@@ -46,22 +47,42 @@ const maxItems = computed(() => {
   return count <= threshold ? count : threshold + 1;
 });
 
-const fallbackCollapsed = computed(() => {
-  if (props.compact) return props.items.length > 3;
-  const threshold = props.maxVisible ?? maxItems.value;
-  return props.items.length > threshold;
+const tailStart = computed(() => {
+  const count = props.items.length;
+  if (count < 3) return null;
+  if (props.adaptive) return adaptiveTailStart.value === null
+    ? null
+    : Math.min(adaptiveTailStart.value, count - 1);
+  const threshold = props.compact ? 3 : (props.maxVisible ?? maxItems.value);
+  const tailCount = props.compact ? 2 : Math.max(1, threshold - 2);
+  return count > threshold ? Math.max(2, count - tailCount) : null;
 });
+const collapsed = computed(() => tailStart.value !== null);
 
 function updateCollapsed() {
-  if (!props.adaptive) {
-    collapsed.value = fallbackCollapsed.value;
-    return;
-  }
+  if (!props.adaptive) return;
   const nav = rootRef.value;
   const measure = measureRef.value;
-  if (!nav || !measure) return;
-  // 按真实可用宽度判断；未溢出时保留完整路径。
-  collapsed.value = measure.getBoundingClientRect().width > nav.clientWidth - 2;
+  const ellipsis = ellipsisMeasureRef.value;
+  if (!nav || !measure || !ellipsis || nav.clientWidth === 0) return;
+  const availableWidth = nav.clientWidth - 2;
+  const crumbs = Array.from(measure.children);
+  if (crumbs.length < 3 || measure.getBoundingClientRect().width <= availableWidth) {
+    adaptiveTailStart.value = null;
+    return;
+  }
+
+  const gap = Number.parseFloat(getComputedStyle(measure).columnGap) || 0;
+  let start = crumbs.length - 1;
+  let width = crumbs[0].getBoundingClientRect().width + ellipsis.getBoundingClientRect().width
+    + crumbs[start].getBoundingClientRect().width + 2 * gap;
+  while (start > 2) {
+    const nextWidth = width + crumbs[start - 1].getBoundingClientRect().width + gap;
+    if (nextWidth > availableWidth) break;
+    width = nextWidth;
+    start -= 1;
+  }
+  adaptiveTailStart.value = start;
 }
 
 function onResize() {
@@ -72,27 +93,16 @@ function onResize() {
   }, 100);
 }
 
-const tailCount = computed(() =>
-  props.compact ? 2 : (props.maxVisible ?? maxItems.value) - 2,
-);
-
-const hiddenItems = computed(() => {
-  if (!collapsed.value) return [] as { crumb: Crumb; index: number }[];
-  const lastCount = tailCount.value;
-  return props.items.slice(1, props.items.length - lastCount).map((crumb, i) => ({
-    crumb,
-    index: i + 1,
-  }));
-});
+const hiddenItems = computed(() => tailStart.value === null
+  ? []
+  : props.items.slice(1, tailStart.value).map((crumb, i) => ({ crumb, index: i + 1 })));
 
 const visibleTail = computed(() => {
-  if (!collapsed.value) return [] as { crumb: Crumb; index: number }[];
-  const lastCount = tailCount.value;
-  return props.items.slice(-lastCount).map((crumb, i) => ({
-    crumb,
-    index: props.items.length - lastCount + i,
-  }));
+  const start = tailStart.value;
+  return start === null ? [] : props.items.slice(start).map((crumb, i) => ({ crumb, index: start + i }));
 });
+
+watch(collapsed, (value) => { if (!value) closeMenu(); });
 
 function go(index: number) {
   if (index < 0 || index >= props.items.length - 1) return;
@@ -119,6 +129,10 @@ onMounted(() => {
     resizeObserver.observe(rootRef.value);
   }
 });
+watch(measureRef, (measure, previous) => {
+  if (previous) resizeObserver?.unobserve(previous);
+  if (measure) resizeObserver?.observe(measure);
+});
 onUnmounted(() => {
   window.removeEventListener("resize", onResize);
   document.removeEventListener("pointerdown", onDocumentPointerDown);
@@ -132,10 +146,16 @@ onUnmounted(() => {
 <template>
   <nav ref="rootRef" class="breadcrumb" :data-adaptive="adaptive || undefined">
     <div v-if="adaptive" ref="measureRef" class="breadcrumb__measure" aria-hidden="true">
-      <span v-for="item in items" :key="`measure-${item.id}`" class="breadcrumb-item breadcrumb__measure-item">
+      <span
+        v-for="(item, index) in items"
+        :key="`measure-${item.id}`"
+        class="breadcrumb-item breadcrumb__measure-item"
+        :class="{ active: index === items.length - 1 }"
+      >
         <span class="breadcrumb-item-label">{{ item.name }}</span>
       </span>
     </div>
+    <span v-if="adaptive" ref="ellipsisMeasureRef" class="breadcrumb__measure breadcrumb-ellipsis" aria-hidden="true">...</span>
     <template v-if="!collapsed">
       <span
         v-for="(item, index) in items"

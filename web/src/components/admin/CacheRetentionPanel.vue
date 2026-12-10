@@ -819,7 +819,7 @@ defineExpose({
   gap: 16px;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .retention-col-info {
     width: auto;
   }

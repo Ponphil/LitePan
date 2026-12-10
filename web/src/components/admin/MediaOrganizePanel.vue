@@ -1839,11 +1839,6 @@ defineExpose({
   width: 18%;
 }
 
-.organize-table th:last-child,
-.organize-table td:last-child {
-  text-align: center;
-}
-
 .organize-task-row:hover {
   background: color-mix(in srgb, var(--brand) 3%, var(--surface));
 }
@@ -1886,7 +1881,7 @@ defineExpose({
   color: var(--text-muted);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .organize-table__target-col,
   .organize-table__mode-col {
     display: none;

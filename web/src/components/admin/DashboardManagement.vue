@@ -989,18 +989,6 @@ onMounted(() => {
   }
 }
 @media (max-width: 760px) {
-  .dashboard-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .hero-metric {
-    min-width: 0;
-    padding: 10px 12px;
-    border-left: 0;
-    border-radius: var(--radius-sm);
-    background: var(--surface-sunken);
-  }
-
   .account-row {
     grid-template-columns: 42px minmax(0, 1fr);
   }

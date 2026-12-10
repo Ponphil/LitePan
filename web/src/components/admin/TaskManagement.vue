@@ -125,7 +125,7 @@ const cacheTaskStats = ref({ total: 0, enabled: 0, error: 0 });
 const cacheSettingsRef = ref<SettingsPanelExpose | null>(null);
 const strmSettingsRef = ref<SettingsPanelExpose | null>(null);
 const organizePanelRef = ref<InstanceType<typeof MediaOrganizePanelComponent> | null>(null);
-const automationPanelRef = ref<{ openCreate: () => void } | null>(null);
+const automationPanelRef = ref<{ openCreate: () => void; canOpenBuilder: boolean } | null>(null);
 const organizeSettingsRef = ref<SettingsPanelExpose | null>(null);
 
 const accountsStore = useAccountsStore();
@@ -1108,7 +1108,7 @@ watch(activeTab, (tab) => {
           添加任务
         </AppButton>
         <AppButton
-          v-else-if="activeTab === AUTOMATION_TAB"
+          v-else-if="activeTab === AUTOMATION_TAB && automationPanelRef?.canOpenBuilder"
           type="button"
           variant="primary"
           @click="automationPanelRef?.openCreate()"
@@ -1793,7 +1793,7 @@ watch(activeTab, (tab) => {
   color: var(--brand);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .strm-form__row,
   .strm-branch-columns {
     grid-template-columns: 1fr;

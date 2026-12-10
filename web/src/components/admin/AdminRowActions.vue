@@ -202,7 +202,7 @@ onBeforeUnmount(() => {
   color: var(--text-main);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .admin-row-actions__desktop {
     display: none;
   }

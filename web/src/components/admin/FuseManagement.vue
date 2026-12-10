@@ -1013,7 +1013,7 @@ defineExpose({
   cursor: not-allowed;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .fuse-mount-table__source-col,
   .fuse-mount-table__path-col {
     display: none;

@@ -399,9 +399,7 @@ let longPressClickTimer: number | null = null;
 let longPressPointerId: number | null = null;
 let longPressStartX = 0;
 let longPressStartY = 0;
-let longPressTriggered = false;
-let touchDragSuppressed = false;
-let suppressNextClick = false;
+let longPressOpened = false;
 // 用主指针类型判断触摸设备，避免手机横屏或小平板因宽度判断失效。
 const coarsePointerQuery = window.matchMedia("(pointer: coarse)");
 const touchLongPressEnabled = ref(coarsePointerQuery.matches);
@@ -417,51 +415,45 @@ function clearLongPressTimer() {
   }
 }
 
-function removeLongPressClickSwallow() {
+function clearLongPressClickSuppression() {
   document.removeEventListener("click", swallowLongPressClick, true);
+  document.removeEventListener("pointerdown", clearLongPressClickSuppression, true);
   if (longPressClickTimer !== null) {
     window.clearTimeout(longPressClickTimer);
     longPressClickTimer = null;
   }
 }
 
-// 长按后浏览器仍可能补发一次 click；在捕获阶段吞掉，避免刚打开的菜单被立即关闭。
 function swallowLongPressClick(event: MouseEvent) {
-  if (!suppressNextClick) return;
+  if (event.detail === 0) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  suppressNextClick = false;
-  removeLongPressClickSwallow();
+  clearLongPressClickSuppression();
 }
 
-function armLongPressClickSwallow() {
-  removeLongPressClickSwallow();
+function markLongPressOpened() {
+  longPressOpened = true;
+  clearLongPressClickSuppression();
+  // 松手后的补发 click 没有新的 pointerdown。下一次主动点击应正常通过。
   document.addEventListener("click", swallowLongPressClick, true);
-  longPressClickTimer = window.setTimeout(() => {
-    suppressNextClick = false;
-    removeLongPressClickSwallow();
-  }, 800);
+  document.addEventListener("pointerdown", clearLongPressClickSuppression, true);
 }
 
 function startLongPress(event: PointerEvent, file: FileItem) {
-  if (event.pointerType === "mouse" || !touchLongPressEnabled.value) return;
+  if (!event.isPrimary || event.pointerType === "mouse" || !touchLongPressEnabled.value) return;
   if (!props.isAdmin || isInlineProcessing(file) || isInlineRenaming(file)) return;
   const target = event.target as HTMLElement | null;
   if (target?.closest("input, textarea, select, label, a, .inline-rename-wrap")) return;
   if (target?.closest("button") && !target?.closest(".file-card-main")) return;
 
   clearLongPressTimer();
-  longPressTriggered = false;
-  suppressNextClick = false;
-  touchDragSuppressed = true;
+  longPressOpened = false;
   longPressPointerId = event.pointerId;
   longPressStartX = event.clientX;
   longPressStartY = event.clientY;
   longPressTimer = window.setTimeout(() => {
     longPressTimer = null;
-    longPressTriggered = true;
-    suppressNextClick = true;
-    armLongPressClickSwallow();
+    markLongPressOpened();
     openContextMenuAt(longPressStartX, longPressStartY, file);
     // 部分 Android 浏览器会在菜单出现后继续保留长按选区，主动清掉。
     window.requestAnimationFrame(clearNativeTextSelection);
@@ -476,50 +468,30 @@ function moveLongPress(event: PointerEvent) {
 }
 
 function finishLongPress(event: PointerEvent) {
-  if (longPressPointerId !== null && event.pointerId !== longPressPointerId) return;
+  if (event.pointerId !== longPressPointerId) return;
   clearLongPressTimer();
   longPressPointerId = null;
-  touchDragSuppressed = false;
-  if (longPressTriggered) clearNativeTextSelection();
-}
-
-function cancelLongPress(event: PointerEvent) {
-  if (longPressPointerId !== null && event.pointerId !== longPressPointerId) return;
-  clearLongPressTimer();
-  longPressPointerId = null;
-  touchDragSuppressed = false;
+  if (longPressOpened) {
+    longPressOpened = false;
+    clearNativeTextSelection();
+    longPressClickTimer = window.setTimeout(clearLongPressClickSuppression, 800);
+  }
 }
 
 function handleRowContextMenu(event: MouseEvent, file: FileItem) {
-  clearLongPressTimer();
-  if (longPressTriggered) {
-    event.preventDefault();
-    event.stopPropagation();
-    return;
-  }
-  // 部分手机浏览器会先派发原生 contextmenu，再补一次 click；吞掉这次 click，避免菜单刚开就关。
-  if (touchDragSuppressed) {
-    suppressNextClick = true;
-    armLongPressClickSwallow();
-    openContextMenu(event, file);
-    return;
+  const touchMenu = longPressPointerId !== null
+    && (!(event instanceof PointerEvent) || event.pointerId === longPressPointerId);
+  if (touchMenu) {
+    clearLongPressTimer();
+    if (longPressOpened) return;
+    markLongPressOpened();
   }
   openContextMenu(event, file);
 }
 
-function handleCardOpen(event: MouseEvent, file: FileItem) {
-  if (suppressNextClick) {
-    suppressNextClick = false;
-    event.preventDefault();
-    event.stopPropagation();
-    return;
-  }
-  emit("open", file);
-}
-
 function handleDragStart(event: DragEvent, file: FileItem) {
   // 触摸设备上原生拖拽会抢占长按，导致拖拽卡片出现而不是右键菜单。
-  if (touchDragSuppressed) {
+  if (longPressPointerId !== null) {
     event.preventDefault();
     return;
   }
@@ -606,11 +578,6 @@ function handleSelectStart(event: Event) {
 }
 
 function onRowClick(event: MouseEvent, file: FileItem) {
-  if (suppressNextClick) {
-    suppressNextClick = false;
-    event.preventDefault();
-    return;
-  }
   if (!props.isAdmin) {
     emit("open", file);
     return;
@@ -686,7 +653,7 @@ onUnmounted(() => {
   window.removeEventListener("scroll", closeDirectoryContextMenu, true);
   coarsePointerQuery.removeEventListener("change", syncTouchPointer);
   clearLongPressTimer();
-  removeLongPressClickSwallow();
+  clearLongPressClickSuppression();
 });
 
 function handleHeaderMenuKeydown(event: KeyboardEvent) {
@@ -784,8 +751,8 @@ function handleHeaderMenuKeydown(event: KeyboardEvent) {
           @pointerdown="startLongPress($event, f)"
           @pointermove="moveLongPress"
           @pointerup="finishLongPress"
-          @pointercancel="cancelLongPress"
-          @pointerleave="cancelLongPress"
+          @pointercancel="finishLongPress"
+          @pointerleave="finishLongPress"
           @dragstart="handleDragStart($event, f)"
           @drag="handleDragMove($event)"
           @dragend="handleDragEnd"
@@ -831,9 +798,6 @@ function handleHeaderMenuKeydown(event: KeyboardEvent) {
               <span class="file-icon-wrap"><FileIcon :file="f" :size="18" /></span>
               <span class="file-text">
                 <span class="file-label" :title="f.name">{{ f.name }}</span>
-                <span class="file-mobile-meta">
-                  {{ formatTime(f.mod_time) }}<template v-if="!f.is_dir"> · {{ formatSize(f.size, f.is_dir) }}</template>
-                </span>
               </span>
               <span v-if="isInlineProcessing(f)" class="inline-delete-status">
                 <span class="inline-rename-spinner" :aria-label="getRowOperationText(f)" />
@@ -938,8 +902,8 @@ function handleHeaderMenuKeydown(event: KeyboardEvent) {
           @pointerdown="startLongPress($event, f)"
           @pointermove="moveLongPress"
           @pointerup="finishLongPress"
-          @pointercancel="cancelLongPress"
-          @pointerleave="cancelLongPress"
+          @pointercancel="finishLongPress"
+          @pointerleave="finishLongPress"
           @dragstart="handleDragStart($event, f)"
           @drag="handleDragMove($event)"
           @dragend="handleDragEnd"
@@ -984,7 +948,7 @@ function handleHeaderMenuKeydown(event: KeyboardEvent) {
             </div>
           </div>
 
-          <button v-else type="button" class="file-card-main" @click="handleCardOpen($event, f)">
+          <button v-else type="button" class="file-card-main" @click="emit('open', f)">
             <span class="file-card-icon"><FileIcon :file="f" :size="40" /></span>
             <span class="file-card-name" :title="f.name">{{ f.name }}</span>
             <span v-if="isInlineProcessing(f)" class="inline-delete-status">
@@ -1197,17 +1161,6 @@ function handleHeaderMenuKeydown(event: KeyboardEvent) {
   flex: 1;
   flex-direction: column;
   min-width: 0;
-}
-
-.file-mobile-meta {
-  display: none;
-  margin-top: 2px;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .file-grid-wrapper {
@@ -1522,10 +1475,6 @@ function handleHeaderMenuKeydown(event: KeyboardEvent) {
 
   .file-name {
     align-items: center;
-  }
-
-  .file-mobile-meta {
-    display: none;
   }
 
   .drag-preview {

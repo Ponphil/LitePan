@@ -31,7 +31,7 @@
                 <td colspan="5" class="empty-cell">加载中...</td>
               </tr>
               <tr v-else-if="rules.length === 0">
-                <td colspan="5" class="empty-cell">还没有自动联动，点右上角「新增联动」创建第一条规则</td>
+                <td colspan="5" class="empty-cell">还没有自动联动，点击「新增联动」创建第一条规则</td>
               </tr>
               <tr v-for="rule in rules" v-else :key="rule.id" class="automation-row" :class="{ 'is-running': rule.is_running }" :data-dust-key="`automation-rule-${rule.id}`">
                 <td>
@@ -656,6 +656,8 @@ import '@/styles/admin-table.css'
 import SvgIcon from "@/components/icons/SvgIcon.vue";
 
 const viewMode = ref('list')
+const openingBuilder = ref(false)
+const canOpenBuilder = computed(() => viewMode.value === 'list' && !openingBuilder.value)
 const loading = ref(false)
 const saving = ref(false)
 const editingRule = ref(null)
@@ -1195,7 +1197,16 @@ const resetForm = () => {
 }
 
 const openBuilder = async (rule = null) => {
-  await loadOptionsOnly()
+  if (!canOpenBuilder.value) return
+  openingBuilder.value = true
+  try {
+    await loadOptionsOnly()
+  } catch (error) {
+    toast.error('加载联动选项失败: ' + getApiErrorMessage(error, '请稍后重试'))
+    return
+  } finally {
+    openingBuilder.value = false
+  }
   editingRule.value = rule
   resetForm()
   if (rule) {
@@ -2140,6 +2151,7 @@ onBeforeUnmount(() => {
 })
 
 defineExpose({
+  canOpenBuilder,
   openCreate: () => openBuilder()
 })
 </script>
@@ -2562,7 +2574,6 @@ defineExpose({
 .col-last { width: 10%; }
 .col-next { width: 13%; }
 .col-op { width: 20%; }
-
 
 .next-cell {
   white-space: nowrap;
@@ -3569,16 +3580,30 @@ defineExpose({
   }
 }
 
-@media (max-width: 720px) {
-  /* 手机小屏：隐藏最长的「执行流程」列，缩短横向滚动距离 */
+@media (max-width: 768px) {
   .automation-table {
-    min-width: 480px;
+    min-width: 0;
   }
 
   .automation-table .col-flow,
   .automation-row .flow-cell {
     display: none;
   }
+
+  .automation-table :is(th, td):not(.admin-table__actions) {
+    padding-inline: 7px;
+  }
+
+  .col-name { width: auto; }
+  .col-last { width: 31%; }
+  .col-next { width: 29%; }
+
+  .next-cell {
+    font-size: 12px;
+    white-space: normal;
+  }
+
+  .rule-desc { overflow-wrap: anywhere; }
 }
 
 </style>

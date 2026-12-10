@@ -534,7 +534,6 @@ const detailsExpanded = ref(false);
   }
 
   .signal-band__actions { flex-direction: row; margin-inline-start: 6px; }
-  .signal-band__mobile-actions { display: flex; }
 }
 
 @media (hover: none) {

@@ -517,7 +517,7 @@ async function startTransfer() {
 </template>
 
 <style scoped>
-/* 布局与专属样式；外壳/面板/combo/按钮等复用 styles/cross-transfer.css（.xfer-ui） */
+/* 外壳、面板和按钮复用 styles/cross-transfer.css。 */
 .ct-plain {
   display: flex;
   flex-direction: column;
@@ -534,6 +534,15 @@ async function startTransfer() {
 @media (max-width: 1080px) {
   .ct-plain {
     height: auto;
+  }
+
+  .ct-plain .tree {
+    height: auto;
+    max-height: 300px;
+  }
+
+  .tree-empty {
+    padding-block: 14px;
   }
 }
 

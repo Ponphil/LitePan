@@ -317,6 +317,11 @@ defineExpose({ openCreate });
                 <span class="api-keys__name-text">STRM 媒体访问</span>
                 <AppBadge tone="info">系统内置</AppBadge>
               </div>
+              <div class="api-keys__summary">
+                <span>播放鉴权 · 启用</span>
+                <span>永不过期</span>
+                <code v-if="strmKey.key_preview" class="api-keys__token">{{ strmKey.key_preview }}</code>
+              </div>
             </td>
             <td><code class="api-keys__token">{{ strmKey.key_preview || "—" }}</code></td>
             <td><AppBadge tone="info">播放鉴权</AppBadge></td>
@@ -342,7 +347,12 @@ defineExpose({ openCreate });
           </tr>
           <tr v-for="key in keys" :key="key.id" class="api-keys__row" :data-dust-key="`api-key-${key.id}`">
             <td>
-              <span class="api-keys__name-text">{{ key.name }}</span>
+              <span class="api-keys__name-text" :title="key.name">{{ key.name }}</span>
+              <div class="api-keys__summary">
+                <span>{{ keyTypeLabel(key.key_type) }} · {{ key.status === "active" ? "启用" : "已禁用" }}</span>
+                <span>{{ formatExpiry(key.expires_at) }}</span>
+                <code v-if="key.key_preview" class="api-keys__token">{{ key.key_preview }}</code>
+              </div>
             </td>
             <td><code class="api-keys__token">{{ key.key_preview }}</code></td>
             <td><AppBadge tone="warning">{{ keyTypeLabel(key.key_type) }}</AppBadge></td>
@@ -537,6 +547,10 @@ defineExpose({ openCreate });
   color: var(--text-muted);
 }
 
+.api-keys__summary {
+  display: none;
+}
+
 .api-keys__actions {
   display: flex;
   flex-wrap: wrap;
@@ -578,7 +592,48 @@ defineExpose({ openCreate });
   word-break: break-all;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
+  .api-keys__table-scroll {
+    margin: 0;
+    padding-bottom: 0;
+  }
+
+  .api-keys__table :is(th, td):nth-child(n+2):nth-child(-n+5) {
+    display: none;
+  }
+
+  .api-keys__table :is(th, td) {
+    padding: 10px 0;
+  }
+
+  .api-keys__table :is(th, td):first-child {
+    width: auto;
+    padding-right: 8px;
+  }
+
+  .api-keys__table :is(th, td):last-child {
+    width: 44px;
+    text-align: right;
+  }
+
+  .api-keys__name-text {
+    display: block;
+  }
+
+  .api-keys__summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 3px 8px;
+    margin-top: 4px;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+
+  .api-keys__summary > span {
+    white-space: nowrap;
+  }
+
   .api-keys__form-row {
     grid-template-columns: 1fr;
   }

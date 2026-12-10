@@ -6,7 +6,7 @@
   overflow: hidden;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .admin-panel-table-wrap {
     overflow-x: auto;
   }
@@ -36,13 +36,14 @@
   background: color-mix(in srgb, var(--brand) 6%, transparent);
 }
 
-.admin-table__actions {
+.admin-table th.admin-table__actions,
+.admin-table td.admin-table__actions {
   text-align: center;
   white-space: nowrap;
 }
 
 /* 小屏操作列统一收成图标宽度并右对齐，页面只保留各自的桌面端列宽。 */
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .admin-table th.admin-table__actions,
   .admin-table td.admin-table__actions {
     width: 48px;
