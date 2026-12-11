@@ -7,6 +7,7 @@ import { initTheme } from "./utils/theme";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/buttons.css";
+import "./styles/task-tiles.css";
 import "./styles/file-list.css";
 import "./styles/file-toolbar.css";
 import "./styles/dropdown-menu.css";

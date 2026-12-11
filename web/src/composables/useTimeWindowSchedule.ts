@@ -79,6 +79,7 @@ export function useTimeWindowSchedule(
   form: TimeWindowFields,
   options?: {
     allowManual?: boolean;
+    manualLabel?: string;
     pickerVisible?: Ref<boolean>;
   },
 ) {
@@ -88,6 +89,7 @@ export function useTimeWindowSchedule(
       timeStart: form.time_start,
       timeEnd: form.time_end,
       scheduleMode: options?.allowManual ? form.schedule_mode : undefined,
+      manualLabel: options?.manualLabel,
     }),
   );
 

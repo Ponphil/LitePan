@@ -38,19 +38,18 @@ import {
   type MediaOrganizeTmdbSearchHit,
   type QuickMediaOrganizeSource,
 } from "@/api/mediaOrganize";
-import AccountFolderField from "@/components/admin/AccountFolderField.vue";
 import AdminEmptyState from "@/components/admin/AdminEmptyState.vue";
 import AdminRunStatusCell from "@/components/admin/AdminRunStatusCell.vue";
 import AdminTableActionBtn from "@/components/admin/AdminTableActionBtn.vue";
 import AdminRowActions from "@/components/admin/AdminRowActions.vue";
 import type { AdminRunStatusVariant } from "@/components/admin/adminRunStatus";
-import FormField from "@/components/base/FormField.vue";
 import AppButton from "@/components/base/AppButton.vue";
 import AppInput from "@/components/base/AppInput.vue";
 import AppModal from "@/components/base/AppModal.vue";
+import TaskTileDialog from "@/components/admin/TaskTileDialog.vue";
+import TaskAccountLogo from "@/components/admin/TaskAccountLogo.vue";
 import BusySpinner from "@/components/base/BusySpinner.vue";
 import AppSelect from "@/components/base/AppSelect.vue";
-import SettingsHelpTooltip from "@/components/admin/SettingsHelpTooltip.vue";
 import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
 import { useAccountPathLabel } from "@/composables/useAccountPathLabel";
 import { useAdminPageLoading } from "@/composables/useAdminLoadingBar";
@@ -84,14 +83,14 @@ const accountsStore = useAccountsStore();
 const { accounts } = storeToRefs(accountsStore);
 
 const boolOptions = [
-  { value: "true", label: "开启" },
-  { value: "false", label: "关闭" },
+  { value: "true", label: "开启", description: "启用该选项" },
+  { value: "false", label: "关闭", description: "不启用该选项" },
 ];
 
 const mediaTypeOptions = [
-  { value: "auto", label: "自动检测" },
-  { value: "movie", label: "电影" },
-  { value: "tv", label: "剧集" },
+  { value: "auto", label: "自动检测", description: "根据文件内容判断类型" },
+  { value: "movie", label: "电影", description: "按电影整理" },
+  { value: "tv", label: "剧集", description: "按剧集整理" },
 ];
 
 
@@ -334,6 +333,9 @@ async function applyMatchBinding() {
 }
 
 const activeAccounts = computed(() => accounts.value.filter((a) => a.is_active));
+const selectedSourceAccount = computed(
+  () => accounts.value.find((account) => account.id === form.account_id) ?? null,
+);
 
 const runningCount = computed(() => tasks.value.filter((t) => isTaskActive(t)).length);
 const errorTaskCount = computed(
@@ -1199,94 +1201,109 @@ defineExpose({
       </template>
     </AppModal>
 
-    <AppModal
+    <TaskTileDialog
       :open="dialogOpen"
-      :title="quickSource ? '整理此目录' : editingId ? '修改任务' : '新建整理任务'"
-      size="md"
+      :title="quickSource ? '整理此目录' : editingId ? '修改整理任务' : '新建整理任务'"
+      banner-title="整理任务"
+      banner-sub="MEDIA ORGANIZE"
+      :min-height="430"
       @close="closeConfigDialog"
     >
-      <div class="modal-form">
-        <div v-if="quickSource" class="organize-quick-path" :title="sourceDirTitle">{{ sourceDirDisplay }}</div>
-        <div :class="{ 'modal-form__row': !quickSource }">
-          <FormField v-if="!quickSource" label="任务名称">
-            <AppInput v-model="form.task_name" maxlength="10" placeholder="例如：电影整理" />
-          </FormField>
-          <FormField label="操作方式">
-            <div class="mo-toggle-group">
-              <button
-                type="button"
-                class="mo-toggle-btn"
-                :class="{ 'mo-toggle-btn--active': form.action_type === 'rename' }"
-                @click="switchActionType('rename')"
-              >
-                {{ quickSource ? "原地整理" : "原地重命名" }}
-              </button>
-              <button
-                type="button"
-                class="mo-toggle-btn"
-                :class="{ 'mo-toggle-btn--active': form.action_type === 'move' }"
-                @click="switchActionType('move')"
-              >
-                {{ quickSource ? "整理到其他目录" : "移动到新目录" }}
-              </button>
-            </div>
-          </FormField>
+      <div class="task-tile-form">
+        <div class="task-tile task-tile--source" @click="!quickSource && (sourcePickerOpen = true)">
+          <span class="task-tile__icon" aria-hidden="true">
+            <TaskAccountLogo v-if="selectedSourceAccount" :account="selectedSourceAccount" />
+            <svg v-else viewBox="0 0 16 16">
+              <path d="M1.8 4.2h4l1.3 1.5h7.1v6.5c0 .6-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.5-1.1-1.1V4.2Z" />
+              <path d="M1.8 4.2V3.1c0-.6.5-1.1 1.1-1.1h3.3l1.3 1.5h5.2c.6 0 1.1.5 1.1 1.1v1.1" />
+            </svg>
+          </span>
+          <span class="task-tile__main">
+            <span class="task-tile__label">整理目录</span>
+            <button
+              type="button"
+              class="task-tile__source"
+              :title="sourceDirTitle || '选择整理目录'"
+              @click.stop="!quickSource && (sourcePickerOpen = true)"
+            >
+              {{ sourceDirDisplay || "选择整理目录" }}
+            </button>
+          </span>
+          <button
+            v-if="!quickSource"
+            type="button"
+            class="task-tile__change"
+            @click="sourcePickerOpen = true"
+          >
+            更改
+          </button>
         </div>
 
-        <FormField v-if="!quickSource" label="整理目录">
-          <AccountFolderField
-            :display="sourceDirDisplay"
-            :title="sourceDirTitle"
-            @browse="sourcePickerOpen = true"
-          />
-        </FormField>
+        <label v-if="!quickSource" class="task-tile">
+          <span class="task-tile__label">任务名称</span>
+          <input v-model="form.task_name" class="task-tile__input" maxlength="10" placeholder="例如：电影整理" />
+        </label>
 
-        <div v-if="form.action_type === 'move'" class="modal-form__row">
-          <FormField :label="targetDirLabel">
-            <AccountFolderField
-              :display="rootDirDisplay"
+        <div class="task-tile">
+          <span class="task-tile__label">操作方式</span>
+          <div class="task-tile__segmented">
+            <button
+              type="button"
+              :class="{ 'is-on': form.action_type === 'rename' }"
+              @click="switchActionType('rename')"
+            >
+              {{ quickSource ? "原地整理" : "原地重命名" }}
+            </button>
+            <button
+              type="button"
+              :class="{ 'is-on': form.action_type === 'move' }"
+              @click="switchActionType('move')"
+            >
+              {{ quickSource ? "整理到其他目录" : "移动到新目录" }}
+            </button>
+          </div>
+        </div>
+
+        <template v-if="form.action_type === 'move'">
+          <div class="task-tile">
+            <span class="task-tile__label">{{ targetDirLabel }}</span>
+            <button
+              type="button"
+              class="task-tile__source"
               :title="rootDirTitle"
-              placeholder="点击浏览选择目录"
-              @browse="openRootPicker"
-            />
-          </FormField>
-          <FormField label="媒体类型">
-            <AppSelect v-model="form.media_type" :options="mediaTypeOptions" />
-          </FormField>
+              @click="openRootPicker"
+            >
+              {{ rootDirDisplay || "点击选择目录" }}
+            </button>
+          </div>
+          <div class="task-tile">
+            <span class="task-tile__label">媒体类型</span>
+            <AppSelect v-model="form.media_type" :options="mediaTypeOptions" variant="cards" aria-label="媒体类型" />
+          </div>
+        </template>
+
+        <template v-else>
+          <label class="task-tile">
+            <span class="task-tile__label">整理标识</span>
+            <input v-model="form.rename_marker" class="task-tile__input" placeholder="tmdb / off / v2" />
+          </label>
+          <div class="task-tile">
+            <span class="task-tile__label">媒体类型</span>
+            <AppSelect v-model="form.media_type" :options="mediaTypeOptions" variant="cards" aria-label="媒体类型" />
+          </div>
+        </template>
+
+        <div class="task-tile">
+          <span class="task-tile__label">使用 TMDB 匹配</span>
+          <AppSelect v-model="form.use_tmdb" :options="boolOptions" variant="cards" aria-label="使用 TMDB 匹配" />
         </div>
 
-        <div v-else class="modal-form__row">
-          <FormField label="整理标识">
-            <template #help>
-              <SettingsHelpTooltip title="整理标识说明">
-                <p>原地重命名靠它判断哪些文件已整理过，避免重复处理。</p>
-                <p><b>tmdb</b>（推荐）：文件名写入 {"{tmdb-xxxx}"} 作为标识。</p>
-                <p><b>off</b>：文件名不写入任何标识，靠规范命名结构判断。</p>
-                <p><b>自定义</b>（如 v2）：文件名写入 [v2] 作为标识。</p>
-              </SettingsHelpTooltip>
-            </template>
-            <AppInput v-model="form.rename_marker" placeholder="tmdb（推荐）/ off / 自定义如 v2" />
-          </FormField>
-          <FormField label="媒体类型">
-            <AppSelect v-model="form.media_type" :options="mediaTypeOptions" />
-          </FormField>
+        <div v-if="isQuickMove" class="task-tile">
+          <span class="task-tile__label">直接放入目标目录</span>
+          <AppSelect v-model="directToTarget" :options="boolOptions" variant="cards" aria-label="直接放入目标目录" />
         </div>
 
-        <div class="modal-form__row">
-          <FormField label="使用 TMDB 匹配">
-            <AppSelect v-model="form.use_tmdb" :options="boolOptions" />
-          </FormField>
-          <FormField v-if="isQuickMove" label="直接放入目标目录">
-            <template #help>
-              <SettingsHelpTooltip title="直接放入目标目录">
-                <p>开启后，作品直接放入选中的目录，跳过分类。关闭时沿用整理分类规则。</p>
-              </SettingsHelpTooltip>
-            </template>
-            <AppSelect v-model="directToTarget" :options="boolOptions" aria-label="直接放入目标目录" />
-          </FormField>
-        </div>
-
-        <div class="modal-form__footer">
+        <div class="modal-form__footer task-tile-footer">
           <AppButton
             type="button"
             variant="primary"
@@ -1297,7 +1314,7 @@ defineExpose({
           </AppButton>
         </div>
       </div>
-    </AppModal>
+    </TaskTileDialog>
 
     <AppModal :open="planOpen" size="lg" @close="closePlanDialog">
       <template #header>
@@ -1922,64 +1939,6 @@ defineExpose({
 :deep(.modal--lg .modal__foot) {
   border-top: 1px solid var(--border);
   padding: 16px 24px 20px;
-}
-
-.modal-form {
-  --mo-control-h: 40px;
-}
-
-.modal-form :deep(.app-input) {
-  height: var(--mo-control-h);
-  padding: 0 12px;
-  box-sizing: border-box;
-  font-size: 14px;
-  line-height: 1.4;
-}
-
-.modal-form :deep(.select__trigger) {
-  height: var(--mo-control-h);
-  padding: 0 12px;
-  box-sizing: border-box;
-  font-size: 14px;
-}
-
-.mo-toggle-group {
-  display: flex;
-  height: var(--mo-control-h);
-  box-sizing: border-box;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-
-.mo-toggle-btn {
-  flex: 1;
-  margin: 0;
-  padding: 0 12px;
-  border: none;
-  background: var(--surface-sunken);
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.2;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.mo-toggle-btn + .mo-toggle-btn {
-  border-left: 1px solid var(--border);
-}
-
-.mo-toggle-btn:hover:not(.mo-toggle-btn--active) {
-  background: color-mix(in srgb, var(--surface-sunken) 70%, var(--border));
-  color: var(--text);
-}
-
-.mo-toggle-btn--active {
-  background: linear-gradient(135deg, #4c74df, #02a6f0);
-  color: #fff;
 }
 
 .organize-plan-loading {
