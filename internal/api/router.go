@@ -224,6 +224,12 @@ func NewRouter(d Deps) http.Handler {
 		})
 		r.Route("/open", func(r chi.Router) {
 			r.Post("/automation/events", h.automationWebhook)
+			r.Group(func(r chi.Router) {
+				r.Use(h.requireReadonlyKey)
+				r.Get("/accounts", h.openAccounts)
+				r.Get("/files/list", h.openFileList)
+				r.Get("/files/info", h.openFileInfo)
+			})
 		})
 		r.Group(func(r chi.Router) {
 			r.Use(h.requireAdmin)

@@ -39,6 +39,10 @@ func (h *Handler) listFiles(w http.ResponseWriter, r *http.Request) {
 	if h.strm != nil && path != "" && parent != "" {
 		h.strm.ReconcileDirCache(r.Context(), accID, parent, path, items)
 	}
+	writeFileList(w, parent, items)
+}
+
+func writeFileList(w http.ResponseWriter, parent string, items []domain.FileItem) {
 	dtos := make([]fileDTO, 0, len(items))
 	for _, it := range items {
 		dtos = append(dtos, fileToDTO(it))

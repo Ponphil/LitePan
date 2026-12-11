@@ -111,6 +111,31 @@ func (s *Service) List(ctx context.Context) ([]View, error) {
 	return out, nil
 }
 
+func (s *Service) ListActive(ctx context.Context) ([]*domain.Account, error) {
+	accounts, err := s.accounts.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	active := make([]*domain.Account, 0, len(accounts))
+	for _, a := range accounts {
+		if a.IsActive {
+			active = append(active, a)
+		}
+	}
+	return active, nil
+}
+
+func (s *Service) RequireActive(ctx context.Context, id int64) error {
+	a, err := s.accounts.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !a.IsActive {
+		return domain.Errorf(domain.CodePermissionDenied, "账号已停用")
+	}
+	return nil
+}
+
 func (s *Service) Get(ctx context.Context, id int64) (View, error) {
 	a, err := s.accounts.Get(ctx, id)
 	if err != nil {

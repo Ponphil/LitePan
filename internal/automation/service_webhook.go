@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"litepan/internal/apikey"
 	"litepan/internal/domain"
 )
 
@@ -11,7 +12,7 @@ func (s *Service) TriggerWebhook(ctx context.Context, authHeader string, event W
 	if s.apiKeys == nil {
 		return nil, domain.Errf(domain.CodeInternal)
 	}
-	raw, err := bearerToken(authHeader)
+	raw, err := apikey.ParseBearerHeader(authHeader)
 	if err != nil {
 		return nil, err
 	}
@@ -65,19 +66,4 @@ func matchWebhook(cfg map[string]any, event WebhookEvent) bool {
 		}
 	}
 	return true
-}
-
-func bearerToken(header string) (string, error) {
-	header = strings.TrimSpace(header)
-	if header == "" {
-		return "", domain.Errorf(domain.CodeAdminAuthRequired, "缺少 Authorization")
-	}
-	if !strings.HasPrefix(strings.ToLower(header), "bearer ") {
-		return "", domain.Errorf(domain.CodePermissionDenied, "Authorization 格式错误")
-	}
-	token := strings.TrimSpace(header[7:])
-	if token == "" {
-		return "", domain.Errorf(domain.CodePermissionDenied, "缺少 API Key")
-	}
-	return token, nil
 }
