@@ -56,6 +56,7 @@
   --tab-active-bg: #eff6ff;
   --tab-active-border: #bfdbfe;
 
+
   --header-height: 100px;
   --header-logo-height: 50px;
   --sidebar-width: 220px;
@@ -130,6 +131,7 @@
   --tab-active-bg: rgba(59, 130, 246, 0.15);
   --tab-active-border: rgba(59, 130, 246, 0.35);
 
+
   color-scheme: dark;
 }
 
@@ -197,6 +199,7 @@
   --accent-text: #111111;
   --tab-active-bg: #111111;
   --tab-active-border: #111111;
+
 
   color-scheme: light;
 }

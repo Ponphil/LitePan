@@ -10,7 +10,7 @@ import {
 } from "@/api/strm";
 import AppModal from "@/components/base/AppModal.vue";
 import AppSelect from "@/components/base/AppSelect.vue";
-import ModalCloseButton from "@/components/base/ModalCloseButton.vue";
+import SplitDialogFrame from "./SplitDialogFrame.vue";
 import { formatTime, formatTimeShort } from "@/utils/format";
 
 const props = defineProps<{
@@ -200,8 +200,15 @@ watch(
 </script>
 
 <template>
-  <AppModal open bare size="xl" @close="emit('close')">
-    <div class="history-dialog" :aria-busy="loading">
+  <AppModal open bare size="split" @close="emit('close')">
+    <SplitDialogFrame
+      :aria-busy="loading"
+      height="min(78vh, 720px)"
+      min-height="520px"
+      scroll-inside-on-mobile
+      @close="emit('close')"
+    >
+      <template #side>
       <aside class="history-rail" aria-label="同步任务与执行记录">
         <h2 class="history-rail__title">同步账单</h2>
         <AppSelect
@@ -239,11 +246,11 @@ watch(
           </button>
         </div>
       </aside>
+      </template>
 
       <section class="history-main">
         <header class="history-top">
           <time v-if="currentRun" class="history-date" :datetime="currentRun.started_at">{{ formatTime(currentRun.started_at) }}</time>
-          <ModalCloseButton class="history-close" @click="emit('close')" />
         </header>
 
         <div v-if="currentRun" class="history-report">
@@ -315,24 +322,11 @@ watch(
           {{ taskId === null ? "暂无 STRM 任务" : "暂无有变更或异常的同步记录" }}
         </p>
       </section>
-    </div>
+    </SplitDialogFrame>
   </AppModal>
 </template>
 
 <style scoped>
-.history-dialog {
-  width: 1060px;
-  max-width: calc(100vw - 40px);
-  height: min(78vh, 720px);
-  min-height: 520px;
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-
 /* 左侧复用后台 sidebar 的渐变，深色主题由 token 自动加深 */
 .history-rail {
   display: flex;
@@ -439,10 +433,6 @@ watch(
   align-items: center;
   gap: 10px;
   min-height: 32px;
-  flex: 0 0 auto;
-}
-.history-close {
-  margin-left: auto;
   flex: 0 0 auto;
 }
 .history-report { flex: 0 0 auto; margin-top: 6px; }
@@ -620,16 +610,11 @@ watch(
 .history-pager button:disabled { opacity: .3; cursor: not-allowed; }
 .history-pager span { font-variant-numeric: tabular-nums; }
 
-@media (max-width: 1100px) {
-  .history-dialog {
-    width: min(96vw, 1060px);
-    height: min(86vh, 760px);
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
+@media (max-width: 768px) {
   .history-rail { padding: 15px 16px; }
   .history-rail__label,
   .history-rail__recent { display: none; }
+
   .history-runs {
     display: flex;
     gap: 8px;
@@ -647,15 +632,13 @@ watch(
   }
   .history-run--active::before { display: none; }
   .history-run--active { border-color: rgba(255, 255, 255, .4); }
+  .history-reason {
+    max-height: 4.65em;
+    overflow-y: auto;
+  }
 }
 
 @media (max-width: 600px) {
-  .history-dialog {
-    width: calc(100vw - 24px);
-    height: 88vh;
-    min-height: 0;
-    border-radius: var(--radius-md);
-  }
   .history-main { padding: 13px 14px; }
   .history-date { font-size: 15px; }
   .history-stats { gap: 18px; }
@@ -665,5 +648,28 @@ watch(
     gap: 10px;
   }
   .history-action { font-size: 11.5px; }
+}
+
+@media (max-width: 768px) and (max-height: 480px) {
+  .history-rail {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 12px;
+    padding-block: 8px;
+  }
+  .history-task { margin: 0 40px 0 0; }
+  .history-runs { grid-column: 1 / -1; margin-top: 6px; }
+  .history-main { padding-block: 8px 0; overflow-y: auto; }
+  .history-top { min-height: 22px; }
+  .history-reason { max-height: none; overflow: visible; }
+  .history-stats { gap: 12px; margin-top: 8px; padding-bottom: 8px; }
+  .history-ledger { flex: 1 0 auto; overflow: visible; }
+  .history-pager {
+    position: sticky;
+    bottom: 0;
+    padding-block: 8px;
+    background: var(--surface);
+  }
 }
 </style>

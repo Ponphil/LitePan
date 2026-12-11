@@ -7,7 +7,7 @@ const props = withDefaults(
   defineProps<{
     open: boolean;
     title?: string;
-    size?: "sm" | "md" | "lg" | "xl" | "account" | "branch";
+    size?: "sm" | "md" | "lg" | "xl" | "split" | "account" | "branch";
     // bare：仅渲染弹窗外壳与默认插槽，去掉默认头部/内边距，由内容自带头部时使用。
     bare?: boolean;
     // nested：叠在另一层弹窗之上（目录选择等）。
@@ -132,6 +132,9 @@ useModalDismiss(computed(() => props.open), () => emit("close"));
 }
 .modal--xl {
   max-width: 1080px;
+}
+.modal--split {
+  max-width: 920px;
 }
 
 .modal__head {
