@@ -61,6 +61,7 @@ type Planner struct {
 	tmdbInterval      time.Duration
 	tmdbAvailable     bool
 	seasonFolderTpl   string
+	tmdbLookupCache   map[tmdbLookupKey]taggedTMDBLookup
 	tvSeasonsCache    map[string][]map[string]any
 	recognition       recognition.Enhancer
 	classification    classification.Enhancer

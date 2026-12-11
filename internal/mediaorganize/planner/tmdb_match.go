@@ -1,11 +1,13 @@
 package planner
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"litepan/internal/mediaorganize/rules"
+	"litepan/internal/mediaorganize/tmdb"
 )
 
 type tmdbCandidate struct {
@@ -36,38 +38,126 @@ func (r tmdbMatchResult) confidenceOr(defaultVal float64, tmdbID string) float64
 	return 0.4
 }
 
+type tmdbLookupKey struct {
+	id        string
+	mediaType string
+}
+
+type taggedTMDBLookup struct {
+	tmdbMatchResult
+	notFound bool
+}
+
+func (p *Planner) lookupTaggedTMDB(id, mediaType string) taggedTMDBLookup {
+	id = strings.TrimLeft(id, "0")
+	if id == "" {
+		return taggedTMDBLookup{}
+	}
+	key := tmdbLookupKey{id: id, mediaType: mediaType}
+	if cached, ok := p.tmdbLookupCache[key]; ok {
+		return cached
+	}
+	raw, err := p.tmdb.Lookup(p.ctx, id, mediaType)
+	p.sleepTMDB()
+	result := taggedTMDBLookup{notFound: errors.Is(err, tmdb.ErrNotFound)}
+	if err == nil {
+		info := rules.RawJSONToMap(raw)
+		foundID, title, original, year := rules.ExtractTMDBDisplayFields(info, mediaType)
+		if foundID == id {
+			result.tmdbMatchResult = tmdbMatchResult{
+				tmdbID: foundID, tmdbTitle: title, tmdbOriginal: original,
+				title: title, year: year, confidence: 0.99, raw: info,
+			}
+		}
+	}
+	if p.tmdbLookupCache == nil {
+		p.tmdbLookupCache = make(map[tmdbLookupKey]taggedTMDBLookup)
+	}
+	p.tmdbLookupCache[key] = result
+	return result
+}
+
+func (p *Planner) resolveTaggedGroupType(key, tvKey groupKey, entry batchEntry, parsedFile rules.ParsedMedia) groupKey {
+	id, name, fromFile := taggedTMDBName(entry)
+	if id == "" || p.isAlreadyOrganizedRenameGroup(key, []batchEntry{entry}) {
+		return key
+	}
+	movie := p.lookupTaggedTMDB(id, "movie")
+	if p.checkStop() != nil {
+		return key
+	}
+	tv := p.lookupTaggedTMDB(id, "tv")
+	movieFound, tvFound := movie.tmdbID != "", tv.tmdbID != ""
+	var mediaKind string
+	switch {
+	case movieFound && tv.notFound:
+		mediaKind = "movie"
+	case tvFound && movie.notFound:
+		mediaKind = "tv"
+	case movieFound && tvFound:
+		identity := taggedTMDBIdentity(name, fromFile, parsedFile, entry.fileParsed)
+		movieScore := taggedTMDBIdentityScore(identity, movie.tmdbMatchResult)
+		tvScore := taggedTMDBIdentityScore(identity, tv.tmdbMatchResult)
+		switch {
+		case movieScore > tvScore:
+			mediaKind = "movie"
+		case tvScore > movieScore:
+			mediaKind = "tv"
+		case key.mediaKind != "tv":
+			key.tmdbTypeIssue = "无法确认指定 TMDB ID 是电影还是剧集，请手动匹配"
+		}
+	case movieFound || tvFound || movie.notFound != tv.notFound:
+		key.tmdbTypeIssue = "TMDB 暂时无法确认指定 ID 的媒体类型，请稍后重试"
+	}
+	if mediaKind == "tv" {
+		return tvKey
+	}
+	if mediaKind == "movie" && key.mediaKind == "tv" {
+		return movieGroupKey(entry.ancestors, entry.fileParsed, false, "")
+	}
+	return key
+}
+
+func taggedTMDBIdentity(name string, fromFile bool, parsedFile, merged rules.ParsedMedia) rules.ParsedMedia {
+	if !fromFile {
+		return rules.NormalizeParsedMedia(rules.ParseDirName(name))
+	}
+	if parsedFile.Title == "" {
+		return merged
+	}
+	if parsedFile.Year == nil {
+		parsedFile.Year = merged.Year
+	}
+	return parsedFile
+}
+
+func taggedTMDBIdentityScore(identity rules.ParsedMedia, match tmdbMatchResult) int {
+	score := 0
+	if rules.IsSameTMDBTitle(identity.Title, match.tmdbTitle, match.tmdbOriginal) {
+		score = 2
+	}
+	if identity.Year != nil && match.year != nil && *identity.Year == *match.year {
+		score++
+	}
+	return score
+}
+
+func (p *Planner) matchTaggedTMDB(id, mediaKind string) (tmdbMatchResult, error) {
+	result := p.lookupTaggedTMDB(id, mediaKind)
+	if result.tmdbID != "" {
+		p.log(fmt.Sprintf("[计划] TMDB ID 直查命中: tmdb-%s -> %s", result.tmdbID, result.tmdbTitle))
+	} else {
+		p.log(fmt.Sprintf("[计划] TMDB ID 直查未命中: tmdb-%s (%s)", id, mediaKind))
+	}
+	return result.tmdbMatchResult, p.checkStop()
+}
+
 func (p *Planner) matchTMDBForGroup(key groupKey, items []batchEntry) (tmdbMatchResult, error) {
 	title := strings.TrimSpace(key.title)
 	if title == "" {
 		return tmdbMatchResult{}, nil
 	}
-	groupMediaType := "movie"
-	if key.mediaKind == "tv" {
-		groupMediaType = "tv"
-	}
-
-	existingTMDBID := p.findExistingTMDBIDInGroup(items)
-	if existingTMDBID != "" {
-		info, err := p.tmdb.Lookup(p.ctx, existingTMDBID, groupMediaType)
-		if err == nil {
-			raw := rules.RawJSONToMap(info)
-			if raw != nil && fmt.Sprint(raw["id"]) != "" {
-				id, tTitle, tOriginal, tYear := rules.ExtractTMDBDisplayFields(raw, groupMediaType)
-				p.log(fmt.Sprintf("[计划] TMDB ID 直查命中: tmdb-%s -> %s (%v)", id, tTitle, tYear))
-				p.sleepTMDB()
-				return tmdbMatchResult{
-					tmdbID:       id,
-					tmdbTitle:    tTitle,
-					tmdbOriginal: tOriginal,
-					year:         tYear,
-					title:        tTitle,
-					confidence:   0.99,
-					raw:          raw,
-				}, nil
-			}
-		}
-		p.log(fmt.Sprintf("[计划] TMDB ID 直查失败，回退到关键字搜索: tmdb-%s", existingTMDBID))
-	}
+	groupMediaType := key.mediaKind
 
 	fileParses := make([]rules.ParsedMedia, len(items))
 	for i, entry := range items {
@@ -89,7 +179,7 @@ func (p *Planner) matchTMDBForGroup(key groupKey, items []batchEntry) (tmdbMatch
 	}
 
 	ambiguityTitle := chosenTitle
-	if chosenYear == nil && existingTMDBID == "" {
+	if chosenYear == nil {
 		results, err := p.tmdb.Search(p.ctx, ambiguityTitle, nil, groupMediaType)
 		if err == nil {
 			maps := rules.RawJSONListToMaps(results)
@@ -398,6 +488,17 @@ func (p *Planner) getTVSeasons(tmdbID string) ([]map[string]any, error) {
 	key := tmdbID
 	if cached, ok := p.tvSeasonsCache[key]; ok {
 		return cached, nil
+	}
+	detail := p.tmdbLookupCache[tmdbLookupKey{id: tmdbID, mediaType: "tv"}]
+	if entries, ok := detail.raw["seasons"].([]any); ok {
+		seasons := make([]map[string]any, 0, len(entries))
+		for _, entry := range entries {
+			if season, ok := entry.(map[string]any); ok {
+				seasons = append(seasons, season)
+			}
+		}
+		p.tvSeasonsCache[key] = seasons
+		return seasons, nil
 	}
 	raw, err := p.tmdb.FetchTVSeasons(p.ctx, tmdbID)
 	if err != nil {

@@ -20,7 +20,7 @@ func GroupEntriesForTestExport(p *Planner, entries []BatchEntryForTest) (map[Gro
 	for i, e := range entries {
 		internal[i] = batchEntry{item: e.Item, ancestors: e.Ancestors}
 	}
-	groups, pending := p.groupEntries(internal)
+	groups, pending := p.groupEntries(internal, false)
 	out := make(map[GroupKeyForTest]int, len(groups))
 	for key, items := range groups {
 		out[GroupKeyForTest{

@@ -35,7 +35,7 @@ func (p *Planner) ReplanMatchedGroup(group ManualMatchGroup, raw map[string]any)
 	if len(entries) == 0 {
 		return nil, domain.Errorf(domain.CodeValidation, "当前作品组未找到可重建的媒体文件")
 	}
-	groups, pending := p.groupEntries(entries)
+	groups, pending := p.groupEntries(entries, false)
 	for _, ps := range pending {
 		p.skip(ps.item, ps.reason)
 	}

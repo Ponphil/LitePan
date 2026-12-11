@@ -40,21 +40,27 @@ func TestGetRetriesTemporaryHTTPStatus(t *testing.T) {
 }
 
 func TestGetDoesNotRetryPermanentHTTPStatus(t *testing.T) {
-	var calls atomic.Int32
-	client := &Client{
-		http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-			calls.Add(1)
-			return testResponse(http.StatusUnauthorized, `{}`), nil
-		})},
-		maxRetries:     2,
-		retryBaseDelay: time.Millisecond,
-	}
-
-	if _, err := client.get(context.Background(), "https://example.test/movie/1", nil); err == nil {
-		t.Fatal("expected unauthorized error")
-	}
-	if calls.Load() != 1 {
-		t.Fatalf("permanent error should not retry, calls=%d", calls.Load())
+	for _, status := range []int{http.StatusUnauthorized, http.StatusNotFound} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var calls atomic.Int32
+			client := &Client{
+				http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					calls.Add(1)
+					return testResponse(status, `{}`), nil
+				})},
+				apiKey:         "test-key",
+				baseURL:        "https://example.test/3",
+				maxRetries:     2,
+				retryBaseDelay: time.Millisecond,
+			}
+			_, err := client.Lookup(t.Context(), "1", "movie")
+			if err == nil || errors.Is(err, ErrNotFound) != (status == http.StatusNotFound) {
+				t.Fatalf("HTTP %d 返回的错误不符：%v", status, err)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("永久错误不应重试，请求次数=%d", calls.Load())
+			}
+		})
 	}
 }
 

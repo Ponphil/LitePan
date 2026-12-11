@@ -9,26 +9,28 @@ import (
 )
 
 type groupKey struct {
-	mediaKind  string
-	dirID      string
-	dirName    string
-	title      string
-	year       int
-	hasYear    bool
-	season     int
-	hasSeason  bool
-	episode    int
-	hasEpisode bool
+	mediaKind     string
+	dirID         string
+	dirName       string
+	title         string
+	year          int
+	hasYear       bool
+	season        int
+	hasSeason     bool
+	episode       int
+	hasEpisode    bool
+	tmdbTypeIssue string
 }
 
 type batchEntry struct {
-	item          domain.FileItem
-	sourceDirID   string
-	sourceDirName string
-	fileParsed    rules.ParsedMedia
-	ancestors     []rules.Ancestor
-	partLabel     string
-	specialLabel  string
+	item                 domain.FileItem
+	sourceDirID          string
+	sourceDirName        string
+	fileParsed           rules.ParsedMedia
+	ancestors            []rules.Ancestor
+	partLabel            string
+	specialLabel         string
+	standaloneMovieDirID string
 }
 
 func (p *Planner) planBatch(entries []batchEntry, label string) error {
@@ -45,7 +47,10 @@ func (p *Planner) planBatch(entries []batchEntry, label string) error {
 		p.processedBatches, label, len(entries), p.scannedDirs, p.scannedFiles))
 	p.emitProgress()
 
-	groups, pendingSkips := p.groupEntries(entries)
+	groups, pendingSkips := p.groupEntries(entries, true)
+	if err := p.checkStop(); err != nil {
+		return err
+	}
 	for _, ps := range pendingSkips {
 		p.skip(ps.item, ps.reason)
 	}
@@ -109,7 +114,7 @@ type bucketKey struct {
 	ext    string
 }
 
-func (p *Planner) groupEntries(entries []batchEntry) (map[groupKey][]batchEntry, []pendingSkip) {
+func (p *Planner) groupEntries(entries []batchEntry, resolveTMDBType bool) (map[groupKey][]batchEntry, []pendingSkip) {
 	groups := map[groupKey][]batchEntry{}
 	pending := make([]pendingSkip, 0)
 	scanEntries := make([]rules.ScanEntry, len(entries))
@@ -169,24 +174,26 @@ func (p *Planner) groupEntries(entries []batchEntry) (map[groupKey][]batchEntry,
 		hasEpisodeIdentity := fileParsed.Episode != nil || rules.HasExplicitSeasonToken(entry.item.Name) || showIdentity
 		nestedMovieID, _ := rules.FindNearestStandaloneMovieDir(ancestors)
 		forceMovie := !hasEpisodeIdentity && (nestedMovieID != "" || shouldPreferStructuredMovieDir(rawFileParsed, dirParsed, ancestors, entry.item.Name))
+		if forceMovie {
+			entry.standaloneMovieDirID = nestedMovieID
+		}
 		isTV := !forceMovie && (p.taskMediaType == "tv" ||
 			(p.taskMediaType == "auto" && (tvRule.Matched || showIdentity || bareNumberedTVDirs[entry.sourceDirID])))
 
-		var key groupKey
-		if isTV {
-			if showDirID == "" {
-				showDirID, showDirName, showParsed = rules.PickTVShowInfo(ancestors, fileParsed)
-			}
-			if rules.IsAmbiguousRootTVScatter(ancestors, layout, showDirID) {
-				pending = append(pending, pendingSkip{
-					item:   entry.item,
-					reason: "检测到多季子目录，根目录散落文件无法确定季号，请移入对应季文件夹",
-				})
-				continue
-			}
-			key = tvGroupKey(showDirID, showDirName, showParsed, fileParsed)
-		} else {
+		tvKey := tvGroupKey(showDirID, showDirName, showParsed, fileParsed)
+		key := tvKey
+		if !isTV {
 			key = movieGroupKey(ancestors, fileParsed, forceMovie, nestedMovieID)
+		}
+		if resolveTMDBType && p.taskMediaType == "auto" && p.useTMDB && p.tmdbAvailable {
+			key = p.resolveTaggedGroupType(key, tvKey, entry, rawFileParsed)
+		}
+		if key.mediaKind == "tv" && rules.IsAmbiguousRootTVScatter(ancestors, layout, showDirID) {
+			pending = append(pending, pendingSkip{
+				item:   entry.item,
+				reason: "检测到多季子目录，根目录散落文件无法确定季号，请移入对应季文件夹",
+			})
+			continue
 		}
 		groups[key] = append(groups[key], entry)
 	}

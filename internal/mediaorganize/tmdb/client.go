@@ -3,6 +3,7 @@ package tmdb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,9 @@ const (
 	mediaTypeTV      = "tv"
 	mediaTypeAuto    = "auto"
 )
+
+// ErrNotFound 表示 TMDB 接口返回了 HTTP 404。
+var ErrNotFound = errors.New("tmdb: http status 404")
 
 type ProxyConfig struct {
 	Enabled  bool
@@ -367,6 +371,8 @@ func (c *Client) getWithLimit(ctx context.Context, endpoint string, query url.Va
 		}
 		if err != nil {
 			lastErr = err
+		} else if status == http.StatusNotFound {
+			lastErr = ErrNotFound
 		} else {
 			lastErr = fmt.Errorf("tmdb: http status %d", status)
 		}
