@@ -9,6 +9,7 @@ import (
 	"litepan/internal/apikey"
 	"litepan/internal/domain"
 	"litepan/internal/embyproxy"
+	"litepan/internal/eventbus"
 	filesvc "litepan/internal/file"
 	"litepan/internal/fnosproxy"
 	"litepan/internal/mediaorganize"
@@ -121,6 +122,7 @@ type WebhookEvent struct {
 type queuedRun struct {
 	ruleID        int64
 	triggerSource string
+	organize      *eventbus.MediaOrganizeCompleted
 }
 
 func New(opts Options) *Service {

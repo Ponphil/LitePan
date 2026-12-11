@@ -15,16 +15,27 @@ type indexedValidationTask[T any] struct {
 }
 
 func (s *Service) ValidateRule(ctx context.Context, actions []RuleAction) (ValidationResult, error) {
+	return s.validateRule(ctx, actions, nil)
+}
+
+func (s *Service) validateRule(ctx context.Context, actions []RuleAction, triggerTask *domain.MediaOrganizeTask) (ValidationResult, error) {
 	issues := make([]ValidationIssue, 0)
 	organizeTasks := map[string]*domain.MediaOrganizeTask{}
 	strmTasks := map[int64]*domain.StrmTask{}
 	var organizeActions []indexedValidationTask[domain.MediaOrganizeTask]
 	var strmActions []indexedValidationTask[domain.StrmTask]
+	if triggerTask != nil {
+		organizeActions = append(organizeActions, indexedValidationTask[domain.MediaOrganizeTask]{index: -1, task: triggerTask})
+	}
 	lastScanAction := lastDirectoryScanAction(actions)
 	for index, action := range actions {
 		switch action.Type {
 		case domain.AutomationActionOrganize:
 			taskID := parseOrganizeActionParams(action.Params).taskID
+			if triggerTask != nil && triggerTask.ID == taskID {
+				issues = append(issues, ValidationIssue{Level: "error", Message: "执行动作不能再次运行触发该规则的整理任务", ActionIndex: index, ActionType: action.Type})
+				continue
+			}
 			if taskID == "" {
 				issues = append(issues, ValidationIssue{Level: "error", Message: "未选择整理任务", ActionIndex: index, ActionType: action.Type})
 				continue
@@ -139,9 +150,13 @@ func (s *Service) appendOrganizeStrmIssues(
 		for _, strmAction := range strmActions {
 			message := s.organizeStrmConflict(organizeAction.task, strmAction.task, candidates)
 			if message != "" {
+				source := "整理完成触发条件"
+				if organizeAction.index >= 0 {
+					source = fmt.Sprintf("第 %d 个整理动作", organizeAction.index+1)
+				}
 				issues = append(issues, ValidationIssue{
 					Level:       "error",
-					Message:     fmt.Sprintf("第 %d 个整理动作与第 %d 个 STRM 动作不兼容：%s", organizeAction.index+1, strmAction.index+1, message),
+					Message:     fmt.Sprintf("%s与第 %d 个 STRM 动作不兼容：%s", source, strmAction.index+1, message),
 					ActionIndex: strmAction.index,
 					ActionType:  domain.AutomationActionStrm,
 				})
@@ -203,13 +218,15 @@ func (s *Service) normalizeInput(ctx context.Context, in RuleInput) (RuleInput, 
 	}
 	in.TriggerType = strings.TrimSpace(in.TriggerType)
 	switch in.TriggerType {
-	case domain.AutomationTriggerDaily, domain.AutomationTriggerInterval, domain.AutomationTriggerAdvanced, domain.AutomationTriggerWebhook, domain.AutomationTriggerOfflineDownload:
+	case domain.AutomationTriggerDaily, domain.AutomationTriggerInterval, domain.AutomationTriggerAdvanced,
+		domain.AutomationTriggerWebhook, domain.AutomationTriggerOfflineDownload, domain.AutomationTriggerOrganizeCompleted:
 	default:
 		return in, domain.Errorf(domain.CodeValidation, "触发条件不支持")
 	}
 	if in.TriggerConfig == nil {
 		in.TriggerConfig = map[string]any{}
 	}
+	var triggerTask *domain.MediaOrganizeTask
 	switch in.TriggerType {
 	case domain.AutomationTriggerDaily:
 		if strings.TrimSpace(anyString(in.TriggerConfig["time"])) == "" {
@@ -249,6 +266,20 @@ func (s *Service) normalizeInput(ctx context.Context, in RuleInput) (RuleInput, 
 		if strings.TrimSpace(anyString(in.TriggerConfig["path"])) == "" {
 			return in, domain.Errorf(domain.CodeValidation, "请选择离线下载目录")
 		}
+	case domain.AutomationTriggerOrganizeCompleted:
+		params := parseOrganizeActionParams(in.TriggerConfig)
+		if params.taskID == "" {
+			return in, domain.Errorf(domain.CodeValidation, "请选择整理任务")
+		}
+		if s.organize == nil {
+			return in, domain.Errorf(domain.CodeInternal, "整理服务未就绪")
+		}
+		var err error
+		triggerTask, err = s.organize.GetSavedTask(ctx, params.taskID)
+		if err != nil {
+			return in, err
+		}
+		in.TriggerConfig = map[string]any{"task_id": params.taskID, "max_risk_percent": params.maxRiskPercent}
 	}
 	if in.Status == "" {
 		in.Status = domain.AutomationStatusRunning
@@ -277,7 +308,7 @@ func (s *Service) normalizeInput(ctx context.Context, in RuleInput) (RuleInput, 
 		}
 		in.Actions[i].Condition = normalizedCondition(in.Actions[i].Condition, i)
 	}
-	validation, err := s.ValidateRule(ctx, in.Actions)
+	validation, err := s.validateRule(ctx, in.Actions, triggerTask)
 	if err != nil {
 		return in, err
 	}

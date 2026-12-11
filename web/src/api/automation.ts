@@ -1,6 +1,6 @@
 import { http } from "./client";
 
-export type AutomationTriggerType = "daily" | "interval" | "advanced" | "webhook" | "offline_download";
+export type AutomationTriggerType = "daily" | "interval" | "advanced" | "webhook" | "offline_download" | "organize_completed";
 export type AutomationStatus = "running" | "paused";
 export type AutomationCondition = "always" | "prev_success" | "prev_failed";
 export type AutomationActionType = "cache_clear" | "organize" | "strm" | "strm_scrape" | "delay" | "emby_refresh" | "emby_complete_media_info" | "fnos_scan" | "fnos_refresh_metadata";
@@ -92,6 +92,8 @@ export interface AutomationTriggerConfig {
   account_name: string;
   parent_id: string;
   path: string;
+  task_id: string;
+  max_risk_percent: number;
 }
 
 export function normalizeAutomationTriggerConfig(
@@ -112,12 +114,18 @@ export function normalizeAutomationTriggerConfig(
     account_name: String(config.account_name ?? ""),
     parent_id: String(config.parent_id ?? ""),
     path: String(config.path ?? ""),
+    task_id: String(config.task_id ?? ""),
+    max_risk_percent: config.max_risk_percent == null ? 30 : Number(config.max_risk_percent),
   };
 }
 
 export function serializeAutomationTriggerConfig(
   config: AutomationTriggerConfig,
+  type: string,
 ): Record<string, unknown> {
+  if (type === "organize_completed") {
+    return { task_id: config.task_id.trim(), max_risk_percent: config.max_risk_percent };
+  }
   return {
     time: config.time || "",
     start_time: config.start_time || "",

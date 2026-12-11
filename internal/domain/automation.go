@@ -14,11 +14,12 @@ const (
 	AutomationRunSuccess = "success"
 	AutomationRunFailed  = "failed"
 
-	AutomationTriggerDaily           = "daily"
-	AutomationTriggerInterval        = "interval"
-	AutomationTriggerAdvanced        = "advanced"
-	AutomationTriggerWebhook         = "webhook"
-	AutomationTriggerOfflineDownload = "offline_download"
+	AutomationTriggerDaily             = "daily"
+	AutomationTriggerInterval          = "interval"
+	AutomationTriggerAdvanced          = "advanced"
+	AutomationTriggerWebhook           = "webhook"
+	AutomationTriggerOfflineDownload   = "offline_download"
+	AutomationTriggerOrganizeCompleted = "organize_completed"
 
 	AutomationActionOrganize              = "organize"
 	AutomationActionStrm                  = "strm"

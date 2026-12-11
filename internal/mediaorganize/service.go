@@ -15,8 +15,10 @@ import (
 
 	"litepan/internal/domain"
 	"litepan/internal/driver"
+	"litepan/internal/eventbus"
 	"litepan/internal/file"
 	"litepan/internal/mediaorganize/classification"
+	"litepan/internal/mediaorganize/moplan"
 	"litepan/internal/mediaorganize/rules"
 	"litepan/internal/mediaorganize/tmdb"
 	"litepan/internal/settings"
@@ -37,6 +39,7 @@ type Service struct {
 	settings *settings.Service
 	dataDir  string
 	log      *slog.Logger
+	bus      *eventbus.Bus
 
 	planner        PlannerBuilder
 	executor       ExecutorApplier
@@ -59,6 +62,7 @@ type ServiceOptions struct {
 	Settings       *settings.Service
 	DataDir        string
 	Log            *slog.Logger
+	Bus            *eventbus.Bus
 	Planner        PlannerBuilder
 	Executor       ExecutorApplier
 	Classification classification.RootDirectoryProvider
@@ -83,6 +87,7 @@ func NewService(opts ServiceOptions) *Service {
 		settings:        opts.Settings,
 		dataDir:         opts.DataDir,
 		log:             log,
+		bus:             opts.Bus,
 		planner:         p,
 		executor:        e,
 		classification:  opts.Classification,
@@ -107,6 +112,10 @@ func (s *Service) GetTask(ctx context.Context, id string) (*domain.MediaOrganize
 	if isQuickTaskID(id) {
 		return s.getQuickTask(id)
 	}
+	return s.GetSavedTask(ctx, id)
+}
+
+func (s *Service) GetSavedTask(ctx context.Context, id string) (*domain.MediaOrganizeTask, error) {
 	if s.repo == nil {
 		return nil, domain.Errorf(domain.CodeInternal, "媒体整理仓储未就绪")
 	}
@@ -311,10 +320,9 @@ func (s *Service) ApplyTask(ctx context.Context, taskID string) (map[string]any,
 
 	s.discardStop(taskID)
 	s.appendLog(taskID, "[MediaOrganize] 开始执行计划")
-	go func() {
-		defer s.finishRun(taskID)
-		s.applyPlanRunner(context.Background(), taskID, plan, task, cfg, accountID)
-	}()
+	s.launchRunner(taskID, !isQuickTaskID(taskID), func(runCtx context.Context) map[string]any {
+		return s.applyPlanRunner(runCtx, taskID, plan, task, cfg, accountID)
+	})
 	return map[string]any{"task_id": taskID, "submitted": true}, nil
 }
 
@@ -326,6 +334,14 @@ func (s *Service) withAPIDelay(ctx context.Context) context.Context {
 }
 
 func (s *Service) RunTask(ctx context.Context, taskID string) (map[string]any, error) {
+	return s.runTask(ctx, taskID, true)
+}
+
+func (s *Service) RunTaskForAutomation(ctx context.Context, taskID string) (map[string]any, error) {
+	return s.runTask(ctx, taskID, false)
+}
+
+func (s *Service) runTask(ctx context.Context, taskID string, notifyOnComplete bool) (map[string]any, error) {
 	if isQuickTaskID(taskID) {
 		return nil, domain.Errorf(domain.CodeValidation, "请先预览一次性整理的计划")
 	}
@@ -333,12 +349,15 @@ func (s *Service) RunTask(ctx context.Context, taskID string) (map[string]any, e
 	if err != nil {
 		return nil, err
 	}
+	if !s.beginRun(taskID, accountID) {
+		return nil, domain.Errorf(domain.CodeValidation, "任务正在执行中")
+	}
 
 	s.discardStop(taskID)
 	s.clearLogs(taskID)
 	s.appendLog(taskID, "[MediaOrganize] 任务已提交，开始生成计划")
 	s.log.Info("整理任务开始执行", "task_id", taskID, "task_name", task.TaskName, "account_id", accountID)
-	s.startRunner(taskID, accountID, func(runCtx context.Context) {
+	s.launchRunner(taskID, notifyOnComplete, func(runCtx context.Context) map[string]any {
 		settingsDict := SettingsDict(s.settings)
 		runCtx = s.withAPIDelay(runCtx)
 
@@ -354,17 +373,17 @@ func (s *Service) RunTask(ctx context.Context, taskID string) (map[string]any, e
 			task.Status = domain.MediaOrganizeStatusIdle
 			task.LastRunAt = time.Now()
 			_ = s.repo.Update(runCtx, task)
-			return
+			return nil
 		}
 		if err := s.savePlan(taskID, plan); err != nil {
 			s.appendLog(taskID, fmt.Sprintf("[MediaOrganize] 任务异常: %v", err))
 			task.Status = domain.MediaOrganizeStatusIdle
 			task.LastRunAt = time.Now()
 			_ = s.repo.Update(runCtx, task)
-			return
+			return nil
 		}
 		s.appendLog(taskID, fmt.Sprintf("[MediaOrganize] 计划已生成: %d 个动作, 跳过 %d 个", len(plan.Actions), len(plan.Skipped)))
-		s.applyPlanRunner(runCtx, taskID, plan, task, cfg, accountID)
+		return s.applyPlanRunner(runCtx, taskID, plan, task, cfg, accountID)
 	})
 	return map[string]any{"task_id": taskID, "submitted": true}, nil
 }
@@ -680,7 +699,7 @@ func (s *Service) buildPlan(ctx context.Context, taskID string, task *domain.Med
 	return plan, nil
 }
 
-func (s *Service) applyPlanRunner(ctx context.Context, taskID string, plan *Plan, task *domain.MediaOrganizeTask, cfg map[string]any, accountID int64) {
+func (s *Service) applyPlanRunner(ctx context.Context, taskID string, plan *Plan, task *domain.MediaOrganizeTask, cfg map[string]any, accountID int64) map[string]any {
 	settingsDict := SettingsDict(s.settings)
 	ctx = s.withAPIDelay(ctx)
 
@@ -702,14 +721,14 @@ func (s *Service) applyPlanRunner(ctx context.Context, taskID string, plan *Plan
 	s.discardStop(taskID)
 	// 运行期间被请求删除：不写统计与完成日志，直接清掉任务数据。
 	if s.finalizePendingDelete(taskID) {
-		return
+		return nil
 	}
 	summary := summarizePlan(plan, aborted)
 	summaryBytes, _ := json.Marshal(summary)
 	task.Status = domain.MediaOrganizeStatusIdle
 	task.LastRunAt = time.Now()
 	task.LastRunResult = summaryBytes
-	_ = s.updateRunTask(context.Background(), task)
+	saveErr := s.updateRunTask(context.Background(), task)
 	_ = s.deletePlanFile(taskID)
 	s.appendLog(taskID, "[MediaOrganize] 任务完成："+formatSummaryZh(summary))
 	s.log.Info("整理任务执行完成",
@@ -718,16 +737,45 @@ func (s *Service) applyPlanRunner(ctx context.Context, taskID string, plan *Plan
 		"account_id", accountID,
 		"result", formatSummaryZh(summary),
 	)
+	if err == nil && saveErr == nil && hasCompletedOrganizeChanges(plan) {
+		return summary
+	}
+	return nil
 }
 
-func (s *Service) startRunner(taskID string, accountID int64, fn func(context.Context)) {
-	if !s.beginRun(taskID, accountID) {
-		return
+func hasCompletedOrganizeChanges(plan *Plan) bool {
+	changed := false
+	for _, action := range plan.Actions {
+		if action.Status == "failed" {
+			return false
+		}
+		switch action.Kind {
+		case ActionKindRelocate:
+			switch action.Status {
+			case "done":
+				changed = changed || action.SourceName != action.TargetName || action.SourceParentID != action.TargetParentID
+			case "skipped":
+			default:
+				return false
+			}
+		case moplan.ActionKindMoveAndRenameDir:
+			changed = changed || action.Status == "done"
+		}
 	}
+	return changed
+}
 
+func (s *Service) launchRunner(taskID string, notifyOnComplete bool, fn func(context.Context) map[string]any) {
 	go func() {
-		defer s.finishRun(taskID)
-		fn(context.Background())
+		ctx := context.Background()
+		var summary map[string]any
+		defer func() {
+			s.finishRun(taskID)
+			if notifyOnComplete && summary != nil && s.bus != nil {
+				s.bus.Publish(ctx, eventbus.MediaOrganizeCompleted{TaskID: taskID, Summary: summary})
+			}
+		}()
+		summary = fn(ctx)
 	}()
 }
 

@@ -26,7 +26,8 @@ func (s *Service) RunAsync(ctx context.Context, id int64, triggerSource string) 
 	}, nil
 }
 
-func (s *Service) runRule(id int64, triggerSource string) {
+func (s *Service) runRule(queued queuedRun) {
+	id, triggerSource := queued.ruleID, queued.triggerSource
 	defer s.endRun(id)
 	s.mu.Lock()
 	parent := s.appCtx
@@ -43,6 +44,9 @@ func (s *Service) runRule(id int64, triggerSource string) {
 		return
 	}
 	if triggerSource != "manual" && rule.Status != domain.AutomationStatusRunning {
+		return
+	}
+	if queued.organize != nil && !matchesOrganizeCompleted(rule, *queued.organize) {
 		return
 	}
 	actions := prepareActions(decodeActions(rule.Actions))
@@ -227,7 +231,7 @@ func (s *Service) runOrganize(ctx context.Context, params organizeActionParams) 
 		return map[string]any{"status": "failed", "success": false, "message": "整理任务正在执行中"}
 	}
 	startedAt := time.Now()
-	if _, err := s.organize.RunTask(ctx, taskID); err != nil {
+	if _, err := s.organize.RunTaskForAutomation(ctx, taskID); err != nil {
 		return map[string]any{"status": "failed", "success": false, "message": err.Error()}
 	}
 	for s.organize.IsRunning(taskID) {
@@ -531,20 +535,24 @@ type submitRunResult struct {
 }
 
 func (s *Service) submitRun(ruleID int64, triggerSource string, dedupe bool) submitRunResult {
+	return s.enqueueRun(queuedRun{ruleID: ruleID, triggerSource: triggerSource}, dedupe)
+}
+
+func (s *Service) enqueueRun(run queuedRun, dedupe bool) submitRunResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopping || (s.appCtx != nil && s.appCtx.Err() != nil) {
 		return submitRunResult{stopped: true}
 	}
-	if dedupe && s.pendingCount[ruleID] > 0 {
+	if dedupe && s.pendingCount[run.ruleID] > 0 {
 		return submitRunResult{queued: true}
 	}
 	if !s.startupReady || s.runningRuleID != 0 {
-		s.pendingRuns = append(s.pendingRuns, queuedRun{ruleID: ruleID, triggerSource: triggerSource})
-		s.pendingCount[ruleID]++
+		s.pendingRuns = append(s.pendingRuns, run)
+		s.pendingCount[run.ruleID]++
 		return submitRunResult{queued: true}
 	}
-	s.startRunLocked(queuedRun{ruleID: ruleID, triggerSource: triggerSource})
+	s.startRunLocked(run)
 	return submitRunResult{}
 }
 
@@ -553,7 +561,7 @@ func (s *Service) startRunLocked(run queuedRun) {
 	if s.runDone == nil {
 		s.runDone = make(chan struct{})
 	}
-	go s.runRule(run.ruleID, run.triggerSource)
+	go s.runRule(run)
 }
 
 func (s *Service) releaseStartupQueue() {

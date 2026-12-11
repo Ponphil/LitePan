@@ -15,9 +15,11 @@ import (
 	"litepan/internal/apikey"
 	"litepan/internal/cache"
 	"litepan/internal/domain"
+	"litepan/internal/eventbus"
 	filesvc "litepan/internal/file"
 	"litepan/internal/mediaorganize"
 	"litepan/internal/mediaorganize/classification"
+	"litepan/internal/mediaorganize/moplan"
 	"litepan/internal/settings"
 	"litepan/internal/strm"
 	"litepan/internal/strmscrape"
@@ -594,6 +596,143 @@ func TestValidateRuleChecksEveryOrganizeStrmCombination(t *testing.T) {
 	}
 	if len(result.Issues) == 0 || !strings.Contains(result.Issues[0].Message, "第 2 个整理动作") {
 		t.Fatalf("期望识别第二个整理动作不兼容，实际 issues=%#v", result.Issues)
+	}
+}
+
+type organizeTriggerFixture struct {
+	actions []mediaorganize.PlanAction
+	skipped []map[string]any
+	err     error
+}
+
+func (f organizeTriggerFixture) Build(_ context.Context, id string, _ *domain.MediaOrganizeTask, _, _ map[string]any, _ mediaorganize.PlannerHooks) (*mediaorganize.Plan, error) {
+	return &mediaorganize.Plan{TaskID: id, Actions: slices.Clone(f.actions), Skipped: f.skipped}, nil
+}
+
+func (f organizeTriggerFixture) Apply(_ context.Context, plan *mediaorganize.Plan, _ string, _ int64, _, _ map[string]any, _ mediaorganize.ExecutorHooks) error {
+	for i := range plan.Actions {
+		plan.Actions[i].Status = "done"
+	}
+	return f.err
+}
+
+func TestManualOrganizeCompletionTriggersAutomation(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, taskID, kind        string
+		maxRisk                   int
+		preview, apply, automated bool
+		abnormal, normalSkip      bool
+		assertEvent, assertQueued bool
+		runRule                   bool
+		applyErr                  error
+	}{
+		{name: "手动整理成功", kind: moplan.ActionKindRelocate, assertEvent: true, assertQueued: true, runRule: true},
+		{name: "手动应用预览并整体移动", kind: moplan.ActionKindMoveAndRenameDir, preview: true, apply: true, assertEvent: true, assertQueued: true},
+		{name: "只预览", kind: moplan.ActionKindRelocate, preview: true},
+		{name: "联动执行整理不重复触发", kind: moplan.ActionKindRelocate, automated: true},
+		{name: "无实际改动"},
+		{name: "执行器失败", kind: moplan.ActionKindRelocate, applyErr: errors.New("模拟执行失败")},
+		{name: "任务停止", kind: moplan.ActionKindRelocate, applyErr: mediaorganize.ErrTaskAborted},
+		{name: "异常比例超标", kind: moplan.ActionKindRelocate, abnormal: true, assertEvent: true},
+		{name: "异常比例在上限以内", kind: moplan.ActionKindRelocate, abnormal: true, maxRisk: 50, assertEvent: true, assertQueued: true},
+		{name: "正常跳过不计入异常", kind: moplan.ActionKindRelocate, normalSkip: true, assertEvent: true, assertQueued: true},
+		{name: "另一项整理任务", taskID: "other", kind: moplan.ActionKindRelocate, assertEvent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			taskID := tc.taskID
+			if taskID == "" {
+				taskID = "organize"
+			}
+			task := &domain.MediaOrganizeTask{ID: taskID, AccountID: 1, Config: mustJSON(map[string]any{"action_type": "rename", "rename_marker": "off"})}
+			fixture := organizeTriggerFixture{err: tc.applyErr}
+			if tc.kind != "" {
+				fixture.actions = []mediaorganize.PlanAction{{Kind: tc.kind, SourceName: "旧名.mkv", TargetName: "新名.mkv"}}
+			}
+			if tc.abnormal {
+				fixture.skipped = []map[string]any{{"reason": "无法识别"}}
+			}
+			if tc.normalSkip {
+				fixture.skipped = []map[string]any{{"reason": "已整理"}}
+			}
+
+			bus := eventbus.New(nil)
+			t.Cleanup(func() { _ = bus.Close(context.Background()) })
+			sourceTask := *task
+			sourceTask.ID = "organize"
+			organize := mediaorganize.NewService(mediaorganize.ServiceOptions{
+				Repo: newMediaOrganizeTaskRepo(task, &sourceTask), DataDir: t.TempDir(), Bus: bus, Planner: fixture, Executor: fixture,
+			})
+			service := New(Options{Organize: organize, Rules: newAutomationRuleRepo(), Runs: &automationRunRepo{}})
+			service.SetStartupGate(make(chan struct{}))
+			rule, err := service.CreateRule(t.Context(), RuleInput{
+				Name: "整理后联动", TriggerType: domain.AutomationTriggerOrganizeCompleted,
+				TriggerConfig: map[string]any{"task_id": "organize", "max_risk_percent": tc.maxRisk},
+				Actions:       []RuleAction{{Type: domain.AutomationActionDelay, Params: map[string]any{"seconds": 1}}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			service.Register(bus)
+			events := make(chan eventbus.MediaOrganizeCompleted, 1)
+			eventbus.Subscribe(bus, func(_ context.Context, event eventbus.MediaOrganizeCompleted) { events <- event })
+
+			ctx := t.Context()
+			switch {
+			case tc.preview:
+				_, err = organize.PlanTask(ctx, taskID)
+				if err == nil && tc.apply {
+					_, err = organize.ApplyTask(ctx, taskID)
+				}
+			case tc.automated:
+				_, err = organize.RunTaskForAutomation(ctx, taskID)
+			default:
+				_, err = organize.RunTask(ctx, taskID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for organize.IsRunning(taskID) && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			if organize.IsRunning(taskID) {
+				t.Fatal("模拟整理没有结束")
+			}
+			if tc.assertEvent {
+				select {
+				case event := <-events:
+					if event.TaskID != taskID {
+						t.Fatalf("事件任务 ID 为 %q", event.TaskID)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("未收到整理完成事件")
+				}
+			} else {
+				select {
+				case event := <-events:
+					t.Fatalf("不应触发事件：%+v", event)
+				case <-time.After(30 * time.Millisecond):
+				}
+			}
+			service.mu.Lock()
+			pending := slices.Clone(service.pendingRuns)
+			service.mu.Unlock()
+			if tc.assertQueued {
+				if len(pending) != 1 || pending[0].ruleID != rule.ID || pending[0].triggerSource != domain.AutomationTriggerOrganizeCompleted {
+					t.Fatalf("应将联动入队一次：%+v", pending)
+				}
+			} else if len(pending) != 0 {
+				t.Fatalf("不应将联动入队：%+v", pending)
+			}
+			if tc.runRule {
+				service.releaseStartupQueue()
+				waitForAutomationRule(t, service, rule.ID, func(rule RuleView) bool {
+					return rule.LastRunStatus == domain.AutomationRunSuccess
+				})
+			}
+		})
 	}
 }
 

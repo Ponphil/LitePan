@@ -40,6 +40,12 @@ type OfflineDownloadCompleted struct {
 	FileName          string
 }
 
+// MediaOrganizeCompleted 表示手动执行的整理任务成功产生变更。
+type MediaOrganizeCompleted struct {
+	TaskID  string
+	Summary map[string]any
+}
+
 // NotificationCreated 新通知产生。
 type NotificationCreated struct {
 	Level     string
