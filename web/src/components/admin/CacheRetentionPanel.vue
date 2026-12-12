@@ -132,7 +132,7 @@ const form = reactive(emptyForm());
 const scanDepthOptions = SCAN_DEPTH_OPTIONS.map((o) => ({
   value: o.value,
   label: o.label,
-  description: o.value === 1 ? "仅扫描当前目录" : `向下扫描 ${o.value} 层目录`,
+  description: o.value === 1 ? "仅扫描所选目录" : `含所选目录及其下方 ${o.value - 1} 层`,
 }));
 
 const { display: sourceDirDisplay, title: sourceDirTitle } = useAccountPathLabel({
@@ -401,14 +401,6 @@ function buildPayload(): CacheRetentionTaskInput {
     refresh_interval: Number(form.refresh_interval) || defaults.refresh_interval,
     ...timeWindowPayload(form),
   };
-}
-
-async function openScheduleTile(event: MouseEvent) {
-  const tile = event.currentTarget as HTMLElement | null;
-  if (!tile) return;
-  const target = event.target as HTMLElement | null;
-  if (target?.closest(".time-window-field__trigger")) return;
-  tile.querySelector<HTMLButtonElement>(".time-window-field__trigger")?.click();
 }
 
 async function submitTask() {
@@ -713,7 +705,7 @@ defineExpose({
           </span>
         </label>
 
-        <div class="task-tile task-tile--clickable" @click="openScheduleTile">
+        <div class="task-tile task-tile--clickable">
           <span class="task-tile__label">执行计划</span>
           <TimeWindowField
             :display="timeWindowDisplay"
@@ -724,12 +716,12 @@ defineExpose({
           />
         </div>
 
-        <div class="modal-form__footer task-tile-footer">
-          <AppButton type="button" variant="primary" :disabled="submitting" @click="submitTask">
-            {{ submitting ? "保存中…" : editingId ? "更新配置" : "保存配置" }}
-          </AppButton>
-        </div>
       </div>
+      <template #footer>
+        <AppButton type="button" variant="primary" :disabled="submitting" @click="submitTask">
+          {{ submitting ? "保存中…" : editingId ? "更新配置" : "保存配置" }}
+        </AppButton>
+      </template>
     </TaskTileDialog>
 
     <FolderPickerModal

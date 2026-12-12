@@ -47,6 +47,9 @@ function shellStyle() {
         <div class="task-tile-body">
           <slot />
         </div>
+        <footer v-if="$slots.footer" class="task-tile-footer">
+          <slot name="footer" />
+        </footer>
       </div>
     </div>
   </AppModal>

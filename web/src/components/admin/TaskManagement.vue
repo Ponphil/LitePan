@@ -9,6 +9,7 @@ import {
   onUnmounted,
   reactive,
   ref,
+  useId,
   watch,
   watchEffect,
 } from "vue";
@@ -41,6 +42,7 @@ import AppButton from "@/components/base/AppButton.vue";
 import AppModal from "@/components/base/AppModal.vue";
 import TaskTileDialog from "@/components/admin/TaskTileDialog.vue";
 import TaskAccountLogo from "@/components/admin/TaskAccountLogo.vue";
+import SettingsHelpTooltip from "@/components/admin/SettingsHelpTooltip.vue";
 import BusySpinner from "@/components/base/BusySpinner.vue";
 import AppSelect from "@/components/base/AppSelect.vue";
 import AppStateBlock from "@/components/base/AppStateBlock.vue";
@@ -279,6 +281,7 @@ const emptyForm = (): TaskForm => ({
 });
 
 const form = reactive(emptyForm());
+const groupDirId = useId();
 
 const activeAccounts = computed(() => accounts.value.filter((a) => a.is_active));
 const selectedSourceAccount = computed(
@@ -409,10 +412,10 @@ const scanModeOptions = SCAN_MODES.map((m) => ({
   label: m.label,
   description:
     m.value === "incremental_update"
-      ? "只写入新增或变化的文件"
+      ? "写入新增或变化项，按规则清理失效 STRM"
       : m.value === "incremental_missing"
         ? "补齐缺失的 STRM 文件"
-        : "重新生成全部 STRM 文件",
+        : "重新生成全部，按规则清理失效 STRM",
 }));
 const retentionSelectOptions = temporaryRetentionOptions.map((o) => ({ value: String(o.value), label: o.label }));
 
@@ -792,14 +795,6 @@ async function finishPendingTaskCreate() {
   } finally {
     submitting.value = false;
   }
-}
-
-async function openScheduleTile(event: MouseEvent) {
-  const tile = event.currentTarget as HTMLElement | null;
-  if (!tile) return;
-  const target = event.target as HTMLElement | null;
-  if (target?.closest(".time-window-field__trigger")) return;
-  tile.querySelector<HTMLButtonElement>(".time-window-field__trigger")?.click();
 }
 
 async function submitTask() {
@@ -1345,7 +1340,7 @@ watch(activeTab, (tab) => {
       banner-sub="MEDIA SYNC"
       @close="closeTaskDialog"
     >
-<div
+      <div
         class="task-tile-form"
         :class="{ 'strm-form--repair-active': strmRepairPhase !== 'idle' }"
       >
@@ -1381,17 +1376,24 @@ watch(activeTab, (tab) => {
           <AppSelect v-model="form.scan_mode" :options="scanModeOptions" variant="cards" aria-label="扫描方式" />
         </div>
 
-        <label class="task-tile">
-          <span class="task-tile__label">分组目录</span>
+        <div class="task-tile">
+          <div class="task-tile__label task-tile__label--with-help">
+            <label :for="groupDirId">分组目录</label>
+            <SettingsHelpTooltip title="分组目录说明" trigger="click">
+              <p>分组目录是任务输出的上一级目录，可把多个任务归到同一个媒体库。</p>
+              <p>留空时，任务目录直接生成在 STRM 根目录下。填写「电影」时，生成到「电影/任务名」，也支持「电影/港台」这样的多级目录。</p>
+              <p>例如两个电影任务都填「电影」，Emby 只需添加这一个分组目录。</p>
+            </SettingsHelpTooltip>
+          </div>
           <input
+            :id="groupDirId"
             v-model="form.group_dir"
             class="task-tile__input"
             placeholder="留空则生成在根目录"
-            title="填写电影会生成到 /app/strm/电影/任务名，支持多级如 电影/港台"
           />
-        </label>
+        </div>
 
-        <div class="task-tile task-tile--clickable" @click="openScheduleTile">
+        <div class="task-tile task-tile--clickable">
           <span class="task-tile__label">执行计划</span>
           <TimeWindowField
             :display="timeWindowDisplay"
@@ -1473,12 +1475,6 @@ watch(activeTab, (tab) => {
           </div>
         </template>
 
-        <div v-if="strmRepairPhase === 'idle'" class="modal-form__footer task-tile-footer">
-          <AppButton type="button" variant="primary" :disabled="submitting" @click="submitTask">
-            {{ submitting ? "保存中…" : "保存" }}
-          </AppButton>
-        </div>
-
         <div v-if="strmRepairPhase !== 'idle'" class="strm-repair-overlay">
           <div v-if="strmRepairPhase === 'prompt'" class="strm-repair-panel">
             <p class="strm-repair-panel__message">
@@ -1517,6 +1513,11 @@ watch(activeTab, (tab) => {
           </div>
         </div>
       </div>
+      <template v-if="strmRepairPhase === 'idle'" #footer>
+        <AppButton type="button" variant="primary" :disabled="submitting" @click="submitTask">
+          {{ submitting ? "保存中…" : "保存" }}
+        </AppButton>
+      </template>
     </TaskTileDialog>
 
     <AppModal :open="branchDialogOpen" size="branch" :title="branchDialogTitle" @close="closeBranchDialog">

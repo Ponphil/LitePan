@@ -72,9 +72,3 @@
     transform: translateX(-2px);
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .admin-nav-arrows i {
-    animation: none;
-  }
-}

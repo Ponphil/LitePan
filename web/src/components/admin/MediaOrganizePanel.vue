@@ -8,6 +8,7 @@ import {
   onUnmounted,
   reactive,
   ref,
+  useId,
   watch,
 } from "vue";
 import { storeToRefs } from "pinia";
@@ -48,6 +49,7 @@ import AppInput from "@/components/base/AppInput.vue";
 import AppModal from "@/components/base/AppModal.vue";
 import TaskTileDialog from "@/components/admin/TaskTileDialog.vue";
 import TaskAccountLogo from "@/components/admin/TaskAccountLogo.vue";
+import SettingsHelpTooltip from "@/components/admin/SettingsHelpTooltip.vue";
 import BusySpinner from "@/components/base/BusySpinner.vue";
 import AppSelect from "@/components/base/AppSelect.vue";
 import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
@@ -142,7 +144,17 @@ const editingId = ref<string | null>(null);
 const submitting = ref(false);
 const form = reactive(emptyForm());
 const directToTarget = ref("false");
+const renameMarkerId = useId();
 const isQuickMove = computed(() => Boolean(props.quickSource) && form.action_type === "move");
+const actionModeLabel = computed(() => {
+  if (form.action_type === "move") return props.quickSource ? "整理到其他目录" : "移动到新目录";
+  return props.quickSource ? "原地整理" : "原地重命名";
+});
+const nextActionModeLabel = computed(() => {
+  if (form.action_type === "move") return props.quickSource ? "原地整理" : "原地重命名";
+  return props.quickSource ? "整理到其他目录" : "移动到新目录";
+});
+
 const targetDirLabel = computed(() => isQuickMove.value && directToTarget.value === "true" ? "目标目录" : "目标根目录");
 if (props.quickSource) {
   Object.assign(form, {
@@ -517,6 +529,10 @@ function openEdit(task: MediaOrganizeTask) {
     recursive: cfg.recursive !== false,
   });
   dialogOpen.value = true;
+}
+
+function toggleActionType() {
+  switchActionType(form.action_type === "move" ? "rename" : "move");
 }
 
 function switchActionType(type: string) {
@@ -1204,9 +1220,9 @@ defineExpose({
     <TaskTileDialog
       :open="dialogOpen"
       :title="quickSource ? '整理此目录' : editingId ? '修改整理任务' : '新建整理任务'"
-      banner-title="整理任务"
-      banner-sub="MEDIA ORGANIZE"
-      :min-height="430"
+      :banner-title="quickSource ? '快捷整理' : '整理任务'"
+      :banner-sub="quickSource ? 'QUICK ORGANIZE' : 'MEDIA ORGANIZE'"
+      :min-height="quickSource ? 0 : 430"
       @close="closeConfigDialog"
     >
       <div class="task-tile-form">
@@ -1244,38 +1260,32 @@ defineExpose({
           <input v-model="form.task_name" class="task-tile__input" maxlength="10" placeholder="例如：电影整理" />
         </label>
 
-        <div class="task-tile">
+        <button
+          type="button"
+          class="task-tile task-tile--mode"
+          :aria-label="`当前操作方式：${actionModeLabel}，点击切换为${nextActionModeLabel}`"
+          :title="`点击切换为${nextActionModeLabel}`"
+          @click="toggleActionType"
+        >
           <span class="task-tile__label">操作方式</span>
-          <div class="task-tile__segmented">
-            <button
-              type="button"
-              :class="{ 'is-on': form.action_type === 'rename' }"
-              @click="switchActionType('rename')"
-            >
-              {{ quickSource ? "原地整理" : "原地重命名" }}
-            </button>
-            <button
-              type="button"
-              :class="{ 'is-on': form.action_type === 'move' }"
-              @click="switchActionType('move')"
-            >
-              {{ quickSource ? "整理到其他目录" : "移动到新目录" }}
-            </button>
-          </div>
-        </div>
+          <span class="task-tile__mode-value">
+            <Transition name="task-mode" mode="out-in">
+              <span :key="form.action_type">{{ actionModeLabel }}</span>
+            </Transition>
+          </span>
+          <span class="task-tile__mode-switch" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 7h11l-3-3" />
+              <path d="M16 13H5l3 3" />
+            </svg>
+          </span>
+        </button>
 
         <template v-if="form.action_type === 'move'">
-          <div class="task-tile">
+          <button type="button" class="task-tile task-tile--clickable" :title="rootDirTitle" @click="openRootPicker">
             <span class="task-tile__label">{{ targetDirLabel }}</span>
-            <button
-              type="button"
-              class="task-tile__source"
-              :title="rootDirTitle"
-              @click="openRootPicker"
-            >
-              {{ rootDirDisplay || "点击选择目录" }}
-            </button>
-          </div>
+            <span class="task-tile__source">{{ rootDirDisplay || "点击选择目录" }}</span>
+          </button>
           <div class="task-tile">
             <span class="task-tile__label">媒体类型</span>
             <AppSelect v-model="form.media_type" :options="mediaTypeOptions" variant="cards" aria-label="媒体类型" />
@@ -1283,10 +1293,18 @@ defineExpose({
         </template>
 
         <template v-else>
-          <label class="task-tile">
-            <span class="task-tile__label">整理标识</span>
-            <input v-model="form.rename_marker" class="task-tile__input" placeholder="tmdb / off / v2" />
-          </label>
+          <div class="task-tile">
+            <div class="task-tile__label task-tile__label--with-help">
+              <label :for="renameMarkerId">整理标识</label>
+              <SettingsHelpTooltip title="整理标识说明" trigger="click">
+                <p>原地整理靠它判断哪些文件已整理过，避免重复处理。</p>
+                <p><b>tmdb</b>：在文件名中写入 TMDB 编号，如 {tmdb-12345}。</p>
+                <p><b>off</b>：不写入标识，按规范命名结构判断。</p>
+                <p><b>自定义</b>：填写 v2 时，文件名会写入 [v2]。</p>
+              </SettingsHelpTooltip>
+            </div>
+            <input :id="renameMarkerId" v-model="form.rename_marker" class="task-tile__input" placeholder="tmdb / off / v2" />
+          </div>
           <div class="task-tile">
             <span class="task-tile__label">媒体类型</span>
             <AppSelect v-model="form.media_type" :options="mediaTypeOptions" variant="cards" aria-label="媒体类型" />
@@ -1302,18 +1320,19 @@ defineExpose({
           <span class="task-tile__label">直接放入目标目录</span>
           <AppSelect v-model="directToTarget" :options="boolOptions" variant="cards" aria-label="直接放入目标目录" />
         </div>
+        <div v-else-if="quickSource" class="task-tile task-tile--spacer" aria-hidden="true" />
 
-        <div class="modal-form__footer task-tile-footer">
-          <AppButton
-            type="button"
-            variant="primary"
-            :disabled="submitting || Boolean(quickSource && form.action_type === 'move' && !form.target_root)"
-            @click="submitTask"
-          >
-            {{ quickSource ? "预览整理" : submitting ? "保存中…" : editingId ? "更新任务" : "保存任务" }}
-          </AppButton>
-        </div>
       </div>
+      <template #footer>
+        <AppButton
+          type="button"
+          variant="primary"
+          :disabled="submitting || Boolean(quickSource && form.action_type === 'move' && !form.target_root)"
+          @click="submitTask"
+        >
+          {{ quickSource ? "预览整理" : submitting ? "保存中…" : editingId ? "更新任务" : "保存任务" }}
+        </AppButton>
+      </template>
     </TaskTileDialog>
 
     <AppModal :open="planOpen" size="lg" @close="closePlanDialog">
