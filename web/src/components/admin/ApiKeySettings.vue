@@ -876,19 +876,6 @@ defineExpose({ openCreate });
   background: var(--surface);
 }
 
-.api-keys__form {
-
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.api-keys__form-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
 .api-keys__created {
   display: flex;
   flex-direction: column;
@@ -950,10 +937,6 @@ defineExpose({ openCreate });
 
   .api-keys__summary > span {
     white-space: nowrap;
-  }
-
-  .api-keys__form-row {
-    grid-template-columns: 1fr;
   }
 
   .api-keys__dialog-side {

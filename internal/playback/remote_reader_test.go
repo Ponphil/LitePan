@@ -19,10 +19,11 @@ type rangeRequestLog struct {
 	ranges []string
 }
 
-func (l *rangeRequestLog) add(value string) {
+func (l *rangeRequestLog) add(value string) int {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.ranges = append(l.ranges, value)
-	l.mu.Unlock()
+	return len(l.ranges)
 }
 
 func (l *rangeRequestLog) snapshot() []string {
@@ -36,8 +37,7 @@ func newRangeTestServer(t *testing.T, data []byte, interruptFirst bool) (*httpte
 	log := &rangeRequestLog{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rangeHeader := r.Header.Get("Range")
-		log.add(rangeHeader)
-		requestNumber := len(log.snapshot())
+		requestNumber := log.add(rangeHeader)
 		start, end, err := parseSingleRange(rangeHeader, int64(len(data)))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusRequestedRangeNotSatisfiable)

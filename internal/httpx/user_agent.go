@@ -5,7 +5,7 @@ const (
 	AppName = "LitePan"
 
 	// AppVersion 是程序品牌版本，用于默认程序 User-Agent。
-	AppVersion = "v0.5.8-Beta"
+	AppVersion = "v1.0.0"
 
 	// DefaultUserAgent 用于未被驱动平台强制指定时的默认程序 UA。
 	DefaultUserAgent = AppName + "/" + AppVersion

@@ -263,7 +263,6 @@
 }
 
 /* ===== 标题：大写 + 加重 ===== */
-:root[data-skin="brutal"] .card__title,
 :root[data-skin="brutal"] .modal__title,
 :root[data-skin="brutal"] .confirm-modal__title,
 :root[data-skin="brutal"] .dialog-head__title {
@@ -310,9 +309,6 @@
 :root[data-skin="brutal"] .confirm-modal,
 :root[data-skin="brutal"] .upload-task-panel {
   box-shadow: var(--shadow-pop);
-}
-:root[data-skin="brutal"] .card__title {
-  font-size: 13px;
 }
 /* 设置卡片左侧彩条加粗成黑色分隔 */
 :root[data-skin="brutal"] .card {
