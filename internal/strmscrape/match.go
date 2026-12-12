@@ -234,6 +234,10 @@ func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g w
 			}
 		}
 	}
+	// 旧版 NFO 可能没有评分字段；手动重新匹配时只补评分，不重写其他元数据。
+	if err := appendNFORating(nfo, info.Rating); err != nil {
+		return 0, err
+	}
 	if (overwrite || !fileExists(poster)) && strings.TrimSpace(info.PosterPath) != "" {
 		data, err := client.DownloadImage(ctx, info.PosterPath, "original")
 		if err != nil {

@@ -347,6 +347,7 @@ defineExpose({ focusTitle });
 .work-hero__poster img:not([hidden]) + span { display: none; }
 .work-hero__summary { grid-area: summary; display: grid; align-content: start; gap: 6px; min-width: 0; padding-top: calc(var(--poster-width) * .75 + 4px); }
 .work-hero__summary h2 { min-width: 0; margin: 0; color: var(--text); font-size: clamp(23px, 3.4vw, 44px); font-weight: 750; line-height: 1.14; overflow-wrap: anywhere; }
+.work-hero__summary h2:focus { outline: none; }
 .work-hero__metadata { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
 .work-hero__facts { display: flex; flex-wrap: wrap; color: var(--text-muted); gap: 5px 10px; align-items: center; font-size: 13px; }
 .work-hero__facts > span + span::before { content: "·"; margin-right: 10px; }

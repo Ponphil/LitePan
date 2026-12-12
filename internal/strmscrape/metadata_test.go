@@ -505,6 +505,24 @@ func TestReadWorkDetailUsesLocalSeasonAndArtwork(t *testing.T) {
 	}
 }
 
+func TestAppendNFORatingPreservesExistingMetadata(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "movie.nfo")
+	original := "<movie><title>八仙！</title><plot>原简介</plot></movie>\n"
+	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendNFORating(path, 8.2); err != nil {
+		t.Fatal(err)
+	}
+	var nfo workNFO
+	if !readDetailNFO(os.DirFS(filepath.Dir(path)), filepath.Base(path), &nfo) {
+		t.Fatal("补写后的 NFO 无法解析")
+	}
+	if workDetailRating(nfo) != 8.2 || nfo.Title != "八仙！" || nfo.Plot != "原简介" {
+		t.Fatalf("补写评分破坏了原 NFO：%+v", nfo)
+	}
+}
+
 func TestReadStrmPlayURL(t *testing.T) {
 	fsys := fstest.MapFS{
 		"relative.strm": {Data: []byte("\n  /api/strm/play/1/abc/t/token/n/movie.mkv  \n")},

@@ -265,6 +265,31 @@ func writeWorkNFO(path, mediaType string, info tmdbInfo, actors []nfoActor) erro
 	return writeXML(path, nfo)
 }
 
+// nfoHasRating 已有评分节点时保留用户/旧刮削写入的内容。
+func nfoHasRating(path string) bool {
+	data, err := os.ReadFile(path)
+	return err == nil && (strings.Contains(string(data), "<rating") || strings.Contains(string(data), "<ratings"))
+}
+
+// appendNFORating 只补缺失的评分，不覆盖 NFO 中已有的标题、简介、演员等内容。
+func appendNFORating(path string, rating float64) error {
+	if rating <= 0 || rating > 10 || nfoHasRating(path) {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	matches := nfoRootCloseRe.FindAllIndex(data, -1)
+	if len(matches) == 0 {
+		return fmt.Errorf("NFO 缺少 movie/tvshow 根节点")
+	}
+	idx := matches[len(matches)-1][0]
+	fragment := fmt.Sprintf("  <ratings>\n    <rating name=\"tmdb\" max=\"10\" default=\"true\">\n      <value>%s</value>\n    </rating>\n  </ratings>\n", strconv.FormatFloat(rating, 'f', -1, 64))
+	data = append(data[:idx], append([]byte(fragment), data[idx:]...)...)
+	return os.WriteFile(path, data, 0o644)
+}
+
 func nfoHasActors(path string) bool {
 	data, err := os.ReadFile(path)
 	return err == nil && strings.Contains(strings.ToLower(string(data)), "<actor>")
