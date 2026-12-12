@@ -140,6 +140,7 @@ async function handleDrawerSave() {
       v-if="tabsVisited[SCRAPE_TAB]"
       v-show="isScrapeTab"
       ref="scrapePanelRef"
+      :active="isScrapeTab"
       @open-settings="openScrapeSettings"
       @detail-change="scrapeDetailOpen = $event"
     />

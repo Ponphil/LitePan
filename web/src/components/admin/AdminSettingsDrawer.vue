@@ -1,54 +1,62 @@
 <script setup lang="ts">
+import { computed, ref, watch } from "vue";
 import AppButton from "@/components/base/AppButton.vue";
+import { useModalDismiss } from "@/composables/useModalDismiss";
 
-defineProps<{
+const props = withDefaults(defineProps<{
   open: boolean;
   title: string;
   saving?: boolean;
   canSave?: boolean;
-}>();
+  variant?: "settings" | "detail";
+}>(), { variant: "settings" });
 
 const emit = defineEmits<{
   close: [];
+  closed: [];
   cancel: [];
   save: [];
 }>();
+
+const scrollEl = ref<HTMLElement | null>(null);
+const detailOpen = computed(() => props.variant === "detail" && props.open);
+useModalDismiss(detailOpen, () => emit("close"));
+watch(detailOpen, (open) => {
+  if (open && scrollEl.value) scrollEl.value.scrollTop = 0;
+}, { flush: "post" });
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="admin-settings-drawer" :class="{ 'admin-settings-drawer--open': open }">
+    <Transition name="admin-drawer" :duration="240" @after-leave="emit('closed')">
       <div
-        class="admin-settings-drawer__backdrop"
-        aria-hidden="true"
-        @click="emit('close')"
-      />
-      <aside
-        class="admin-settings-drawer__panel"
-        role="dialog"
-        :aria-hidden="!open"
-        :aria-label="title"
+        v-show="open"
+        class="admin-settings-drawer"
+        :class="{ 'admin-settings-drawer--open': open, 'admin-settings-drawer--detail': variant === 'detail' }"
       >
-        <div class="admin-settings-drawer__scroll">
-          <div class="admin-settings-drawer__head">
-            <button type="button" class="admin-settings-drawer__close" aria-label="返回" title="返回" @click="emit('close')">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M5 12h14m-6-6 6 6-6 6" />
-              </svg>
-            </button>
+        <div class="admin-settings-drawer__backdrop" aria-hidden="true" @click="emit('close')" />
+        <aside class="admin-settings-drawer__panel" role="dialog" :inert="!open" :aria-label="title">
+          <div ref="scrollEl" class="admin-settings-drawer__scroll">
+            <div class="admin-settings-drawer__head">
+              <button type="button" class="admin-settings-drawer__close" aria-label="返回" title="返回" @click="emit('close')">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 12h14m-6-6 6 6-6 6" />
+                </svg>
+              </button>
+            </div>
+            <div class="admin-settings-drawer__body">
+              <slot />
+            </div>
+            <div v-if="variant === 'settings'" class="admin-settings-drawer__foot">
+              <AppButton type="button" variant="secondary" @click="emit('cancel')">取消</AppButton>
+              <AppButton type="button" variant="primary" :disabled="!canSave || saving" @click="emit('save')">
+                {{ saving ? "保存中…" : "保存设置" }}
+              </AppButton>
+            </div>
           </div>
-          <div class="admin-settings-drawer__body">
-            <slot />
-          </div>
-          <div class="admin-settings-drawer__foot">
-            <AppButton type="button" variant="secondary" @click="emit('cancel')">取消</AppButton>
-            <AppButton type="button" variant="primary" :disabled="!canSave || saving" @click="emit('save')">
-              {{ saving ? "保存中…" : "保存设置" }}
-            </AppButton>
-          </div>
-        </div>
-      </aside>
-    </div>
+        </aside>
+      </div>
+    </Transition>
   </Teleport>
 </template>
 
@@ -71,12 +79,12 @@ const emit = defineEmits<{
   position: absolute;
   inset: 0;
   background: rgba(15, 23, 42, 0.35);
-  opacity: 0;
   transition: opacity 0.22s ease;
 }
 
-.admin-settings-drawer--open .admin-settings-drawer__backdrop {
-  opacity: 1;
+.admin-drawer-enter-from .admin-settings-drawer__backdrop,
+.admin-drawer-leave-to .admin-settings-drawer__backdrop {
+  opacity: 0;
 }
 
 .admin-settings-drawer__panel {
@@ -84,13 +92,13 @@ const emit = defineEmits<{
   inset: 0;
   background: var(--surface);
   box-shadow: var(--shadow-pop, 0 12px 40px rgba(15, 23, 42, 0.12));
-  transform: translateX(100%);
   transition: transform 0.24s ease;
   overflow: hidden;
 }
 
-.admin-settings-drawer--open .admin-settings-drawer__panel {
-  transform: translateX(0);
+.admin-drawer-enter-from .admin-settings-drawer__panel,
+.admin-drawer-leave-to .admin-settings-drawer__panel {
+  transform: translateX(100%);
 }
 
 .admin-settings-drawer__scroll {
@@ -172,6 +180,10 @@ const emit = defineEmits<{
 
 .admin-settings-drawer--open .admin-settings-drawer__head::before {
   animation: admin-settings-drawer-back-halo 1s ease-out infinite;
+}
+
+.admin-settings-drawer--detail .admin-settings-drawer__head::before {
+  animation-iteration-count: 2;
 }
 
 @keyframes admin-settings-drawer-back-halo {

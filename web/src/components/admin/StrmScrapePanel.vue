@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onDeactivated, onMounted, onUnmounted, ref, watch } from "vue";
 import { getApiErrorMessage } from "@/api/client";
 import {
   searchMediaOrganizeTmdb,
@@ -30,6 +30,7 @@ import {
   type StrmScrapeProgress,
 } from "@/api/strmScrape";
 import AdminEmptyState from "@/components/admin/AdminEmptyState.vue";
+import AdminSettingsDrawer from "@/components/admin/AdminSettingsDrawer.vue";
 import StrmScrapeScopePicker from "@/components/admin/StrmScrapeScopePicker.vue";
 import StrmScrapeWorkDetailView from "@/components/admin/StrmScrapeWorkDetail.vue";
 import ScrapeNamingTips from "@/components/admin/ScrapeNamingTips.vue";
@@ -55,6 +56,7 @@ import {
 } from "@/utils/tmdbHit";
 import SvgIcon from "@/components/icons/SvgIcon.vue";
 
+const props = defineProps<{ active: boolean }>();
 const emit = defineEmits<{ "open-settings": []; "detail-change": [open: boolean] }>();
 
 type FilterKey = "all" | StrmScrapeItemStatus;
@@ -105,7 +107,6 @@ const typeFilter = ref<TypeFilter>("all");
 const updatingOnly = ref(false);
 const sortKey = ref<SortKey>(loadSavedSortKey());
 const keyword = ref("");
-const panelEl = ref<HTMLElement | null>(null);
 const featured = ref<StrmScrapeFeaturedWork[]>([]);
 const featuredLoading = ref(false);
 const featuredIndex = ref(0);
@@ -114,13 +115,13 @@ let loadedFeaturedTaskId: number | null = null;
 let featuredRequest = 0;
 const detailItem = ref<StrmScrapeItem | null>(null);
 const detail = ref<StrmScrapeWorkDetail | null>(null);
-watch(detailItem, (item) => emit("detail-change", Boolean(item)));
+const detailOpen = ref(false);
+watch(detailOpen, (open) => emit("detail-change", open));
 const detailView = ref<InstanceType<typeof StrmScrapeWorkDetailView> | null>(null);
 const detailLoading = ref(false);
 const detailError = ref("");
 let detailRequest = 0;
 let opener: HTMLElement | null = null;
-let wallScrollTop = 0;
 const progress = ref<StrmScrapeProgress | null>(null);
 const loadMoreSentinelEl = ref<HTMLElement | null>(null);
 
@@ -315,7 +316,7 @@ function moveFeatured(step: number) {
 async function loadWorkDetail(season?: number) {
   const taskId = selectedTaskId.value;
   const itemId = detailItem.value?.id;
-  if (!taskId || !itemId) return;
+  if (!detailOpen.value || !taskId || !itemId) return;
   const seq = ++detailRequest;
   detailLoading.value = true;
   detailError.value = "";
@@ -331,31 +332,31 @@ async function loadWorkDetail(season?: number) {
 
 function openWork(item: StrmScrapeItem, event: MouseEvent) {
   opener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-  const scrollBox = panelEl.value?.closest<HTMLElement>(".admin__body");
-  wallScrollTop = scrollBox?.scrollTop ?? window.scrollY;
   detail.value = null;
   detailItem.value = item;
+  detailOpen.value = true;
   void loadWorkDetail();
-  void nextTick(() => {
-    if (scrollBox) scrollBox.scrollTop = 0;
-    else window.scrollTo(0, 0);
-    void detailView.value?.focusTitle();
-  });
+  void nextTick(() => detailView.value?.focusTitle());
 }
 
-function closeWork() {
-  if (!detailItem.value) return;
+function closeWork(restoreFocus = true) {
+  if (!detailOpen.value) return;
   detailRequest += 1;
+  detailOpen.value = false;
+  closeRematch();
+  const focusTarget = opener;
+  opener = null;
+  if (restoreFocus && focusTarget) {
+    void nextTick(() => {
+      if (!detailOpen.value) focusTarget.focus({ preventScroll: true });
+    });
+  }
+}
+
+function clearClosedWork() {
+  if (detailOpen.value) return;
   detailItem.value = null;
   detail.value = null;
-  void nextTick(() => {
-    const scrollBox = panelEl.value?.closest<HTMLElement>(".admin__body");
-    if (scrollBox) scrollBox.scrollTop = wallScrollTop;
-    else window.scrollTo(0, wallScrollTop);
-    measureWall();
-    opener?.focus({ preventScroll: true });
-    opener = null;
-  });
 }
 
 function hideBrokenImage(event: Event) {
@@ -908,7 +909,7 @@ watch(selectedTaskId, () => {
   loadedFeaturedTaskId = null;
   featured.value = [];
   featuredIndex.value = 0;
-  closeWork();
+  closeWork(false);
   void loadScope();
   if (!booted.value) return;
   filter.value = "all";
@@ -929,6 +930,12 @@ watch(currentListQueryKey, () => {
 watch([loadMoreSentinelEl, hasMore], () => {
   void nextTick(() => setupLoadMoreObserver());
 });
+
+watch(() => props.active, (active) => {
+  if (!active) closeWork(false);
+});
+
+onDeactivated(() => closeWork(false));
 
 onMounted(async () => {
   window.addEventListener("keydown", onPosterPreviewKeydown, true);
@@ -968,8 +975,8 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="panelEl" class="scrape-panel" :class="{ 'scrape-panel--detail': detailItem }">
-    <div v-show="!detailItem" class="scrape-catalog">
+  <div class="scrape-panel">
+    <div class="scrape-catalog" :inert="detailOpen">
       <section
         class="scrape-feature"
         :class="{ 'scrape-feature--populated': currentFeatured, 'scrape-feature--reserved': !currentFeatured && Boolean(selectedTaskId) && (loading || featuredLoading) }"
@@ -1308,22 +1315,30 @@ defineExpose({
       </template>
     </div>
 
-    <StrmScrapeWorkDetailView
-      v-if="detailItem"
-      ref="detailView"
-      :item="detailItem"
-      :detail="detail"
-      :loading="detailLoading"
-      :error="detailError"
-      :busy="running || Boolean(markingNormalId) || Boolean(rescrapingId)"
-      :action="detailAction"
-      :status-label="statusLabel(detailItem)"
+    <AdminSettingsDrawer
+      :open="detailOpen"
+      :title="detailItem?.title || '作品详情'"
+      variant="detail"
       @close="closeWork"
-      @retry="loadWorkDetail(detail?.season)"
-      @season="loadWorkDetail"
-      @action="runDetailAction"
-      @match="openRematch(detailItem)"
-    />
+      @closed="clearClosedWork"
+    >
+      <StrmScrapeWorkDetailView
+        v-if="detailItem"
+        :key="detailItem.id"
+        ref="detailView"
+        :item="detailItem"
+        :detail="detail"
+        :loading="detailLoading"
+        :error="detailError"
+        :busy="running || Boolean(markingNormalId) || Boolean(rescrapingId)"
+        :action="detailAction"
+        :status-label="statusLabel(detailItem)"
+        @retry="loadWorkDetail(detail?.season)"
+        @season="loadWorkDetail"
+        @action="runDetailAction"
+        @match="openRematch(detailItem)"
+      />
+    </AdminSettingsDrawer>
 
     <StrmScrapeScopePicker
       v-if="selectedTaskId"
@@ -1452,12 +1467,6 @@ defineExpose({
 
 <style scoped>
 .scrape-panel { min-width: 0; }
-.scrape-panel--detail {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-card);
-}
 .scrape-catalog { display: flow-root; }
 .scrape-feature {
   position: relative;

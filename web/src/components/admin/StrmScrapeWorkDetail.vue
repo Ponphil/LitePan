@@ -25,7 +25,6 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  close: [];
   retry: [];
   match: [];
   action: [];
@@ -113,9 +112,6 @@ defineExpose({ focusTitle });
 
 <template>
   <section class="work-detail" aria-labelledby="scrape-work-title">
-    <AppButton class="work-detail__back" variant="secondary" @click="emit('close')">
-      <SvgIcon name="arrow-left" :size="14" /> 返回海报墙
-    </AppButton>
     <header class="work-hero">
       <div class="work-hero__banner" aria-hidden="true">
         <div class="work-hero__backdrop">
@@ -315,8 +311,7 @@ defineExpose({ focusTitle });
 </template>
 
 <style scoped>
-.work-detail { display: grid; gap: 12px; padding: 14px 16px 24px; }
-.work-detail__back { justify-self: start; }
+.work-detail { display: grid; gap: 12px; padding-bottom: 12px; }
 .work-hero { --poster-width: clamp(88px, 12vw, 156px); position: relative; container-type: inline-size; }
 .work-hero__banner { position: relative; }
 .work-hero__backdrop {
