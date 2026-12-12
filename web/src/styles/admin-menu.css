@@ -18,3 +18,63 @@
   --admin-menu-icon-size: 21px;
   --admin-menu-gap: 6px;
 }
+
+/* 逐风箭：选中项右侧的三段递进箭头。 */
+.admin-nav-arrows {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0;
+  color: var(--brand);
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -2px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.admin-nav-arrows i {
+  font-style: normal;
+  opacity: 0.2;
+  animation: admin-nav-chev 1.8s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+}
+
+.admin-nav-arrows i:nth-child(1) {
+  opacity: 0.95;
+  animation-delay: 0s;
+}
+
+.admin-nav-arrows i:nth-child(2) {
+  opacity: 0.55;
+  animation-delay: 0.16s;
+}
+
+.admin-nav-arrows i:nth-child(3) {
+  opacity: 0.25;
+  animation-delay: 0.32s;
+}
+
+@keyframes admin-nav-chev {
+  0%, 25% {
+    opacity: 0.18;
+    transform: translateX(-2px);
+  }
+  45% {
+    opacity: 1;
+    transform: translateX(2px);
+  }
+  75%, 100% {
+    opacity: 0.18;
+    transform: translateX(-2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-nav-arrows i {
+    animation: none;
+  }
+}

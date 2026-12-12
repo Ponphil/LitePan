@@ -109,6 +109,7 @@ export interface AdminMenuPageOverride {
   order?: number;
 }
 
+// cut-owl 是历史存储值，界面和效果已升级为“逐风箭”。
 export type AdminMenuSelection = "rounded" | "cut-owl";
 export type AdminMenuSize = "small" | "standard" | "large";
 

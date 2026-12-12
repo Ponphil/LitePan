@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from "vue";
+import { computed, ref } from "vue";
 import AppButton from "@/components/base/AppButton.vue";
 import AppModal from "@/components/base/AppModal.vue";
 import SvgIcon from "@/components/icons/SvgIcon.vue";
 import AdminNavIcon from "@/components/admin/AdminNavIcon.vue";
+import "@/styles/admin-menu.css";
 import { confirm } from "@/composables/useConfirm";
 import { toast } from "@/composables/useToast";
 import { getApiErrorMessage } from "@/api/client";
@@ -17,7 +18,6 @@ import {
   type ResolvedAdminPage,
 } from "@/config/adminMenu";
 
-const SidebarOwl = defineAsyncComponent(() => import("./SidebarOwl.vue"));
 const sizes = [
   { value: "small", label: "小" },
   { value: "standard", label: "标准" },
@@ -159,7 +159,7 @@ async function resetDefault() {
             </label>
             <label>
               <input v-model="draftAppearance.selection" class="sr-only" type="radio" name="menu-selection" value="cut-owl" />
-              <span>呆萌鹰</span>
+              <span>逐风箭</span>
             </label>
           </div>
         </fieldset>
@@ -204,10 +204,13 @@ async function resetDefault() {
               >
                 <AdminNavIcon :name="page.icon" />
                 <span class="preview__label">{{ page.label.trim() || "未命名" }}</span>
-                <SidebarOwl
+                <span
                   v-if="page.key === previewActiveKey && draftAppearance.selection === 'cut-owl'"
-                  :play-on-mount="true"
-                />
+                  class="admin-nav-arrows preview__arrows"
+                  aria-hidden="true"
+                >
+                  <i>›</i><i>›</i><i>›</i>
+                </span>
               </div>
             </div>
           </div>
@@ -536,14 +539,15 @@ async function resetDefault() {
   overflow: hidden;
 }
 
-.preview__item .sidebar-owl {
-  width: 33px;
-  height: 23px;
-}
-
 .preview__label {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.preview__item .preview__arrows {
+  right: 8px;
+  font-size: 16px;
+  letter-spacing: -2px;
 }
 
 .preview__item--active {

@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import SvgIcon from "@/components/icons/SvgIcon.vue";
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AdminAccountChip from "@/components/admin/AdminAccountChip.vue";
 import AdminGlobalActions from "@/components/admin/AdminGlobalActions.vue";
 import AdminNavIcon from "@/components/admin/AdminNavIcon.vue";
 import { useAdminLoadingBar } from "@/composables/useAdminLoadingBar";
 import type { AdminMenuAppearance } from "@/config/adminMenu";
 import "@/styles/admin-menu.css";
-
-const SidebarOwl = defineAsyncComponent(() => import("./SidebarOwl.vue"));
 
 interface NavItem {
   key: string;
@@ -47,13 +45,6 @@ const isMobile = ref(false);
 const { visible: pageLoadingVisible } = useAdminLoadingBar();
 
 const sidebarCompact = computed(() => !isMobile.value && sidebarCollapsed.value);
-const animatedPage = ref("");
-
-watch([() => props.modelValue, sidebarCompact, isMobile], ([page, compact, mobile], [previous]) => {
-  animatedPage.value = page !== previous && !compact && !mobile && props.appearance.selection === "cut-owl"
-    ? page
-    : "";
-});
 
 const sidebarToggleLabel = computed(() => {
   if (isMobile.value) return mobileDrawerOpen.value ? "关闭菜单" : "打开菜单";
@@ -198,11 +189,14 @@ onBeforeUnmount(() => {
           >
             <AdminNavIcon :name="item.icon" class="nav-item__icon" />
             <span class="nav-item__label">{{ item.label }}</span>
-            <SidebarOwl
+            <span
               v-if="appearance.selection === 'cut-owl' && item.key === modelValue &&
                 !sidebarCompact && (!isMobile || mobileDrawerOpen)"
-              :play-on-mount="animatedPage === item.key"
-            />
+              class="admin-nav-arrows"
+              aria-hidden="true"
+            >
+              <i>›</i><i>›</i><i>›</i>
+            </span>
           </button>
           <button
             v-if="homeReturnMode === 'sidebar'"
@@ -520,10 +514,6 @@ onBeforeUnmount(() => {
 .nav-item__icon {
   margin-right: 24px;
   flex-shrink: 0;
-}
-
-.admin--cut-selection .nav-item__icon {
-  margin-inline-end: 12px;
 }
 
 .nav-item__label {
