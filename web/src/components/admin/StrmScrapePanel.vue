@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onDeactivated, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { getApiErrorMessage } from "@/api/client";
 import {
   searchMediaOrganizeTmdb,
@@ -59,6 +60,9 @@ import SvgIcon from "@/components/icons/SvgIcon.vue";
 const props = defineProps<{ active: boolean }>();
 const emit = defineEmits<{ "open-settings": []; "detail-change": [open: boolean] }>();
 
+const route = useRoute();
+const router = useRouter();
+
 type FilterKey = "all" | StrmScrapeItemStatus;
 type TypeFilter = "all" | "movie" | "tv";
 type SortKey = StrmScrapeItemListSort;
@@ -116,6 +120,9 @@ let featuredRequest = 0;
 const detailItem = ref<StrmScrapeItem | null>(null);
 const detail = ref<StrmScrapeWorkDetail | null>(null);
 const detailOpen = ref(false);
+const detailPushedEntry = ref(false);
+const restoreFocusOnRouteClose = ref(false);
+let pendingWorkId = "";
 watch(detailOpen, (open) => emit("detail-change", open));
 const detailView = ref<InstanceType<typeof StrmScrapeWorkDetailView> | null>(null);
 const detailLoading = ref(false);
@@ -268,7 +275,13 @@ function toggleUpdating() {
 }
 
 function selectTask(value: string | number | boolean) {
-  selectedTaskId.value = Number(value) || null;
+  const id = Number(value) || null;
+  selectedTaskId.value = id;
+  const query = { ...route.query };
+  if (id) query.scrape_task = String(id);
+  else delete query.scrape_task;
+  delete query.work;
+  void router.replace({ query });
 }
 
 function selectType(value: string | number | boolean) {
@@ -330,8 +343,7 @@ async function loadWorkDetail(season?: number) {
   }
 }
 
-function openWork(item: StrmScrapeItem, event: MouseEvent) {
-  opener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+function showWorkLocal(item: StrmScrapeItem) {
   detail.value = null;
   detailItem.value = item;
   detailOpen.value = true;
@@ -339,7 +351,22 @@ function openWork(item: StrmScrapeItem, event: MouseEvent) {
   void nextTick(() => detailView.value?.focusTitle());
 }
 
-function closeWork(restoreFocus = true) {
+function openWork(item: StrmScrapeItem, event: MouseEvent) {
+  opener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  showWorkLocal(item);
+  const taskId = selectedTaskId.value;
+  if (!taskId) return;
+  detailPushedEntry.value = true;
+  void router.push({
+    query: {
+      ...route.query,
+      scrape_task: String(taskId),
+      work: String(item.id),
+    },
+  });
+}
+
+function closeWorkLocal(restoreFocus = true) {
   if (!detailOpen.value) return;
   detailRequest += 1;
   detailOpen.value = false;
@@ -351,6 +378,77 @@ function closeWork(restoreFocus = true) {
       if (!detailOpen.value) focusTarget.focus({ preventScroll: true });
     });
   }
+}
+
+function queryWithoutWork() {
+  const query = { ...route.query };
+  delete query.work;
+  return query;
+}
+
+async function clearWorkQuery() {
+  if (!route.query.work) return;
+  await router.replace({ query: queryWithoutWork() });
+}
+
+async function requestCloseWork(restoreFocus = true) {
+  if (!detailOpen.value) return;
+  const workId = String(route.query.work ?? "");
+  if (workId && detailPushedEntry.value) {
+    restoreFocusOnRouteClose.value = restoreFocus;
+    detailPushedEntry.value = false;
+    await router.back();
+    return;
+  }
+  closeWorkLocal(restoreFocus);
+  await clearWorkQuery();
+}
+
+async function applyWorkFromRoute() {
+  const workId = String(route.query.work ?? "");
+  if (!workId) {
+    if (detailOpen.value) closeWorkLocal(restoreFocusOnRouteClose.value);
+    restoreFocusOnRouteClose.value = false;
+    detailPushedEntry.value = false;
+    pendingWorkId = "";
+    return;
+  }
+
+  const routeTaskId = Number(route.query.scrape_task ?? 0);
+  if (routeTaskId && selectedTaskId.value !== routeTaskId) {
+    if (tasks.value.some((task) => Number(task.id) === routeTaskId)) {
+      pendingWorkId = workId;
+      selectedTaskId.value = routeTaskId;
+    } else {
+      pendingWorkId = "";
+      await clearWorkQuery();
+    }
+    return;
+  }
+
+  const item = items.value.find((entry) => String(entry.id) === workId);
+  if (!item) {
+    if (loading.value) {
+      pendingWorkId = workId;
+      return;
+    }
+    if (selectedTaskId.value && !items.value.length) {
+      pendingWorkId = workId;
+      const loaded = await loadItems();
+      if (!loaded) return;
+      pendingWorkId = "";
+      await applyWorkFromRoute();
+      return;
+    }
+    pendingWorkId = "";
+    toast.error("作品不在当前海报墙中，已返回");
+    await clearWorkQuery();
+    return;
+  }
+
+  pendingWorkId = "";
+  if (detailOpen.value && detailItem.value?.id === item.id) return;
+  showWorkLocal(item);
 }
 
 function clearClosedWork() {
@@ -493,6 +591,9 @@ async function loadItems(opts?: {
     }
     measureWall();
     setupLoadMoreObserver();
+    if (!append && (pendingWorkId || route.query.work)) {
+      void applyWorkFromRoute();
+    }
     return true;
   } catch (e) {
     if (seq !== loadItemsSeq || selectedTaskId.value !== taskId) return false;
@@ -525,7 +626,10 @@ const progressPolling = useConditionalPolling({
 async function loadTasks() {
   const list = await fetchStrmTasks();
   tasks.value = Array.isArray(list) ? list : [];
-  if (!selectedTaskId.value && tasks.value.length) {
+  const routeTaskId = Number(route.query.scrape_task ?? 0);
+  if (routeTaskId && tasks.value.some((task) => Number(task.id) === routeTaskId)) {
+    selectedTaskId.value = routeTaskId;
+  } else if (!selectedTaskId.value && tasks.value.length) {
     selectedTaskId.value = Number(tasks.value[0].id);
   } else if (selectedTaskId.value && !tasks.value.some((t) => Number(t.id) === Number(selectedTaskId.value))) {
     selectedTaskId.value = tasks.value.length ? Number(tasks.value[0].id) : null;
@@ -909,7 +1013,8 @@ watch(selectedTaskId, () => {
   loadedFeaturedTaskId = null;
   featured.value = [];
   featuredIndex.value = 0;
-  closeWork(false);
+  closeWorkLocal(false);
+  if (!route.query.work) pendingWorkId = "";
   void loadScope();
   if (!booted.value) return;
   filter.value = "all";
@@ -932,10 +1037,23 @@ watch([loadMoreSentinelEl, hasMore], () => {
 });
 
 watch(() => props.active, (active) => {
-  if (!active) closeWork(false);
+  if (!active) {
+    closeWorkLocal(false);
+    void clearWorkQuery();
+  }
 });
 
-onDeactivated(() => closeWork(false));
+onDeactivated(() => {
+  closeWorkLocal(false);
+  void clearWorkQuery();
+});
+
+watch(
+  () => [String(route.query.scrape_task ?? ""), String(route.query.work ?? "")] as const,
+  () => {
+    void applyWorkFromRoute();
+  },
+);
 
 onMounted(async () => {
   window.addEventListener("keydown", onPosterPreviewKeydown, true);
@@ -948,6 +1066,7 @@ onMounted(async () => {
     } else {
       clearItemList();
     }
+    await applyWorkFromRoute();
     booted.value = true;
     progressPolling.sync();
   } finally {
@@ -1319,7 +1438,7 @@ defineExpose({
       :open="detailOpen"
       :title="detailItem?.title || '作品详情'"
       variant="detail"
-      @close="closeWork"
+      @close="requestCloseWork"
       @closed="clearClosedWork"
     >
       <StrmScrapeWorkDetailView
