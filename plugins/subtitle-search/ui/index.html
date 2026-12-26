@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>字幕查找</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./plugin.css">
+</head>
+<body>
+  <div class="demo-wrap">
+    <main class="window" id="app">
+      <div class="flowbar is-hidden" id="flowbar">
+        <div class="steps" id="steps" aria-label="流程步骤">
+          <button class="step" type="button" data-step="0" title="重新选择视频"><i class="step-num">1</i><span>选择视频</span></button>
+          <i class="step-line"></i>
+          <button class="step" type="button" data-step="1" title="返回确认信息"><i class="step-num">2</i><span>确认信息</span></button>
+          <i class="step-line"></i>
+          <button class="step" type="button" data-step="2" title="返回字幕候选"><i class="step-num">3</i><span>选择字幕</span></button>
+          <i class="step-line"></i>
+          <button class="step" type="button" data-step="3" title="查看保存结果"><i class="step-num">4</i><span>保存完成</span></button>
+        </div>
+      </div>
+
+      <section class="screen start-screen is-active" id="screen-start">
+        <div class="start-grid">
+          <div class="start-main">
+            <p class="start-eyebrow">SUBTITLE MATCH</p>
+            <h1>给视频，找一份<br>合适的字幕。</h1>
+            <p class="start-copy">选定一部视频，会读取文件名与媒体信息，整理片名、年份和季集；确认后再搜索字幕候选。</p>
+            <div class="start-actions">
+              <button class="btn btn-primary btn-lg" id="start-btn" type="button">选择视频 <span aria-hidden="true">→</span></button>
+              <span class="start-note">先从网盘里选一部视频</span>
+            </div>
+          </div>
+          <aside class="start-guide" aria-label="使用流程">
+            <p class="start-guide__title">接下来</p>
+            <ol>
+              <li class="is-current"><span class="start-guide__num">01</span><span>选择视频</span></li>
+              <li><span class="start-guide__num">02</span><span>核对片名</span></li>
+              <li><span class="start-guide__num">03</span><span>搜索并预览</span></li>
+              <li><span class="start-guide__num">04</span><span>保存到同目录</span></li>
+            </ol>
+          </aside>
+        </div>
+      </section>
+
+      <section class="screen" id="screen-inspecting" role="status" aria-live="polite">
+        <div class="inspect">
+          <div class="inspect-file">
+            <span class="file-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2.2"></rect><path d="m10 9.2 4.5 2.8-4.5 2.8z" fill="currentColor" stroke="none"></path></svg>
+            </span>
+            <div class="inspect-file__main">
+              <span class="inspect-file__name" id="inspecting-file-name"></span>
+              <span class="inspect-file__path" id="inspecting-file-path"></span>
+            </div>
+          </div>
+          <div class="inspect-meter" aria-hidden="true"><span></span></div>
+          <p class="inspect-title">正在读取视频信息</p>
+          <p class="inspect-note">识别片名，并读取时长、分辨率和编码…</p>
+        </div>
+      </section>
+
+      <section class="screen" id="screen-confirm">
+        <div class="chosen-file">
+          <span class="file-icon" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2.2"></rect><path d="m10 9.2 4.5 2.8-4.5 2.8z" fill="currentColor" stroke="none"></path></svg>
+          </span>
+          <div class="chosen-file-main">
+            <span class="chosen-file-name" id="confirm-file-name"></span>
+            <span class="chosen-file-path" id="confirm-file-path"></span>
+          </div>
+          <span class="file-kind" id="confirm-file-kind">MKV</span>
+        </div>
+
+        <div class="confirm-grid">
+          <section aria-labelledby="search-basis-label">
+            <div class="section-head" id="search-basis-label">
+              <span>搜索依据</span>
+              <span class="meta-pill" id="meta-source">来自文件名 · 可修改</span>
+            </div>
+            <label class="field" for="confirm-title">
+              <span class="field-label">片名</span>
+              <input class="text-input" id="confirm-title" type="text" autocomplete="off" placeholder="输入片子名称">
+            </label>
+            <div class="field-row">
+              <label class="field" for="confirm-year">
+                <span class="field-label">年份</span>
+                <input class="text-input" id="confirm-year" type="text" inputmode="numeric" autocomplete="off" placeholder="可留空">
+              </label>
+              <div class="tv-fields" id="tv-fields">
+                <label class="field" for="confirm-season">
+                  <span class="field-label">季（可选）</span>
+                  <input class="text-input" id="confirm-season" type="text" inputmode="numeric" autocomplete="off" placeholder="1">
+                </label>
+                <label class="field" for="confirm-episode">
+                  <span class="field-label">集（可选）</span>
+                  <input class="text-input" id="confirm-episode" type="text" inputmode="numeric" autocomplete="off" placeholder="1">
+                </label>
+              </div>
+            </div>
+            <p class="keyword-preview">搜索词：<b id="confirm-keyword"></b></p>
+          </section>
+
+          <section class="meta-panel" aria-labelledby="media-label">
+            <div class="section-head" id="media-label">
+              <span>媒体信息</span>
+            </div>
+            <dl class="meta-list">
+              <div class="meta-line"><dt>时长</dt><dd id="media-duration">—</dd></div>
+              <div class="meta-line"><dt>分辨率</dt><dd id="media-resolution">—</dd></div>
+              <div class="meta-line"><dt>码率</dt><dd id="media-bitrate">—</dd></div>
+              <div class="meta-line"><dt>视频编码</dt><dd id="media-codec">—</dd></div>
+            </dl>
+            <p class="meta-note" id="media-note" hidden></p>
+          </section>
+        </div>
+
+        <div class="search-options">
+          <div>
+            <div class="section-head"><span>字幕来源</span><small>可多选</small></div>
+            <div class="source-choices" role="group" aria-label="字幕来源">
+              <label class="source-choice">
+                <input type="checkbox" name="source" value="thunder" checked>
+                <span>迅雷字幕</span>
+              </label>
+              <label class="source-choice" title="需要填写 ASSRT Token；在 assrt.net 用户面板获取">
+                <input type="checkbox" name="source" value="assrt">
+                <span>ASSRT（需 Token）</span>
+              </label>
+            </div>
+            <div class="assrt-token" id="assrt-token-field" hidden>
+              <label for="assrt-token-input">ASSRT Token</label>
+              <input id="assrt-token-input" type="password" autocomplete="off" spellcheck="false" placeholder="在 assrt.net 用户面板获取 Token">
+              <span>仅保存在此浏览器</span>
+            </div>
+          </div>
+          <label class="field" for="language-select" style="margin:0">
+            <span class="section-head" style="margin-bottom:6px"><span>字幕语言</span></span>
+            <select class="select-input" id="language-select">
+              <option value="all">全部语言</option>
+              <option value="simp">简体中文</option>
+              <option value="trad">繁体中文</option>
+              <option value="bilingual">中英双语</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="confirm-foot">
+          <button class="btn btn-primary" id="search-btn" type="button">搜索字幕 <span aria-hidden="true">→</span></button>
+        </div>
+      </section>
+
+      <section class="screen" id="screen-searching">
+        <div class="searching">
+          <div class="searching-orb" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.8" cy="10.8" r="6.2"></circle><path d="m15.5 15.5 4.1 4.1"></path></svg>
+          </div>
+          <h2>正在查找字幕…</h2>
+          <p id="searching-query"></p>
+          <div class="searching-sources" id="searching-sources"></div>
+          <button class="link" id="search-cancel" type="button">取消搜索</button>
+        </div>
+      </section>
+
+      <section class="screen" id="screen-results">
+        <div class="query-summary" id="query-summary"></div>
+        <div class="source-statuses" id="source-statuses"></div>
+        <div class="result-layout">
+          <div class="candidate-list" id="result-list" aria-label="字幕候选" aria-live="polite"></div>
+          <aside class="result-detail" id="result-detail"></aside>
+        </div>
+      </section>
+
+      <section class="screen" id="screen-success">
+        <div class="success">
+          <div class="success-icon" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.3 4.2L19 6.8"></path></svg>
+          </div>
+          <h2>字幕已保存</h2>
+          <div class="saved-folder">
+            <div class="saved-folder-path" id="success-path"></div>
+            <div class="saved-file">
+              <span class="file-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2.2"></rect><path d="m10 9.2 4.5 2.8-4.5 2.8z" fill="currentColor" stroke="none"></path></svg></span>
+              <span class="saved-file-name" id="success-video-name"></span>
+            </div>
+            <div class="saved-file is-new">
+              <span class="file-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5h8l4 4v11H6z"></path><path d="M14 4.5v4h4M9 12h6M9 15.3h4"></path></svg></span>
+              <span class="saved-file-name" id="success-sub-name"></span>
+            </div>
+            <div class="success-meta" id="success-meta"></div>
+          </div>
+          <div class="success-actions">
+            <button class="btn btn-primary" id="again-btn" type="button">再找一部</button>
+            <button class="btn btn-secondary" id="done-btn" type="button">回到开始</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="./dist/app.js"></script>
+</body>
+</html>

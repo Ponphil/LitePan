@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>播放诊断</title>
+  </head>
+  <body>
+    <main id="app" class="pd-ui">
+      <div class="pd-body">
+        <p class="pd-desc">选择账号和文件，解析播放动作并检查上游可达性。</p>
+        <div class="pd-form">
+          <div class="pd-field">
+            <label for="file-picker">网盘账号与文件<span class="pd-required">*</span></label>
+            <button id="file-picker" class="pd-file" type="button">
+              <span id="file-label" class="pd-file__label">选择媒体文件</span>
+              <span id="file-action" class="pd-file__action">选择账号与文件</span>
+            </button>
+          </div>
+          <div class="pd-field">
+            <label for="user-agent">User-Agent</label>
+            <input id="user-agent" class="pd-input" type="text" placeholder="选择文件后显示默认 UA" autocomplete="off" spellcheck="false" />
+            <small class="pd-hint">选择文件后填入驱动或浏览器的默认 UA；修改后会用你的 UA 继续诊断。</small>
+          </div>
+        </div>
+        <p id="error" class="pd-error" role="alert" hidden></p>
+        <section id="result" class="pd-result" aria-live="polite" hidden>
+          <div class="pd-result__head">
+            <span class="pd-result__dot" aria-hidden="true"></span>
+            <strong id="result-title" class="pd-result__title"></strong>
+            <div id="result-stamp" class="pd-result__stamp" hidden>
+              <span id="result-stamp-main" class="pd-result__stamp-main"></span>
+              <span id="result-stamp-sub" class="pd-result__stamp-sub" hidden></span>
+            </div>
+          </div>
+          <dl id="result-items" class="pd-result__items" hidden></dl>
+          <ul id="result-notes" class="pd-result__notes" hidden></ul>
+        </section>
+      </div>
+      <footer class="pd-footer">
+        <button id="run-button" class="btn btn--primary btn--md" type="button">开始诊断</button>
+      </footer>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

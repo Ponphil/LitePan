@@ -1,0 +1,124 @@
+.meta-note.is-warning { color: var(--warning); }
+.picker-spinner {
+  display: inline-block;
+  width: 19px;
+  height: 19px;
+  margin-bottom: 6px;
+  border: 2px solid var(--brand-soft-2);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: spin .85s linear infinite;
+}
+.source-statuses[hidden] { display: none; }
+.source-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 0;
+  margin: -4px 0 12px;
+}
+.source-status {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.75;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.source-status strong { color: var(--text-regular); font-weight: 600; }
+.source-status.is-ok strong { color: var(--success); }
+.source-status.is-error { background: var(--danger-soft); color: var(--danger); }
+.source-status.is-warn { background: var(--warning-soft); color: var(--warning); }
+.source-status small { font-size: inherit; }
+
+.preview-loading {
+  display: grid;
+  place-items: center;
+  min-height: 95px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  text-align: center;
+}
+.preview-footnote { margin: 2px 0 0; color: var(--text-faint); font-size: 10.5px; }
+.success-meta { margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--border-soft); color: var(--text-muted); font-size: 11px; }
+
+/* 主题：页面在 iframe 中由宿主传递 theme 参数。 */
+:root[data-theme="dark"] {
+  --brand: #3b82f6;
+  --brand-strong: #60a5fa;
+  --brand-soft: #1a2942;
+  --brand-soft-2: #203756;
+  --brand-gradient: linear-gradient(135deg, #1e40af, #0f766e);
+  --surface: #181b20;
+  --surface-sunken: #15181c;
+  --surface-hover: #1d222a;
+  --bg: #101215;
+  --text: #e7eaf0;
+  --text-regular: #cbd2dc;
+  --text-muted: #9099a8;
+  --text-faint: #657185;
+  --border: #2b3038;
+  --border-soft: #23272e;
+  --success: #34d399;
+  --success-soft: #102e27;
+  --warning: #f6b64b;
+  --warning-soft: #35270e;
+  --danger: #f1948a;
+  --danger-soft: #3b2021;
+  --shadow-pop: 0 24px 70px rgba(0, 0, 0, .38), 0 3px 10px rgba(0, 0, 0, .2);
+  color-scheme: dark;
+}
+:root[data-theme="dark"] body {
+  background: radial-gradient(940px 400px at 50% -6%, #1b2029 0, rgba(27, 32, 41, .48) 35%, transparent 68%), linear-gradient(145deg, #101318, #11161d 64%, #0f1318);
+}
+:root[data-theme="dark"] .detail-warning { background: #322713; border-left-color: #957129; color: #e4bd75; }
+:root[data-theme="dark"] .candidate.is-selected { background: #1c2a40; }
+:root[data-theme="dark"] .candidate:hover { background: #1b2028; }
+:root[data-theme="dark"] .preview-box { background: #15191f; }
+:root[data-theme="dark"] .btn-primary { box-shadow: 0 5px 14px rgba(0, 0, 0, .25); }
+
+@media (max-width: 840px) {
+  .source-statuses { margin-top: -2px; }
+}
+@media (max-width: 580px) {
+}
+
+/* 普通插件弹窗（AppModal size=lg）内的页面：不再使用独立全屏壳和顶栏。 */
+/* iframe 根不承担滚动；高度上报前的单帧溢出也不能画出滚动条。 */
+html, body { height: auto; min-height: 0; overflow: hidden; overflow: clip; scrollbar-width: none; }
+html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; }
+body {
+  padding: 0 !important;
+  background: var(--surface) !important;
+  overflow-x: hidden;
+}
+.demo-wrap { max-width: none; margin: 0; }
+.window {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.flowbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 26px 26px 0;
+}
+.flowbar.is-hidden { display: none; }
+.flowbar .steps { padding: 0; margin: 0; }
+.screen { padding: 20px 26px 24px; }
+.screen.start-screen { padding-top: 14px; }
+.screen:not(.start-screen) { padding-top: 24px; }
+@media (max-width: 700px) {
+  .flowbar { align-items: flex-start; }
+  .flowbar .steps { flex-wrap: wrap; }
+}

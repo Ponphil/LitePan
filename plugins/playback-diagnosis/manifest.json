@@ -1,0 +1,49 @@
+{
+  "id": "playback-diagnosis",
+  "name": "播放诊断",
+  "author": "ponphil",
+  "version": "1.0",
+  "description": "解析文件播放动作，并在插件内执行只读 HEAD / Range 探测上游响应。",
+  "ui": "ui/index.html",
+  "ui_size": "md",
+  "api_version": 1,
+  "permissions": [
+    "playback.read"
+  ],
+  "executables": {
+    "darwin-arm64": "bin/darwin-arm64/playback-diagnosis",
+    "linux-amd64": "bin/linux-amd64/playback-diagnosis",
+    "linux-arm64": "bin/linux-arm64/playback-diagnosis",
+    "windows-amd64": "bin/windows-amd64/playback-diagnosis.exe"
+  },
+  "tools": [
+    {
+      "id": "playback-diagnosis",
+      "name": "播放诊断",
+      "description": "选择账号和文件，解析播放动作并检查上游可达性。",
+      "timeout_seconds": 45,
+      "inputs": [
+        {
+          "key": "account_id",
+          "label": "网盘账号",
+          "type": "account",
+          "required": true
+        },
+        {
+          "key": "file_id",
+          "label": "文件",
+          "type": "file",
+          "account_key": "account_id",
+          "file_filter": "media",
+          "required": true
+        },
+        {
+          "key": "user_agent",
+          "label": "User-Agent",
+          "type": "text",
+          "placeholder": "留空使用当前浏览器 UA"
+        }
+      ]
+    }
+  ]
+}

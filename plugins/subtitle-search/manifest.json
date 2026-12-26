@@ -1,0 +1,28 @@
+{
+  "id": "subtitle-search",
+  "name": "字幕查找",
+  "author": "ponphil",
+  "version": "1.0",
+  "description": "根据文件名和媒体信息，从迅雷字幕（默认）与 ASSRT（需 Token）查找字幕候选，确认后保存到视频同目录。",
+  "ui": "ui/index.html",
+  "ui_hide_title": true,
+  "api_version": 1,
+  "permissions": [
+    "accounts.read",
+    "files.read",
+    "files.stream",
+    "files.upload"
+  ],
+  "executables": {
+    "linux-amd64": "bin/linux-amd64/subtitle-search",
+    "linux-arm64": "bin/linux-arm64/subtitle-search"
+  },
+  "tools": [
+    {
+      "id": "ui",
+      "name": "打开工具",
+      "description": "打开字幕查找界面",
+      "timeout_seconds": 120
+    }
+  ]
+}

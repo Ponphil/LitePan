@@ -1,0 +1,16 @@
+html,
+body,
+#app {
+  height: auto;
+  min-height: 0;
+}
+
+html,
+body {
+  background: transparent;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+}

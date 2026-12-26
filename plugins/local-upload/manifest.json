@@ -1,0 +1,28 @@
+{
+  "id": "local-upload",
+  "name": "从服务器上传",
+  "author": "ponphil",
+  "version": "1.0",
+  "description": "从服务器映射目录选择文件或文件夹上传到网盘，并保留原文件夹结构，不影响从本机上传。",
+  "ui": "ui/index.html",
+  "ui_size": "md",
+  "api_version": 1,
+  "permissions": [
+    "local-upload.read",
+    "local-upload.write"
+  ],
+  "executables": {
+    "darwin-arm64": "bin/darwin-arm64/local-upload",
+    "linux-amd64": "bin/linux-amd64/local-upload",
+    "linux-arm64": "bin/linux-arm64/local-upload",
+    "windows-amd64": "bin/windows-amd64/local-upload.exe"
+  },
+  "tools": [
+    {
+      "id": "settings",
+      "name": "目录映射",
+      "description": "打开从服务器上传的目录映射设置",
+      "timeout_seconds": 30
+    }
+  ]
+}
