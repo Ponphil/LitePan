@@ -19,7 +19,6 @@ type FuseMount struct {
 	RootItemID string
 	RootPath   string
 	MountPoint string
-	ReadOnly   bool
 	AutoMount  bool
 	UID        uint32
 	GID        uint32

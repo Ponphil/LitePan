@@ -3,6 +3,7 @@ package singleflight
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -109,5 +110,56 @@ func TestDoCtxCanceledWaiterDoesNotCancelLeader(t *testing.T) {
 	})
 	if err != nil || value != 9 || calls.Load() != 2 {
 		t.Fatalf("前一轮结束后应可重新执行: value=%d calls=%d err=%v", value, calls.Load(), err)
+	}
+}
+
+func TestDoCtxPanicCleansUpAndUnblocksWaiters(t *testing.T) {
+	var g Group[int]
+	started := make(chan struct{})
+	release := make(chan struct{})
+	leaderPanic := make(chan any, 1)
+
+	go func() {
+		defer func() { leaderPanic <- recover() }()
+		_, _ = g.DoCtx(context.Background(), "panic-key", func(context.Context) (int, error) {
+			close(started)
+			<-release
+			panic("boom")
+		})
+	}()
+	<-started
+
+	follower := make(chan intResult, 1)
+	go func() {
+		value, err := g.DoCtx(context.Background(), "panic-key", func(context.Context) (int, error) {
+			return -1, nil
+		})
+		follower <- intResult{value: value, err: err}
+	}()
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+
+	select {
+	case got := <-leaderPanic:
+		if got != "boom" {
+			t.Fatalf("应保留原 panic，得到 %#v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("首调用 panic 未返回")
+	}
+	select {
+	case result := <-follower:
+		if result.err == nil || !strings.Contains(result.err.Error(), "panic") {
+			t.Fatalf("等待者应收到失败结果：%+v", result)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("等待者应在首调用 panic 后结束")
+	}
+
+	value, err := g.DoCtx(context.Background(), "panic-key", func(context.Context) (int, error) {
+		return 9, nil
+	})
+	if err != nil || value != 9 {
+		t.Fatalf("panic 清理后同 key 应能重新执行：value=%d err=%v", value, err)
 	}
 }

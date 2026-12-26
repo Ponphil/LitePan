@@ -10,15 +10,15 @@ import (
 
 type fuseMountRepo struct{ db *DB }
 
-const fuseMountCols = `id,name,account_id,root_item_id,root_path,mount_point,read_only,auto_mount,uid,gid,dir_mode,file_mode,enabled,state,last_error,sort_order,created_at,updated_at`
+const fuseMountCols = `id,name,account_id,root_item_id,root_path,mount_point,auto_mount,uid,gid,dir_mode,file_mode,enabled,state,last_error,sort_order,created_at,updated_at`
 
 func (r *fuseMountRepo) Create(ctx context.Context, m *domain.FuseMount) (int64, error) {
 	res, err := r.db.write.ExecContext(ctx,
 		`INSERT INTO fuse_mounts
-		  (name,account_id,root_item_id,root_path,mount_point,read_only,auto_mount,uid,gid,dir_mode,file_mode,enabled,state,last_error,sort_order)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		  (name,account_id,root_item_id,root_path,mount_point,auto_mount,uid,gid,dir_mode,file_mode,enabled,state,last_error,sort_order)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		m.Name, m.AccountID, m.RootItemID, m.RootPath, m.MountPoint,
-		boolToInt(m.ReadOnly), boolToInt(m.AutoMount), m.UID, m.GID, m.DirMode, m.FileMode,
+		boolToInt(m.AutoMount), m.UID, m.GID, m.DirMode, m.FileMode,
 		boolToInt(m.Enabled), m.State, m.LastError, m.SortOrder)
 	if err != nil {
 		return 0, wrapDB(err)
@@ -33,11 +33,11 @@ func (r *fuseMountRepo) Create(ctx context.Context, m *domain.FuseMount) (int64,
 func (r *fuseMountRepo) Update(ctx context.Context, m *domain.FuseMount) error {
 	_, err := r.db.write.ExecContext(ctx,
 		`UPDATE fuse_mounts SET
-		   name=?,account_id=?,root_item_id=?,root_path=?,mount_point=?,read_only=?,auto_mount=?,
+		   name=?,account_id=?,root_item_id=?,root_path=?,mount_point=?,auto_mount=?,
 		   uid=?,gid=?,dir_mode=?,file_mode=?,enabled=?,sort_order=?,updated_at=CURRENT_TIMESTAMP
 		 WHERE id=?`,
 		m.Name, m.AccountID, m.RootItemID, m.RootPath, m.MountPoint,
-		boolToInt(m.ReadOnly), boolToInt(m.AutoMount),
+		boolToInt(m.AutoMount),
 		m.UID, m.GID, m.DirMode, m.FileMode, boolToInt(m.Enabled), m.SortOrder, m.ID)
 	return wrapDB(err)
 }
@@ -92,17 +92,16 @@ func (r *fuseMountRepo) MountPointTaken(ctx context.Context, mountPoint string, 
 
 func scanFuseMount(row interface{ Scan(...any) error }) (*domain.FuseMount, error) {
 	var m domain.FuseMount
-	var readOnly, autoMount, enabled int
+	var autoMount, enabled int
 	var created, updated sql.NullString
 	err := row.Scan(
 		&m.ID, &m.Name, &m.AccountID, &m.RootItemID, &m.RootPath, &m.MountPoint,
-		&readOnly, &autoMount, &m.UID, &m.GID, &m.DirMode, &m.FileMode, &enabled,
+		&autoMount, &m.UID, &m.GID, &m.DirMode, &m.FileMode, &enabled,
 		&m.State, &m.LastError, &m.SortOrder, &created, &updated,
 	)
 	if err != nil {
 		return nil, wrapDB(err)
 	}
-	m.ReadOnly = readOnly != 0
 	m.AutoMount = autoMount != 0
 	m.Enabled = enabled != 0
 	m.CreatedAt = parseTS(created)

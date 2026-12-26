@@ -172,20 +172,15 @@ func TestShouldSuppressAPIErrorLog(t *testing.T) {
 	}
 }
 
-// fromFuseMountDTO 必须透传 ReadOnly/Enabled —— 曾经是 `|| true` 恒真，
-// 导致"只读/启用"永远无法保存 false。
-func TestFromFuseMountDTOPreservesFlags(t *testing.T) {
+// fromFuseMountDTO 必须透传 Enabled —— 曾经是 `|| true` 恒真。
+func TestFromFuseMountDTOPreservesEnabledFlag(t *testing.T) {
 	m, err := fromFuseMountDTO(fuseMountDTO{
 		Name:      "test",
 		AccountID: 7,
-		ReadOnly:  false,
 		Enabled:   false,
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if m.ReadOnly {
-		t.Fatal("ReadOnly=false 被改写为 true")
 	}
 	if m.Enabled {
 		t.Fatal("Enabled=false 被改写为 true")
@@ -195,11 +190,11 @@ func TestFromFuseMountDTOPreservesFlags(t *testing.T) {
 	}
 
 	// 真值也应保持
-	m2, err := fromFuseMountDTO(fuseMountDTO{Name: "test2", ReadOnly: true, Enabled: true})
+	m2, err := fromFuseMountDTO(fuseMountDTO{Name: "test2", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !m2.ReadOnly || !m2.Enabled {
+	if !m2.Enabled {
 		t.Fatalf("true 值被改写: %+v", m2)
 	}
 }

@@ -35,6 +35,7 @@ type OfflineDownloadTaskRecord struct {
 
 type OfflineDownloadTaskRepository interface {
 	Upsert(ctx context.Context, rec *OfflineDownloadTaskRecord) error
+	Update(ctx context.Context, rec *OfflineDownloadTaskRecord) (bool, error)
 	Delete(ctx context.Context, taskID string) error
 	DeleteByAccount(ctx context.Context, accountID int64) (int64, error)
 	List(ctx context.Context) ([]*OfflineDownloadTaskRecord, error)

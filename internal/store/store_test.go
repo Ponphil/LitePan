@@ -315,3 +315,40 @@ func TestConfigKV(t *testing.T) {
 		t.Fatalf("all mismatch: %+v", all)
 	}
 }
+
+func TestStrmTaskUpdateOnlyClearsInitialScanWhenSourceChanges(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	accountID, err := s.Accounts.Create(ctx, &domain.Account{Name: "源盘", DriverType: "mock", Config: "{}", IsActive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.StrmTasks.Create(ctx, &domain.StrmTask{Name: "任务", AccountID: accountID, ParentID: "root", Path: "/电影"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.StrmTasks.UpdateScan(ctx, id, domain.StrmScanPatch{Status: "active", InitialScanDone: true}); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := s.StrmTasks.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.InitialScanDone = false
+	stale.Name = "改名任务"
+	if err := s.StrmTasks.Update(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.StrmTasks.Get(ctx, id)
+	if err != nil || !got.InitialScanDone {
+		t.Fatalf("非换源更新不应把已完成的首扫改回 false：%+v err=%v", got, err)
+	}
+	stale.ParentID = "new-root"
+	if err := s.StrmTasks.Update(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.StrmTasks.Get(ctx, id)
+	if err != nil || got.InitialScanDone {
+		t.Fatalf("换源应清零首扫标记：%+v err=%v", got, err)
+	}
+}

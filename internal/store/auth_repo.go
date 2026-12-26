@@ -42,11 +42,19 @@ func (r *authStateRepo) Get(ctx context.Context, accountID int64) (*domain.AuthS
 }
 
 func (r *authStateRepo) Upsert(ctx context.Context, s *domain.AuthState) error {
+	return upsertAuthState(ctx, r.db.write, s)
+}
+
+type sqlExecer interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func upsertAuthState(ctx context.Context, exec sqlExecer, s *domain.AuthState) error {
 	status := s.Status
 	if status == "" {
 		status = domain.AuthActive
 	}
-	_, err := r.db.write.ExecContext(ctx,
+	_, err := exec.ExecContext(ctx,
 		`INSERT INTO account_auth_states
 		   (account_id,status,access_token,refresh_token,token_expires,cookie,cookie_expires,
 		    active_attempts,passive_attempts,denied_attempts,last_error,last_failure_kind,next_retry_at,last_refresh_at,last_notified_at)

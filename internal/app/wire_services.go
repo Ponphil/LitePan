@@ -122,14 +122,15 @@ func wireServices(cfg config.Config, logs *logx.Manager, st *storeBundle, core *
 	fuseSvc.Register(core.bus)
 	_ = fuseSvc.PrepareMountRoot()
 	lifecycle := &accountLifecycle{
-		fuse:      fuseSvc,
-		readCache: fuseReadCache,
-		strm:      coord,
-		strmSvc:   strmSvc,
-		retention: retentionCoord,
-		media:     mediaOrganizeSvc,
-		favorites: favoritesSvc,
-		offline:   offlineDownloadSvc,
+		fuse:         fuseSvc,
+		readCache:    fuseReadCache,
+		strm:         coord,
+		strmSvc:      strmSvc,
+		retention:    retentionCoord,
+		retentionSvc: retentionSvc,
+		media:        mediaOrganizeSvc,
+		favorites:    favoritesSvc,
+		offline:      offlineDownloadSvc,
 	}
 	accountSvc := account.NewService(account.Options{
 		Accounts:      st.store.Accounts,

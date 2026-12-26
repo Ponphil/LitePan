@@ -76,6 +76,24 @@ func (e *Executor) Run(ctx context.Context, accountID int64, fn func(driver.Driv
 	return err
 }
 
+// RunMaintenance 用于清理已停用账号的本地临时状态，不经过认证闸门和被动刷新。
+func (e *Executor) RunMaintenance(ctx context.Context, accountID int64, fn func(driver.Driver) error) error {
+	if e == nil {
+		return domain.Errorf(domain.CodeInternal, "驱动执行器未初始化")
+	}
+	provider, ok := e.drivers.(interface {
+		GetForMaintenance(context.Context, int64) (driver.Driver, error)
+	})
+	if !ok {
+		return e.Run(ctx, accountID, fn)
+	}
+	drv, err := provider.GetForMaintenance(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	return fn(drv)
+}
+
 // backoffRemaining 返回账号剩余退避时长；未退避时为 0。
 func (e *Executor) backoffRemaining(accountID int64) time.Duration {
 	if e == nil {

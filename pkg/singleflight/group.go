@@ -2,6 +2,7 @@ package singleflight
 
 import (
 	"context"
+	"fmt"
 	"sync"
 )
 
@@ -30,13 +31,23 @@ func (g *Group[T]) DoCtx(ctx context.Context, key string, fn func(context.Contex
 	g.m[key] = c
 	g.mu.Unlock()
 
+	defer func() {
+		if r := recover(); r != nil {
+			c.err = fmt.Errorf("singleflight: panic: %v", r)
+			g.finish(key, c)
+			panic(r)
+		}
+	}()
 	c.val, c.err = fn(ctx)
-	close(c.done)
+	g.finish(key, c)
+	return c.val, c.err
+}
 
+func (g *Group[T]) finish(key string, c *call[T]) {
+	close(c.done)
 	g.mu.Lock()
 	delete(g.m, key)
 	g.mu.Unlock()
-	return c.val, c.err
 }
 
 func waitCall[T any](ctx context.Context, c *call[T]) (T, error) {

@@ -45,6 +45,7 @@ const (
 )
 
 type DownloadInfo struct {
+	NoCache     bool // 动态来源必须在每次新请求时重新确认可用性。
 	URL         string
 	Headers     http.Header
 	Mode        DownloadMode

@@ -28,6 +28,14 @@ func (r *configRepo) Set(ctx context.Context, key, value string) error {
 	return wrapDB(err)
 }
 
+// SetMany 在一个事务里写入一批配置，任一项失败时不留下部分更新。
+func (r *configRepo) SetMany(ctx context.Context, values map[string]string) error {
+	if len(values) == 0 {
+		return nil
+	}
+	return r.db.ReplaceConfigs(ctx, nil, values)
+}
+
 func (r *configRepo) All(ctx context.Context) (map[string]string, error) {
 	rows, err := r.db.read.QueryContext(ctx, `SELECT key,value FROM configs`)
 	if err != nil {

@@ -84,15 +84,17 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	if err := prepareDataDirs(cfg); err != nil {
 		return nil, err
 	}
-	if status, restoreErr := backuprestore.ApplyPending(ctx, backuprestore.ApplyOptions{
+	restoreStatus, restoreErr := backuprestore.ApplyPending(ctx, backuprestore.ApplyOptions{
 		DataDir: cfg.DataDir,
 		DBPath:  cfg.DBPath,
 		Log:     logs.For(logx.ModuleSystem),
-	}); restoreErr != nil {
+	})
+	if restoreErr != nil {
 		return nil, fmt.Errorf("apply pending restore: %w", restoreErr)
-	} else if status.State == backuprestore.StateRestoreSuccess || status.State == backuprestore.StateRestoreRollback {
-		log.Info("备份恢复启动阶段已完成", "state", status.State, "backup_id", status.BackupID)
+	} else if restoreStatus.State == backuprestore.StateRestoreSuccess || restoreStatus.State == backuprestore.StateRestoreRollback {
+		log.Info("备份恢复启动阶段已完成", "state", restoreStatus.State, "backup_id", restoreStatus.BackupID)
 	}
+	discardCacheSnapshot := restoreStatus.State == backuprestore.StateRestoreSuccess && restoreStatus.Scope == backuprestore.ScopeFull
 
 	stBundle, err := openStore(ctx, cfg, logs)
 	if err != nil {
@@ -104,7 +106,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		}
 	}()
 
-	core, err := wireCore(ctx, cfg, logs, stBundle)
+	core, err := wireCore(ctx, cfg, logs, stBundle, discardCacheSnapshot)
 	if err != nil {
 		return nil, err
 	}

@@ -55,6 +55,33 @@ ON CONFLICT(task_id) DO UPDATE SET
 	return wrapDB(err)
 }
 
+// Update 仅更新已存在的任务，返回是否仍存在，避免并发删除后的进度写回重新插入。
+func (r *offlineDownloadTaskRepo) Update(ctx context.Context, rec *domain.OfflineDownloadTaskRecord) (bool, error) {
+	if rec == nil || rec.TaskID == "" {
+		return false, domain.Errorf(domain.CodeValidation, "无效离线下载任务")
+	}
+	result, err := r.db.write.ExecContext(ctx, `
+UPDATE offline_download_tasks SET
+    account_id=?, account_name=?, driver_type=?, provider_kind=?, executor_type=?, source_kind=?, source=?, name=?,
+    provider_task_id=?, info_hash=?, target_parent_id=?, target_display_path=?, status=?,
+    phase=?, progress=?, size=?, downloaded_bytes=?, speed_bytes=?, local_temp_path=?, magnet_diagnostics_json=?,
+    file_id=?, message=?, error=?, remote_delete=?, created_at=?, updated_at=?
+WHERE task_id=?`,
+		rec.AccountID, rec.AccountName, rec.DriverType, rec.ProviderKind, rec.ExecutorType, rec.SourceKind, rec.Source, rec.Name,
+		rec.ProviderTaskID, rec.InfoHash, rec.TargetParentID, rec.TargetDisplayPath, rec.Status,
+		rec.Phase, rec.Progress, rec.Size, rec.DownloadedBytes, rec.SpeedBytes, rec.LocalTempPath, rec.MagnetDiagnosticsJSON,
+		rec.FileID, rec.Message, rec.Error, rec.RemoteDelete, rec.CreatedAt, rec.UpdatedAt, rec.TaskID,
+	)
+	if err != nil {
+		return false, wrapDB(err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, wrapDB(err)
+	}
+	return affected > 0, nil
+}
+
 func (r *offlineDownloadTaskRepo) Delete(ctx context.Context, taskID string) error {
 	_, err := r.db.write.ExecContext(ctx, `DELETE FROM offline_download_tasks WHERE task_id=?`, taskID)
 	return wrapDB(err)

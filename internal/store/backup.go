@@ -135,7 +135,7 @@ func (db *DB) BackupCounts(ctx context.Context) (BackupCounts, error) {
 	return result, nil
 }
 
-// ReplaceConfigs 在 staging 数据库内原子替换指定配置键。
+// ReplaceConfigs 在恢复目标数据库内原子替换指定配置键。
 // remove 先删除，values 再写入；两者均由备份恢复层控制范围。
 func (db *DB) ReplaceConfigs(ctx context.Context, remove []string, values map[string]string) error {
 	tx, err := db.write.BeginTx(ctx, nil)

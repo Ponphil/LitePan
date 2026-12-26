@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"litepan/internal/aiorganize"
@@ -159,7 +160,7 @@ func (a executorAdapter) Apply(
 	}
 	ex := executor.New(ctx, a.files, plan, accountID, overwrite, logFn, stopFn)
 	_, err := ex.Apply()
-	if err != nil && strings.Contains(err.Error(), "stopped") {
+	if errors.Is(err, executor.ErrStopped) {
 		return mediaorganize.ErrTaskAborted
 	}
 	return err
