@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"strings"
 	"syscall"
 	"time"
@@ -36,15 +37,19 @@ var (
 	_ fs.NodeRenamer   = (*cloudDir)(nil)
 )
 
+func (d *cloudDir) id() string {
+	return d.b.snapshot(&d.item).ID
+}
+
 func (d *cloudDir) Getattr(_ context.Context, _ fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
-	fillDirAttr(&out.Attr, d.b, d.item)
+	fillDirAttr(&out.Attr, d.b, d.b.snapshot(&d.item))
 	return 0
 }
 
 func (d *cloudDir) Opendir(_ context.Context) syscall.Errno { return 0 }
 
 func (d *cloudDir) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
-	items, err := d.b.deps.Files.List(ctx, d.b.accountID(), d.item.ID, false)
+	items, err := d.b.deps.Files.List(ctx, d.b.accountID(), d.id(), false)
 	if err != nil {
 		return nil, errnoFor(err)
 	}
@@ -67,7 +72,7 @@ func (d *cloudDir) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 		if _, ok := seen[name]; ok {
 			continue
 		}
-		if _, ok := ch.Operations().(*stagingFile); ok {
+		if _, ok := ch.Operations().(*stagingFile); ok && !d.retireStaging(ctx, name, ch) {
 			entries = append(entries, fuse.DirEntry{
 				Name: name,
 				Mode: fuse.S_IFREG,
@@ -82,19 +87,18 @@ func (d *cloudDir) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 func (d *cloudDir) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	// 先查本会话内存节点：刚创建、尚未在网盘列表可见的 staging 文件与新建目录优先命中。
 	if ch := d.GetChild(name); ch != nil {
-		switch n := ch.Operations().(type) {
-		case *stagingFile:
-			var a fuse.AttrOut
-			if errno := n.Getattr(ctx, nil, &a); errno != 0 {
-				return nil, errno
+		if n, ok := ch.Operations().(*stagingFile); ok {
+			if !d.retireStaging(ctx, name, ch) {
+				var a fuse.AttrOut
+				if errno := n.Getattr(ctx, nil, &a); errno != 0 {
+					return nil, errno
+				}
+				out.Attr = a.Attr
+				return ch, 0
 			}
-			out.Attr = a.Attr
-			return ch, 0
-		case *cloudDir:
-			fillEntryAttr(out, d.b, n.item)
-			return ch, 0
-		case *cloudFile:
-			fillEntryAttr(out, d.b, n.item)
+		}
+		if item := remoteItem(ch); item != nil {
+			fillEntryAttr(out, d.b, d.b.snapshot(item))
 			return ch, 0
 		}
 	}
@@ -108,6 +112,17 @@ func (d *cloudDir) Lookup(ctx context.Context, name string, out *fuse.EntryOut) 
 	}
 	fillEntryAttr(out, d.b, item)
 	return child, 0
+}
+
+// remoteItem 返回驻留节点的元数据地址，访问其内容须持有挂载的 itemMu。
+func remoteItem(ch *fs.Inode) *domain.FileItem {
+	switch n := ch.Operations().(type) {
+	case *cloudDir:
+		return &n.item
+	case *cloudFile:
+		return &n.item
+	}
+	return nil
 }
 
 func (d *cloudDir) newChild(ctx context.Context, item domain.FileItem) *fs.Inode {
@@ -129,7 +144,7 @@ func (d *cloudDir) Mkdir(ctx context.Context, name string, _ uint32, out *fuse.E
 	if errno != 0 {
 		return nil, errno
 	}
-	item, err := d.b.deps.Files.CreateFolder(ctx, d.b.accountID(), d.item.ID, name)
+	item, err := d.b.deps.Files.CreateFolder(ctx, d.b.accountID(), d.id(), name)
 	if err != nil {
 		return nil, errnoFor(err)
 	}
@@ -151,7 +166,9 @@ func (d *cloudDir) Unlink(ctx context.Context, name string) syscall.Errno {
 	}
 	if ch := d.GetChild(name); ch != nil {
 		if st, ok := ch.Operations().(*stagingFile); ok {
-			return d.unlinkStaging(st)
+			if !d.retireStaging(ctx, name, ch) {
+				return d.unlinkStaging(st)
+			}
 		}
 	}
 	item, errno := d.lookupChildItem(ctx, name)
@@ -161,7 +178,7 @@ func (d *cloudDir) Unlink(ctx context.Context, name string) syscall.Errno {
 	if item.IsDir {
 		return syscall.EISDIR
 	}
-	if err := d.b.deps.Files.DeleteFiles(ctx, d.b.accountID(), []string{item.ID}, d.item.ID); err != nil {
+	if err := d.b.deps.Files.DeleteFiles(ctx, d.b.accountID(), []string{item.ID}, d.id()); err != nil {
 		return errnoFor(err)
 	}
 	return 0
@@ -174,10 +191,17 @@ func (d *cloudDir) Rmdir(ctx context.Context, name string) syscall.Errno {
 	}
 	if ch := d.GetChild(name); ch != nil {
 		if dir, ok := ch.Operations().(*cloudDir); ok {
-			if err := d.b.deps.Files.DeleteFiles(ctx, d.b.accountID(), []string{dir.item.ID}, d.item.ID); err != nil {
-				return errnoFor(err)
+			for _, child := range ch.Children() {
+				if st, ok := child.Operations().(*stagingFile); ok {
+					st.mu.RLock()
+					pending := st.taskID == ""
+					st.mu.RUnlock()
+					if pending {
+						return syscall.ENOTEMPTY
+					}
+				}
 			}
-			return 0
+			return d.deleteEmptyDir(ctx, dir.id())
 		}
 	}
 	item, errno := d.lookupChildItem(ctx, name)
@@ -187,7 +211,18 @@ func (d *cloudDir) Rmdir(ctx context.Context, name string) syscall.Errno {
 	if !item.IsDir {
 		return syscall.ENOTDIR
 	}
-	if err := d.b.deps.Files.DeleteFiles(ctx, d.b.accountID(), []string{item.ID}, d.item.ID); err != nil {
+	return d.deleteEmptyDir(ctx, item.ID)
+}
+
+func (d *cloudDir) deleteEmptyDir(ctx context.Context, dirID string) syscall.Errno {
+	items, err := d.b.deps.Files.List(ctx, d.b.accountID(), dirID, true)
+	if err != nil {
+		return errnoFor(err)
+	}
+	if len(items) > 0 {
+		return syscall.ENOTEMPTY
+	}
+	if err := d.b.deps.Files.DeleteFiles(ctx, d.b.accountID(), []string{dirID}, d.id()); err != nil {
 		return errnoFor(err)
 	}
 	return 0
@@ -223,108 +258,123 @@ func (d *cloudDir) Rename(ctx context.Context, name string, newParent fs.InodeEm
 	}
 	// 源优先取本会话内存节点：刚创建、尚未在网盘列表可见的 staging 文件与新建目录。
 	if src := d.GetChild(name); src != nil {
-		switch n := src.Operations().(type) {
-		case *stagingFile:
-			return d.renameStaging(ctx, n, targetDir, newName)
-		case *cloudDir:
-			return d.renameRemote(ctx, n.item, targetDir, newName)
-		case *cloudFile:
-			return d.renameRemote(ctx, n.item, targetDir, newName)
+		if st, ok := src.Operations().(*stagingFile); ok {
+			if !d.retireStaging(ctx, name, src) {
+				return d.renameStaging(ctx, st, targetDir, newName)
+			}
+			src = d.GetChild(name)
+		}
+		if src != nil {
+			if cached := remoteItem(src); cached != nil {
+				old := d.b.snapshot(cached)
+				updated, errno := d.renameRemote(ctx, old, targetDir, newName)
+				if errno != 0 {
+					return errno
+				}
+				d.b.itemMu.Lock()
+				// 仅更新位置，保留 Open 并发补齐的文件大小。
+				cached.ID, cached.Name = updated.ID, updated.Name
+				if old.IsDir && old.IDKind == domain.IDPath && old.ID != updated.ID {
+					rebaseChildren(src, old.ID, updated.ID, path.Join(targetDir.targetDisplayPath(), newName))
+				}
+				d.b.itemMu.Unlock()
+				return 0
+			}
 		}
 	}
 	item, errno := d.lookupChildItem(ctx, name)
 	if errno != 0 {
 		return errno
 	}
-	return d.renameRemote(ctx, item, targetDir, newName)
+	_, errno = d.renameRemote(ctx, item, targetDir, newName)
+	return errno
 }
 
-// renameStaging 处理本会话内刚创建、尚未在网盘列表可见的 staging 文件改名：
-// 更新节点名，并联动修改未开始的上传任务目标名与目标目录。
+// go-fuse 会迁移目录节点，但已查找的后代仍保留旧路径。调用方持有 itemMu。
+func rebaseChildren(dir *fs.Inode, oldID, newID, displayPath string) {
+	for name, ch := range dir.Children() {
+		if st, ok := ch.Operations().(*stagingFile); ok {
+			st.mu.Lock()
+			st.parentID, st.displayPath = newID, displayPath
+			st.mu.Unlock()
+			continue
+		}
+		item := remoteItem(ch)
+		if item == nil || item.IDKind != domain.IDPath {
+			continue
+		}
+		suffix, ok := strings.CutPrefix(item.ID, strings.TrimSuffix(oldID, "/")+"/")
+		if !ok {
+			continue
+		}
+		prev := item.ID
+		item.ID = strings.TrimSuffix(newID, "/") + "/" + suffix
+		if item.IsDir {
+			rebaseChildren(ch, prev, item.ID, path.Join(displayPath, name))
+		}
+	}
+}
+
+// renameStaging 处理暂存文件改名，并同步未开始的上传任务。
 func (d *cloudDir) renameStaging(ctx context.Context, st *stagingFile, targetDir *cloudDir, newName string) syscall.Errno {
-	st.mu.Lock()
-	oldName := st.name
-	taskID := st.taskID
-	st.mu.Unlock()
-	if targetDir.item.ID == d.item.ID && oldName == newName {
-		return 0
+	newTarget, newDisplay := "", ""
+	if targetID := targetDir.id(); targetID != d.id() {
+		newTarget, newDisplay = targetID, targetDir.targetDisplayPath()
+	}
+	st.mu.RLock()
+	oldName, taskID, uploads := st.name, st.taskID, st.uploads
+	st.mu.RUnlock()
+	if taskID != "" && uploads != nil && (newTarget != "" || oldName != newName) {
+		renamed, err := uploads.RenameTask(ctx, taskID, newName, newTarget, newDisplay)
+		if err != nil {
+			return errnoFor(err)
+		}
+		// 任务已清理或正在上传，不能只改临时节点名。
+		if !renamed {
+			return syscall.EBUSY
+		}
 	}
 	st.mu.Lock()
 	st.name = newName
-	if targetDir.item.ID != d.item.ID {
-		st.parentID = targetDir.item.ID
-		st.displayPath = targetDir.targetDisplayPath()
+	if newTarget != "" {
+		st.parentID, st.displayPath = newTarget, newDisplay
 	}
 	st.mu.Unlock()
-
-	if taskID != "" && st.uploads != nil {
-		newTarget := ""
-		newDisplay := ""
-		if targetDir.item.ID != d.item.ID {
-			newTarget = targetDir.item.ID
-			newDisplay = targetDir.targetDisplayPath()
-		}
-		if _, err := st.uploads.RenameTask(ctx, taskID, newName, newTarget, newDisplay); err != nil && d.b.deps.Log != nil {
-			d.b.deps.Log.Warn("FUSE staging rename 更新上传任务失败",
-				"task_id", taskID,
-				"old_name", oldName,
-				"new_name", newName,
-				"err", err,
-			)
-		}
-	}
 	return 0
 }
 
 // renameRemote 对网盘上已存在的文件或目录执行移动与改名。
-func (d *cloudDir) renameRemote(ctx context.Context, item domain.FileItem, targetDir *cloudDir, newName string) syscall.Errno {
-	if targetDir.item.ID == d.item.ID && item.Name == newName {
-		return 0
+func (d *cloudDir) renameRemote(ctx context.Context, item domain.FileItem, targetDir *cloudDir, newName string) (domain.FileItem, syscall.Errno) {
+	sourceID, targetID := d.id(), targetDir.id()
+	if targetID == sourceID && item.Name == newName {
+		return item, 0
 	}
-	if item.IsDir && targetDir.item.ID == item.ID {
-		return syscall.EINVAL
+	if item.IsDir && targetID == item.ID {
+		return item, syscall.EINVAL
 	}
-	if targetDir.item.ID != d.item.ID {
-		if err := d.b.deps.Files.MoveFiles(ctx, d.b.accountID(), []string{item.ID}, targetDir.item.ID, d.item.ID); err != nil {
-			return errnoFor(err)
-		}
-		if newName != item.Name {
-			if err := d.b.deps.Files.RenameFile(ctx, d.b.accountID(), item.ID, newName, targetDir.item.ID); err != nil {
-				if rollbackErr := d.b.deps.Files.MoveFiles(ctx, d.b.accountID(), []string{item.ID}, d.item.ID, targetDir.item.ID); rollbackErr != nil && d.b.deps.Log != nil {
-					d.b.deps.Log.Error("FUSE move+rename 回滚失败",
-						"account_id", d.b.accountID(),
-						"file_id", item.ID,
-						"source_parent_id", d.item.ID,
-						"target_parent_id", targetDir.item.ID,
-						"target_name", newName,
-						"rename_err", err,
-						"rollback_err", rollbackErr,
-					)
-				}
-				return errnoFor(err)
-			}
-		}
-		return 0
+	updated, err := d.b.deps.Files.MoveAndRenameFile(ctx, d.b.accountID(), item, sourceID, targetID, newName, false)
+	if err != nil {
+		return item, errnoFor(err)
 	}
-	if err := d.b.deps.Files.RenameFile(ctx, d.b.accountID(), item.ID, newName, d.item.ID); err != nil {
-		return errnoFor(err)
-	}
-	return 0
+	return updated, 0
 }
 
 // unlinkStaging 删除本会话内刚创建、尚未在网盘列表可见的 staging 文件：
 // 取消对应的上传任务并清理本地临时文件。
 func (d *cloudDir) unlinkStaging(st *stagingFile) syscall.Errno {
 	st.mu.Lock()
-	taskID := st.taskID
+	taskID, uploads := st.taskID, st.uploads
 	tempPath := st.tempPath
 	st.mu.Unlock()
-	if taskID != "" && st.uploads != nil {
-		if _, err := st.uploads.Delete(context.Background(), taskID, false); err != nil && d.b.deps.Log != nil {
-			d.b.deps.Log.Warn("FUSE staging unlink 取消上传任务失败",
-				"task_id", taskID,
-				"err", err,
-			)
+	if taskID != "" && uploads != nil {
+		if _, err := uploads.Delete(context.Background(), taskID, false); err != nil {
+			if d.b.deps.Log != nil {
+				d.b.deps.Log.Warn("FUSE staging unlink 取消上传任务失败",
+					"task_id", taskID,
+					"err", err,
+				)
+			}
+			return errnoFor(err)
 		}
 	}
 	if tempPath != "" {
@@ -345,7 +395,7 @@ func (d *cloudDir) lookupChildItem(ctx context.Context, name string) (domain.Fil
 }
 
 func (d *cloudDir) lookupChildItemIfExists(ctx context.Context, name string) (domain.FileItem, bool, syscall.Errno) {
-	items, err := d.b.deps.Files.List(ctx, d.b.accountID(), d.item.ID, false)
+	items, err := d.b.deps.Files.List(ctx, d.b.accountID(), d.id(), false)
 	if err != nil {
 		return domain.FileItem{}, false, errnoFor(err)
 	}
@@ -358,8 +408,7 @@ func (d *cloudDir) lookupChildItemIfExists(ctx context.Context, name string) (do
 }
 
 func normalizeChildName(name string) (string, syscall.Errno) {
-	name = strings.TrimSpace(name)
-	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
+	if strings.TrimSpace(name) == "" || name == "." || name == ".." || strings.Contains(name, "/") {
 		return "", syscall.EINVAL
 	}
 	return name, 0
@@ -379,7 +428,7 @@ var (
 )
 
 func (f *cloudFile) Getattr(_ context.Context, _ fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
-	fillFileAttr(&out.Attr, f.b, f.item)
+	fillFileAttr(&out.Attr, f.b, f.b.snapshot(&f.item))
 	return 0
 }
 
@@ -390,12 +439,14 @@ func (f *cloudFile) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint
 	if f.b.deps.Playback == nil {
 		return nil, 0, syscall.EIO
 	}
-	reader, err := f.b.deps.Playback.OpenRemoteReader(ctx, f.b.accountID(), f.item.ID, "")
+	reader, err := f.b.deps.Playback.OpenRemoteReader(ctx, f.b.accountID(), f.b.snapshot(&f.item).ID, "")
 	if err != nil {
 		return nil, 0, errnoFor(err)
 	}
-	if reader.Size() > 0 {
-		f.item.Size = reader.Size()
+	if size := reader.Size(); size > 0 {
+		f.b.itemMu.Lock()
+		f.item.Size = size
+		f.b.itemMu.Unlock()
 	}
 	return &remoteHandle{reader: reader}, 0, 0
 }
@@ -408,7 +459,7 @@ func (f *cloudFile) Read(ctx context.Context, fh fs.FileHandle, dest []byte, off
 	var n int
 	var err error
 	if rc := f.b.deps.ReadCache; rc != nil && rc.Enabled(ctx) {
-		n, err = rc.ReadAt(ctx, f.b.accountID(), f.item.ID, dest, off, h.reader.ReadAt)
+		n, err = rc.ReadAt(ctx, f.b.accountID(), f.b.snapshot(&f.item).ID, dest, off, h.reader.ReadAt)
 	} else {
 		n, err = h.reader.ReadAt(dest, off)
 	}

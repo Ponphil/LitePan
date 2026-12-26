@@ -12,19 +12,19 @@ import (
 )
 
 func (s *Service) originalLinkHolder(accountID int64, fileID string, res Resolved) *linkHolder {
-	return &linkHolder{
-		svc:         s,
-		link:        res.Link,
-		accountID:   accountID,
-		fileID:      fileID,
-		refreshLeft: transferRefreshes,
-	}
+	lh := newLinkHolder(s, res.Link, accountID, fileID, "")
+	lh.refreshLeft = transferRefreshes
+	return lh
 }
 
 // CopyOriginalFull 下载完整源文件并返回写入的字节数。
 func (s *Service) CopyOriginalFull(ctx context.Context, w io.Writer, accountID int64, fileID string, res Resolved) (int64, error) {
-	if s == nil || w == nil || accountID <= 0 || fileID == "" || res.Link.URL == "" {
+	localPath := res.Link.LocalPath
+	if s == nil || w == nil || accountID <= 0 || fileID == "" || (res.Link.URL == "" && strings.TrimSpace(localPath) == "") {
 		return 0, domain.Errorf(domain.CodeValidation, "源文件下载参数无效")
+	}
+	if strings.TrimSpace(localPath) != "" {
+		return copyLocalOriginalFull(ctx, w, localPath)
 	}
 	lh := s.originalLinkHolder(accountID, fileID, res)
 	link := lh.snapshot()

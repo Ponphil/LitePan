@@ -30,8 +30,12 @@ func (s *Server) serveMove(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		return
 	}
+	if _, err := s.fs.Stat(ctx, src); err != nil {
+		writeMoveErr(w, err)
+		return
+	}
 
-	overwrite := r.Header.Get("Overwrite") == "T"
+	overwrite := r.Header.Get("Overwrite") != "F"
 	created := false
 	if _, err := s.fs.Stat(ctx, dst); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -39,18 +43,15 @@ func (s *Server) serveMove(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		created = true
-	} else if overwrite {
-		if err := s.fs.RemoveAll(ctx, dst); err != nil {
-			s.log.Warn("WebDAV 移动覆盖时删除目标失败", "dst", dst, "err", err)
-			writeMoveErr(w, err)
+	} else {
+		if !overwrite {
+			http.Error(w, "File already exists", http.StatusPreconditionFailed)
 			return
 		}
-	} else {
-		http.Error(w, "File already exists", http.StatusPreconditionFailed)
-		return
+		// 不先删目标：驱动能原子覆盖就由它完成，否则保留目标并返回失败。
 	}
 
-	if err := s.fs.Rename(ctx, src, dst); err != nil {
+	if err := s.fs.rename(ctx, src, dst, overwrite && !created); err != nil {
 		s.log.Warn("WebDAV 移动失败", "src", src, "dst", dst, "err", err)
 		writeMoveErr(w, err)
 		return
@@ -87,7 +88,11 @@ func writeMoveErr(w http.ResponseWriter, err error) {
 		return
 	}
 	if ae, ok := domain.AsAppError(err); ok {
-		http.Error(w, ae.Message, ae.HTTPStatus())
+		message := ae.Message
+		if ae.Err != nil && !strings.Contains(message, ae.Err.Error()) {
+			message += "：" + ae.Err.Error()
+		}
+		http.Error(w, message, ae.HTTPStatus())
 		return
 	}
 	if os.IsNotExist(err) {

@@ -82,7 +82,7 @@ export function useBandVisible(pageKey: string | { value: string }) {
 
   const hidden = computed<boolean>({
     get: () => {
-      // 小屏信息栏固定显示收起态，不再允许隐藏；桌面端仍保留隐藏偏好。
+      // 小屏信息栏固定显示，不再允许隐藏；桌面端仍保留隐藏偏好。
       if (isMobile.value) return false;
       return loaded.value ? Boolean(serverValue.value[pageOf()]) : readCache(pageOf());
     },

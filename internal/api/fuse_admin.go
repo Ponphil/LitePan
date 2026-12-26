@@ -17,7 +17,6 @@ type fuseMountDTO struct {
 	RootItemID  string `json:"root_item_id"`
 	RootPath    string `json:"root_path"`
 	MountPoint  string `json:"mount_point"`
-	ReadOnly    bool   `json:"read_only"`
 	AutoMount   bool   `json:"auto_mount"`
 	UID         uint32 `json:"uid"`
 	GID         uint32 `json:"gid"`
@@ -202,7 +201,6 @@ func toFuseMountDTO(m *domain.FuseMount, accountName string) fuseMountDTO {
 		RootItemID:  m.RootItemID,
 		RootPath:    m.RootPath,
 		MountPoint:  m.MountPoint,
-		ReadOnly:    m.ReadOnly,
 		AutoMount:   m.AutoMount,
 		UID:         m.UID,
 		GID:         m.GID,
@@ -231,10 +229,9 @@ func fromFuseMountDTO(in fuseMountDTO) (*domain.FuseMount, error) {
 	return &domain.FuseMount{
 		Name:       strings.TrimSpace(in.Name),
 		AccountID:  in.AccountID,
-		RootItemID: strings.TrimSpace(in.RootItemID),
+		RootItemID: in.RootItemID,
 		RootPath:   strings.TrimSpace(in.RootPath),
 		MountPoint: mp,
-		ReadOnly:   in.ReadOnly,
 		AutoMount:  in.AutoMount,
 		UID:        in.UID,
 		GID:        in.GID,

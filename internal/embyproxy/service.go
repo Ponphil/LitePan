@@ -81,33 +81,36 @@ type Options struct {
 }
 
 type Config struct {
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	EmbyURL           string `json:"emby_url"`
-	APIKey            string `json:"api_key"`
-	Port              string `json:"proxy_port"`
-	DirectSTRMClients string `json:"direct_strm_clients"`
-	ProxyURL          string `json:"proxy_url"`
-	Running           bool   `json:"running"`
-	LastError         string `json:"last_error,omitempty"`
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	EmbyURL              string `json:"emby_url"`
+	APIKey               string `json:"api_key"`
+	Port                 string `json:"proxy_port"`
+	DirectSTRMClients    string `json:"direct_strm_clients"`
+	AllowConnectExchange bool   `json:"allow_connect_exchange"`
+	ProxyURL             string `json:"proxy_url"`
+	Running              bool   `json:"running"`
+	LastError            string `json:"last_error,omitempty"`
 }
 
 type storedConfig struct {
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	EmbyURL           string `json:"emby_url"`
-	APIKey            string `json:"api_key"`
-	Port              string `json:"proxy_port"`
-	DirectSTRMClients string `json:"direct_strm_clients,omitempty"`
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	EmbyURL              string `json:"emby_url"`
+	APIKey               string `json:"api_key"`
+	Port                 string `json:"proxy_port"`
+	DirectSTRMClients    string `json:"direct_strm_clients,omitempty"`
+	AllowConnectExchange bool   `json:"allow_connect_exchange,omitempty"`
 }
 
 type UpdateRequest struct {
-	ID                string                   `json:"id"`
-	Name              string                   `json:"name"`
-	EmbyURL           string                   `json:"emby_url"`
-	APIKey            string                   `json:"api_key"`
-	Port              jsonvalue.FlexibleString `json:"proxy_port"`
-	DirectSTRMClients string                   `json:"direct_strm_clients"`
+	ID                   string                   `json:"id"`
+	Name                 string                   `json:"name"`
+	EmbyURL              string                   `json:"emby_url"`
+	APIKey               string                   `json:"api_key"`
+	Port                 jsonvalue.FlexibleString `json:"proxy_port"`
+	DirectSTRMClients    string                   `json:"direct_strm_clients"`
+	AllowConnectExchange bool                     `json:"allow_connect_exchange"`
 }
 
 type State struct {
@@ -259,7 +262,7 @@ func storedConfigs(configs []Config) []storedConfig {
 	for _, cfg := range configs {
 		out = append(out, storedConfig{
 			ID: cfg.ID, Name: cfg.Name, EmbyURL: cfg.EmbyURL, APIKey: cfg.APIKey, Port: cfg.Port,
-			DirectSTRMClients: cfg.DirectSTRMClients,
+			DirectSTRMClients: cfg.DirectSTRMClients, AllowConnectExchange: cfg.AllowConnectExchange,
 		})
 	}
 	return out
@@ -553,7 +556,7 @@ func ConfigFromUpdate(in UpdateRequest) (Config, error) {
 	if len([]rune(name)) > 40 {
 		return Config{}, domain.Errorf(domain.CodeValidation, "Emby/Jellyfin 配置名称不能超过 40 个字符")
 	}
-	embyURL, err := normalizeEmbyURL(in.EmbyURL, false)
+	embyURL, err := normalizeEmbyURL(in.EmbyURL)
 	if err != nil {
 		return Config{}, err
 	}
@@ -562,12 +565,13 @@ func ConfigFromUpdate(in UpdateRequest) (Config, error) {
 		return Config{}, err
 	}
 	return Config{
-		ID:                strings.TrimSpace(in.ID),
-		Name:              name,
-		EmbyURL:           embyURL,
-		APIKey:            strings.TrimSpace(in.APIKey),
-		Port:              port,
-		DirectSTRMClients: proxybase.NormalizeClientKeywords(in.DirectSTRMClients),
+		ID:                   strings.TrimSpace(in.ID),
+		Name:                 name,
+		EmbyURL:              embyURL,
+		APIKey:               strings.TrimSpace(in.APIKey),
+		Port:                 port,
+		DirectSTRMClients:    proxybase.NormalizeClientKeywords(in.DirectSTRMClients),
+		AllowConnectExchange: in.AllowConnectExchange,
 	}, nil
 }
 
@@ -731,12 +735,7 @@ func (s *Service) resolveConfig(id string) (Config, error) {
 }
 
 func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
-	cfg, err := s.resolveConfig("")
-	if err != nil {
-		http.Error(w, "Emby proxy is not configured", http.StatusNotFound)
-		return
-	}
-	s.handleWithConfig(cfg, w, r)
+	s.handleConfig("", w, r)
 }
 
 func (s *Service) handleConfig(configID string, w http.ResponseWriter, r *http.Request) {
@@ -757,12 +756,18 @@ func (s *Service) handleWithConfig(cfg Config, w http.ResponseWriter, r *http.Re
 		http.Error(w, "Emby proxy is not enabled", http.StatusNotFound)
 		return
 	}
+	// Emby Connect 的 /Connect/Exchange 会换取登录会话；反代端口经公网暴露时
+	// 默认阻断。需要时可在该反代配置中显式允许。
+	if !cfg.AllowConnectExchange && isConnectExchangePath(r.URL.Path) {
+		http.Error(w, "Emby Connect 登录交换已禁用", http.StatusForbidden)
+		return
+	}
 	// WebSocket 等升级请求走 101 隧道，普通转发会剥掉 Upgrade 头、握手必然失败。
 	if proxybase.IsUpgradeRequest(r) {
 		s.proxyUpgrade(w, r, cfg)
 		return
 	}
-	fullPath := strings.TrimPrefix(r.URL.Path, "/")
+	fullPath := strings.TrimPrefix(proxybase.CleanRequestPath(r.URL.Path), "/")
 	if videoStreamPathRE.MatchString(fullPath) {
 		s.redirectSTRMStream(w, r, cfg, fullPath)
 		return
@@ -778,9 +783,18 @@ func (s *Service) handleWithConfig(cfg Config, w http.ResponseWriter, r *http.Re
 	s.proxyRequest(w, r, cfg, fullPath)
 }
 
+func isConnectExchangePath(rawPath string) bool {
+	clean := proxybase.CleanRequestPath(rawPath)
+	if parsed, err := url.Parse(clean); err == nil {
+		clean = parsed.Path
+	}
+	path := strings.Trim(path.Clean("/"+strings.TrimPrefix(clean, "/")), "/")
+	return strings.EqualFold(path, "Connect/Exchange") || strings.EqualFold(path, "emby/Connect/Exchange")
+}
+
 // proxyUpgrade 把 WebSocket 等升级请求隧道到上游 Emby（101 后双向转发）。
 func (s *Service) proxyUpgrade(w http.ResponseWriter, r *http.Request, cfg Config) {
-	target, err := targetURL(cfg, strings.TrimPrefix(r.URL.Path, "/"), r.URL.RawQuery)
+	target, err := targetURL(cfg, strings.TrimPrefix(proxybase.CleanRequestPath(r.URL.Path), "/"), r.URL.RawQuery)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -908,10 +922,7 @@ func isExpectedClientDisconnect(ctx context.Context, err error) bool {
 }
 
 func embyMediaSourceCacheKey(cfg Config, mediaSourceID string) string {
-	serverKey := strings.TrimSpace(cfg.ID)
-	if serverKey == "" {
-		serverKey = strings.TrimRight(strings.TrimSpace(cfg.EmbyURL), "/")
-	}
+	serverKey := strings.TrimSpace(cfg.ID) + "\x00" + strings.TrimRight(strings.TrimSpace(cfg.EmbyURL), "/")
 	return serverKey + "\x00" + stripMediaSourcePrefix(strings.TrimSpace(mediaSourceID))
 }
 
@@ -1069,19 +1080,18 @@ func (s *Service) redirectSTRMStream(w http.ResponseWriter, r *http.Request, cfg
 }
 
 func (s *Service) modifyPlaybackInfo(w http.ResponseWriter, r *http.Request, cfg Config, fullPath string) {
-	resp, body, err := s.requestUpstream(r, cfg, fullPath, true)
+	resp, err := s.requestUpstream(r, cfg, fullPath)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		writeUpstreamBody(w, resp, body)
+		resp.WriteTo(w)
 		return
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(body, &payload); err != nil {
-		writeUpstreamBody(w, resp, body)
+	if err := json.Unmarshal(resp.Body, &payload); err != nil {
+		resp.WriteTo(w)
 		return
 	}
 	itemID := ""
@@ -1141,39 +1151,34 @@ func (s *Service) modifyPlaybackInfo(w http.ResponseWriter, r *http.Request, cfg
 		changed = true
 	}
 	if !changed {
-		writeUpstreamBody(w, resp, body)
+		resp.WriteTo(w)
 		return
 	}
-	out, _ := json.Marshal(payload)
-	headers := responseHeaders(resp.Header)
-	headers.Set("Content-Type", "application/json; charset=utf-8")
-	headers.Set("Content-Length", strconv.Itoa(len(out)))
-	headers.Del("Content-Encoding")
-	writeHeaders(w, headers)
-	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(out)
+	resp.Body, _ = json.Marshal(payload)
+	resp.Header.Set("Content-Type", "application/json; charset=utf-8")
+	resp.Header.Set("Content-Length", strconv.Itoa(len(resp.Body)))
+	resp.Header.Del("Content-Encoding")
+	resp.WriteTo(w)
 }
 
 func (s *Service) modifyBaseHTMLPlayer(w http.ResponseWriter, r *http.Request, cfg Config, fullPath string) {
-	resp, body, err := s.requestUpstream(r, cfg, fullPath, true)
+	resp, err := s.requestUpstream(r, cfg, fullPath)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	defer resp.Body.Close()
+	body := resp.Body
 	crossOriginGuard := []byte(";try{(function(){var s=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){if(this&&this.tagName&&/^(VIDEO|AUDIO)$/i.test(this.tagName)&&String(n).toLowerCase()==='crossorigin')return;return s.call(this,n,v)};try{Object.defineProperty(HTMLMediaElement.prototype,'crossOrigin',{get:function(){return null},set:function(){return null},configurable:true})}catch(e){}})()}catch(e){};")
 	body = bytes.ReplaceAll(body, []byte(`mediaSource.IsRemote&&"DirectPlay"===playMethod?null:"anonymous"`), []byte("null"))
 	body = htmlCrossOriginRE.ReplaceAll(body, []byte("null"))
 	if !bytes.Contains(body, []byte("HTMLMediaElement.prototype,'crossOrigin'")) {
 		body = append(crossOriginGuard, body...)
 	}
-	headers := responseHeaders(resp.Header)
-	headers.Set("Content-Length", strconv.Itoa(len(body)))
-	headers.Set("Cache-Control", "no-store")
-	headers.Del("Content-Encoding")
-	writeHeaders(w, headers)
-	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(body)
+	resp.Body = body
+	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	resp.Header.Set("Cache-Control", "no-store")
+	resp.Header.Del("Content-Encoding")
+	resp.WriteTo(w)
 }
 
 func (s *Service) proxyRequest(w http.ResponseWriter, r *http.Request, cfg Config, fullPath string) {
@@ -1198,26 +1203,25 @@ func (s *Service) proxyRequest(w http.ResponseWriter, r *http.Request, cfg Confi
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	copyRequestHeaders(req.Header, r.Header, false)
+	proxybase.CopyHeaders(req.Header, r.Header)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
-	headers := responseHeaders(resp.Header)
-	if loc := headers.Get("Location"); loc != "" {
-		headers.Set("Location", rewriteLocation(loc, cfg, r))
+	if loc := resp.Header.Get("Location"); loc != "" {
+		resp.Header.Set("Location", rewriteLocation(loc, cfg, r))
 	}
-	writeHeaders(w, headers)
+	proxybase.CopyHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.CopyBuffer(w, resp.Body, make([]byte, 128*1024))
 }
 
-func (s *Service) requestUpstream(r *http.Request, cfg Config, fullPath string, identity bool) (*http.Response, []byte, error) {
+func (s *Service) requestUpstream(r *http.Request, cfg Config, fullPath string) (*proxybase.BufferedResponse, error) {
 	target, err := targetURL(cfg, fullPath, r.URL.RawQuery)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var body io.Reader
 	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
@@ -1226,20 +1230,11 @@ func (s *Service) requestUpstream(r *http.Request, cfg Config, fullPath string, 
 	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, body)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	copyRequestHeaders(req.Header, r.Header, identity)
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return nil, nil, err
-	}
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		resp.Body.Close()
-		return nil, nil, err
-	}
-	resp.Body = io.NopCloser(bytes.NewReader(data))
-	return resp, data, nil
+	proxybase.CopyHeaders(req.Header, r.Header)
+	req.Header.Set("Accept-Encoding", "identity")
+	return proxybase.DoBuffered(s.client, req)
 }
 
 func (s *Service) fetchEmbyItem(ctx context.Context, cfg Config, itemID string) map[string]any {
@@ -1341,12 +1336,9 @@ func targetURL(cfg Config, fullPath, rawQuery string) (string, error) {
 	return target.String(), nil
 }
 
-func normalizeEmbyURL(raw string, required bool) (string, error) {
+func normalizeEmbyURL(raw string) (string, error) {
 	v := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if v == "" {
-		if required {
-			return "", domain.Errorf(domain.CodeValidation, "请填写 Emby/Jellyfin 地址")
-		}
 		return "", nil
 	}
 	u, err := url.Parse(v)
@@ -1416,47 +1408,6 @@ func normalizeMediaURL(candidate string, r *http.Request, cfg Config) string {
 func isLitePanSTRMURL(value string) bool {
 	pathValue := strings.ToLower(proxybase.LitePanPath(value))
 	return strings.HasPrefix(pathValue, "/api/strm/play/") || strings.HasPrefix(pathValue, "/api/strm/path/")
-}
-
-func responseHeaders(src http.Header) http.Header {
-	dst := make(http.Header, len(src))
-	for k, values := range src {
-		if _, skip := proxybase.HopByHopHeaderNames[strings.ToLower(k)]; skip {
-			continue
-		}
-		for _, v := range values {
-			dst.Add(k, v)
-		}
-	}
-	return dst
-}
-
-func copyRequestHeaders(dst, src http.Header, identity bool) {
-	for k, values := range src {
-		if _, skip := proxybase.HopByHopHeaderNames[strings.ToLower(k)]; skip {
-			continue
-		}
-		for _, v := range values {
-			dst.Add(k, v)
-		}
-	}
-	if identity {
-		dst.Set("Accept-Encoding", "identity")
-	}
-}
-
-func writeHeaders(w http.ResponseWriter, headers http.Header) {
-	for k, values := range headers {
-		for _, v := range values {
-			w.Header().Add(k, v)
-		}
-	}
-}
-
-func writeUpstreamBody(w http.ResponseWriter, resp *http.Response, body []byte) {
-	writeHeaders(w, responseHeaders(resp.Header))
-	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(body)
 }
 
 func rewriteLocation(location string, cfg Config, r *http.Request) string {

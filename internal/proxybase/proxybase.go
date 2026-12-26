@@ -3,6 +3,7 @@ package proxybase
 
 import (
 	"bytes"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -34,10 +35,47 @@ func IsLitePanSTRMPath(value string) bool {
 	return StrmPlayPathRE.MatchString(pathValue) || StrmPathPlayPathRE.MatchString(pathValue)
 }
 
-// HopByHopHeaderNames 是转发时需剥离的 hop-by-hop 头；升级请求要保留 connection/upgrade。
-var HopByHopHeaderNames = map[string]struct{}{
+// 普通转发不复制逐跳头；升级请求由 ReverseProxy 单独处理。
+var hopByHopHeaderNames = map[string]struct{}{
 	"connection": {}, "keep-alive": {}, "proxy-authenticate": {}, "proxy-authorization": {},
 	"te": {}, "trailers": {}, "transfer-encoding": {}, "upgrade": {}, "host": {},
+}
+
+func CopyHeaders(dst, src http.Header) {
+	for key, values := range src {
+		if _, skip := hopByHopHeaderNames[strings.ToLower(key)]; skip {
+			continue
+		}
+		for _, value := range values {
+			dst.Add(key, value)
+		}
+	}
+}
+
+type BufferedResponse struct {
+	StatusCode int
+	Header     http.Header
+	Body       []byte
+}
+
+// DoBuffered 用于需要检查或改写内容的响应，普通媒体流不经此处。
+func DoBuffered(client *http.Client, req *http.Request) (*BufferedResponse, error) {
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	return &BufferedResponse{StatusCode: resp.StatusCode, Header: resp.Header, Body: body}, nil
+}
+
+func (r *BufferedResponse) WriteTo(w http.ResponseWriter) {
+	CopyHeaders(w.Header(), r.Header)
+	w.WriteHeader(r.StatusCode)
+	_, _ = w.Write(r.Body)
 }
 
 // IsUpgradeRequest 判断是否为 HTTP 升级请求（WebSocket 等）。
@@ -110,6 +148,24 @@ func CleanWrappedURL(value string) string {
 	}
 }
 
+// CleanRequestPath 合并请求路径中连续的斜杠，供反代路由匹配使用。
+// 部分客户端（如 Emby for Kodi）会把地址和 /emby 前缀拼成 //emby/...，
+// 若不先规范化，锚定的路由正则会把请求当作普通请求直接透传。
+func CleanRequestPath(path string) string {
+	if !strings.Contains(path, "//") {
+		return path
+	}
+	var b strings.Builder
+	b.Grow(len(path))
+	for i := 0; i < len(path); i++ {
+		if path[i] == '/' && i > 0 && path[i-1] == '/' {
+			continue
+		}
+		b.WriteByte(path[i])
+	}
+	return b.String()
+}
+
 // NormalizeOptionalPort 校验并规范化可选端口号，空值返回空。
 func NormalizeOptionalPort(raw string) (string, error) {
 	v := strings.TrimSpace(raw)
@@ -146,7 +202,7 @@ func PublicBase(r *http.Request, port string) string {
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = net.JoinHostPort(h, port)
 		} else {
-			host = net.JoinHostPort(strings.Split(host, ":")[0], port)
+			host = net.JoinHostPort(strings.Trim(host, "[]"), port)
 		}
 	}
 	return scheme + "://" + host

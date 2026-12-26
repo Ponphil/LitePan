@@ -107,7 +107,7 @@ func (s *Server) servePut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tmp, tmpPath, release, err := s.fs.createWebDAVTempFile(plan.fileName)
+	tmp, release, err := s.fs.createWebDAVTempFile()
 	if err != nil {
 		s.log.Warn("WebDAV 上传创建临时文件失败", "path", webPath, "err", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -126,35 +126,17 @@ func (s *Server) servePut(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
-	info, err := os.Stat(tmpPath)
-	if err != nil {
-		s.log.Warn("WebDAV 上传读取临时文件信息失败", "path", webPath, "err", err)
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return
-	}
 	status := http.StatusCreated
 	if plan.current != nil {
 		status = http.StatusNoContent
 	}
-	if _, staging := stripWebDAVStagingSuffix(plan.fileName); staging && info.Size() == 0 {
-		s.fs.resolver.rememberFile(ctx, plan.accountID, parts.RelParts, plan.parentID, domain.FileItem{
-			Name: plan.fileName,
-			Size: 0,
-		})
-		w.WriteHeader(status)
-		return
-	}
-
 	req := driver.LocalUploadRequest{
-		LocalPath:      tmpPath,
+		LocalPath:      tmp.Name(),
 		FileName:       plan.fileName,
 		ParentID:       plan.parentID,
 		ConflictPolicy: "overwrite",
 	}
-	if times, ok := uploadTimesFromContext(ctx); ok {
-		req.ModTime = times.ModTime
-		req.CreateTime = times.CreateTime
-	}
+	req.ModTime, req.CreateTime = parseUploadTimes(r.Header)
 	result, err := s.fs.files.UploadLocal(ctx, plan.accountID, req)
 	if err != nil {
 		s.log.Warn("WebDAV 上传失败", "path", webPath, "account", plan.accountID, "err", err)
@@ -197,6 +179,9 @@ func putPreconditionsMet(h http.Header, current *domain.FileItem) bool {
 func matchesPutETag(list, current string, weak bool) bool {
 	if current == "" {
 		return false
+	}
+	if weak {
+		current = strings.TrimPrefix(current, "W/")
 	}
 	if strings.TrimSpace(list) == "*" {
 		return true

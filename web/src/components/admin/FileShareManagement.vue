@@ -4,7 +4,7 @@ import { useRoute } from "vue-router";
 import { ApiError } from "@/api/client";
 import AppButton from "@/components/base/AppButton.vue";
 import BandMenuButton from "@/components/admin/band/BandMenuButton.vue";
-import SectionTabBar from "@/components/admin/SectionTabBar.vue";
+import AppTabBar from "@/components/base/AppTabBar.vue";
 import WebDAVSettings from "@/components/admin/WebDAVSettings.vue";
 // 本地挂载面板较大且非默认 tab，按需加载；type-only import 仅用于 ref 类型，不引入代码。
 import type FuseManagementComponent from "@/components/admin/FuseManagement.vue";
@@ -88,7 +88,7 @@ async function saveWebdav() {
 
 <template>
   <div class="settings file-share-page">
-    <SectionTabBar :model-value="activeTab" :tabs="tabs" @update:model-value="setActiveTab">
+    <AppTabBar :model-value="activeTab" :tabs="tabs" @update:model-value="setActiveTab">
       <template #actions>
         <AppButton
           v-if="activeTab === WEBDAV_TAB"
@@ -110,7 +110,7 @@ async function saveWebdav() {
           <AppButton type="button" variant="primary" @click="fuseMgmtRef?.openCreate()">添加挂载点</AppButton>
         </template>
       </template>
-    </SectionTabBar>
+    </AppTabBar>
 
     <keep-alive>
       <WebDAVSettings v-if="activeTab === WEBDAV_TAB" ref="webdavSettingsRef" accent="#10b981" />

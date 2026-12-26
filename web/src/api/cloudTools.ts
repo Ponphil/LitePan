@@ -188,8 +188,6 @@ export const strmDeleteApi = {
 
 export const localUploadApi = {
   getConfig: () => http.get<LocalUploadConfig>("/admin/tools/local-upload/config"),
-  saveConfig: (payload: LocalUploadConfig) =>
-    http.put<LocalUploadConfig>("/admin/tools/local-upload/config", payload),
   browse: (mapping: string, path = "") =>
     http.post<LocalUploadBrowseResult>("/admin/tools/local-upload/browse", { mapping, path }),
   upload: (payload: LocalUploadCreatePayload) =>

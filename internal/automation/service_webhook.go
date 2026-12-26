@@ -16,7 +16,7 @@ func (s *Service) TriggerWebhook(ctx context.Context, authHeader string, event W
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.apiKeys.ValidateTask(ctx, raw); err != nil {
+	if err := s.apiKeys.ValidateTask(ctx, raw); err != nil {
 		return nil, err
 	}
 	eventName := strings.TrimSpace(event.Event)

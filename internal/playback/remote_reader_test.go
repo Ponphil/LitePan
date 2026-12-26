@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"litepan/internal/core/driverexec"
 	"litepan/internal/domain"
 )
 
@@ -407,6 +409,37 @@ func TestRemoteReaderCloseCancelsBlockedRead(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Close did not cancel blocked ReadAt")
+	}
+}
+
+func TestRemoteWindowReadDoesNotRefreshAfterFinalAuthFailure(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(server.Close)
+	drv := &transferRefreshDriver{url: server.URL}
+	svc := NewService(driverexec.New(transferProvider{drv}, nil), nil)
+	lh := &linkHolder{
+		svc: svc, link: domain.DownloadInfo{URL: server.URL, Size: 6},
+		accountID: 1, fileID: "file", ua: "test", refreshLeft: 2,
+	}
+	reader := &remoteWindowReader{svc: svc, ctx: t.Context(), lh: lh, size: 6}
+	if err := reader.readRangeInto(t.Context(), 0, make([]byte, 4)); err == nil {
+		t.Fatal("两次 403 应返回错误")
+	}
+	if got := requests.Load(); got != 3 {
+		t.Fatalf("上游请求次数 = %d，期望 3", got)
+	}
+	if got := drv.calls.Load(); got != 1 {
+		t.Fatalf("最后一次失败不应再刷新直链，刷新次数 = %d，期望 1", got)
+	}
+	if lh.refreshLeft != 1 {
+		t.Fatalf("刷新额度剩余 = %d，期望 1", lh.refreshLeft)
 	}
 }
 

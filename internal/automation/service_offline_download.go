@@ -15,6 +15,7 @@ func (s *Service) Register(bus *eventbus.Bus) {
 	}
 	eventbus.Subscribe(bus, s.onOfflineDownloadCompleted)
 	eventbus.Subscribe(bus, s.onOrganizeCompleted)
+	eventbus.Subscribe(bus, s.onStrmUpdated)
 }
 
 func (s *Service) onOfflineDownloadCompleted(ctx context.Context, event eventbus.OfflineDownloadCompleted) {

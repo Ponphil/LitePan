@@ -8,6 +8,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -148,5 +150,163 @@ func TestProxyPlaybackRangeFallback(t *testing.T) {
 		if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), data) || w.Header().Get("Content-Length") != "10" {
 			t.Fatalf("完整读取或过量 Range 回退错误：header=%q status=%d body=%q", header, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestProxyPlaybackRespectsIfRange(t *testing.T) {
+	data := []byte("0123456789")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "movie.bin", time.Time{}, bytes.NewReader(data))
+	}))
+	defer upstream.Close()
+	svc := &Service{clientHTTP1: upstream.Client(), clientH2: upstream.Client()}
+	modTime := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)
+	res := Resolved{
+		Link: domain.DownloadInfo{URL: upstream.URL, Size: int64(len(data)), ChunkSize: 4, Concurrency: 3},
+		File: domain.FileItem{ID: "iso", Name: "movie.bin", Size: int64(len(data)), ModTime: modTime},
+	}
+	for _, tt := range []struct {
+		name       string
+		etag       string
+		ifRange    string
+		wantStatus int
+		wantBody   string
+	}{
+		{"ETag 一致", `"v2"`, `"v2"`, http.StatusPartialContent, "345"},
+		{"ETag 不一致", `"v2"`, `"v1"`, http.StatusOK, "0123456789"},
+		{"修改时间一致", `"v2"`, modTime.Format(http.TimeFormat), http.StatusPartialContent, "345"},
+		{"修改时间不一致", `"v2"`, modTime.Add(time.Second).Format(http.TimeFormat), http.StatusOK, "0123456789"},
+		{"无法校验", `"v2"`, "not-a-validator", http.StatusOK, "0123456789"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/movie.bin", nil)
+			r.Header.Set("Range", "bytes=3-5")
+			r.Header.Set("If-Range", tt.ifRange)
+			w := httptest.NewRecorder()
+			if err := svc.serveStream(w, r, Request{AccountID: 1, FileID: "iso"}, res, "movie.bin", "test", Intent{ETag: tt.etag}); err != nil {
+				t.Fatal(err)
+			}
+			if w.Code != tt.wantStatus || w.Body.String() != tt.wantBody {
+				t.Fatalf("Range/If-Range 结果 = %d %q，期望 %d %q", w.Code, w.Body.String(), tt.wantStatus, tt.wantBody)
+			}
+		})
+	}
+}
+
+func TestUnknownSizeDelegatesIfRangeToUpstream(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") == "bytes=0-0" {
+			w.WriteHeader(http.StatusOK) // 上游未提供文件总长度
+			return
+		}
+		w.Header().Set("ETag", "\"origin\"")
+		http.ServeContent(w, r, "movie.bin", time.Time{}, strings.NewReader("0123456789"))
+	}))
+	defer upstream.Close()
+	svc := &Service{clientHTTP1: upstream.Client(), clientH2: upstream.Client()}
+	res := Resolved{Link: domain.DownloadInfo{URL: upstream.URL}}
+	for _, tc := range []struct {
+		tag, body string
+		status    int
+	}{
+		{"\"origin\"", "345", http.StatusPartialContent},
+		{"\"old\"", "0123456789", http.StatusOK},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/movie.bin", nil)
+		r.Header.Set("Range", "bytes=3-5")
+		r.Header.Set("If-Range", tc.tag)
+		w := httptest.NewRecorder()
+		if err := svc.serveStream(w, r, Request{AccountID: 1}, res, "movie.bin", "test", Intent{}); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != tc.status || w.Body.String() != tc.body {
+			t.Fatalf("上游校验 %s 得到 %d %q", tc.tag, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestLocalFileRespectsIfRange(t *testing.T) {
+	data := []byte("0123456789")
+	modTime := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)
+	localPath := filepath.Join(t.TempDir(), "movie.bin")
+	if err := os.WriteFile(localPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(localPath, modTime, modTime); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{}
+	res := Resolved{File: domain.FileItem{ID: "local", Name: "movie.bin", Size: int64(len(data)), ModTime: modTime}}
+	etag := stableETag(res.File.ID, res.File.Size, modTime)
+	for _, tt := range []struct {
+		name       string
+		ifRange    string
+		wantStatus int
+		wantBody   string
+	}{
+		{"ETag 一致", etag, http.StatusPartialContent, "345"},
+		{"ETag 不一致", `"stale"`, http.StatusOK, "0123456789"},
+		{"修改时间一致", modTime.Format(http.TimeFormat), http.StatusPartialContent, "345"},
+		{"修改时间不一致", modTime.Add(time.Second).Format(http.TimeFormat), http.StatusOK, "0123456789"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/movie.bin", nil)
+			r.Header.Set("Range", "bytes=3-5")
+			r.Header.Set("If-Range", tt.ifRange)
+			w := httptest.NewRecorder()
+			if err := svc.serveLocalFile(w, r, res, "movie.bin", localPath, Intent{}); err != nil {
+				t.Fatal(err)
+			}
+			if w.Code != tt.wantStatus || w.Body.String() != tt.wantBody {
+				t.Fatalf("本地文件 Range/If-Range 结果 = %d %q，期望 %d %q", w.Code, w.Body.String(), tt.wantStatus, tt.wantBody)
+			}
+		})
+	}
+}
+
+func TestLocalFileUsesLiveModTimeForIfRange(t *testing.T) {
+	localPath := filepath.Join(t.TempDir(), "movie.bin")
+	oldMod := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)
+	if err := os.WriteFile(localPath, []byte("abcd"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(localPath, oldMod, oldMod); err != nil {
+		t.Fatal(err)
+	}
+	res := Resolved{File: domain.FileItem{ID: "local", Name: "movie.bin", Size: 4, ModTime: oldMod}}
+	if err := os.WriteFile(localPath, []byte("WXYZ"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	newMod := oldMod.Add(time.Minute)
+	if err := os.Chtimes(localPath, newMod, newMod); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/movie.bin", nil)
+	r.Header.Set("Range", "bytes=1-2")
+	r.Header.Set("If-Range", stableETag("local", 4, oldMod))
+	w := httptest.NewRecorder()
+	if err := (&Service{}).serveLocalFile(w, r, res, "movie.bin", localPath, Intent{}); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || w.Body.String() != "WXYZ" {
+		t.Fatalf("本地同大小换版后旧 If-Range 应回完整新内容，实际 %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestStableETagUsesSubsecondModTimeAndWeakWithoutVersion(t *testing.T) {
+	mod := time.Date(2026, 12, 22, 2, 0, 0, 100000000, time.UTC)
+	earlier := stableETag("file", 6, mod)
+	later := stableETag("file", 6, mod.Add(time.Nanosecond))
+	if earlier == later {
+		t.Fatalf("同秒内修改时间变化应产生不同 ETag：%q", earlier)
+	}
+	noVersion := stableETag("file", 6, time.Time{})
+	if !strings.HasPrefix(noVersion, `W/`) {
+		t.Fatalf("缺少修改时间时应使用弱 ETag：%q", noVersion)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/movie.bin", nil)
+	req.Header.Set("If-Range", noVersion)
+	if ifRangeMatches(req, noVersion, time.Time{}) {
+		t.Fatal("无法验证版本时不应接受 If-Range 续传")
 	}
 }

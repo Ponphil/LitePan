@@ -77,6 +77,9 @@ type Service struct {
 	cacheEntries           map[*cachedSource]struct{}
 	cacheConfig            string
 	cacheConfigInitialized bool
+
+	mediaInfoMu      sync.Mutex
+	mediaInfoRunning map[string]struct{}
 }
 
 type Options struct {
@@ -166,7 +169,7 @@ func (s *Service) Update(ctx context.Context, in UpdateRequest) (Config, error) 
 	if s.settings == nil {
 		return Config{}, domain.Errf(domain.CodeNotImplement)
 	}
-	fnosURL, err := normalizeFnosURL(in.FnosURL, false)
+	fnosURL, err := normalizeFnosURL(in.FnosURL)
 	if err != nil {
 		return Config{}, err
 	}
@@ -259,7 +262,7 @@ func (s *Service) TestConfig(ctx context.Context, cfg Config) error {
 }
 
 func ConfigFromUpdate(in UpdateRequest) (Config, error) {
-	fnosURL, err := normalizeFnosURL(in.FnosURL, false)
+	fnosURL, err := normalizeFnosURL(in.FnosURL)
 	if err != nil {
 		return Config{}, err
 	}
@@ -529,9 +532,7 @@ func (s *Service) logPlaybackRequest(r *http.Request, route string) {
 	)
 }
 
-// logPlaybackOutcome 在 debug 级别记录播放请求最终的处理结果。
-// 只看「请求来源」无法区分「解析成功交给播放器」和「静默透传给上游」，两者在日志里长得一样。
-// 只记目标 host，不记完整地址：STRM 地址里可能带 token/签名。
+// logPlaybackOutcome 记录最终处理结果；只记 host，不记可能含 token 的完整地址。
 func (s *Service) logPlaybackOutcome(action, mediaSourceID, itemID, playURL string) {
 	host := ""
 	if u, err := url.Parse(playURL); err == nil {
@@ -728,7 +729,8 @@ func (s *Service) fetchItemDetail(r *http.Request, cfg Config, itemID string) ma
 	if err != nil {
 		return nil
 	}
-	copyRequestHeaders(req.Header, r.Header, true)
+	proxybase.CopyHeaders(req.Header, r.Header)
+	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil
@@ -738,7 +740,7 @@ func (s *Service) fetchItemDetail(r *http.Request, cfg Config, itemID string) ma
 	if err != nil || resp.StatusCode >= 400 {
 		return nil
 	}
-	body = maybeGunzipBody(resp, body)
+	body = maybeGunzipBody(resp.Header, body)
 	if looksLikeHTML(body) {
 		return nil
 	}
@@ -773,7 +775,7 @@ func (s *Service) modifyPlaybackInfo(w http.ResponseWriter, r *http.Request, cfg
 	if m := playbackInfoPathRE.FindStringSubmatch(fullPath); len(m) > 1 {
 		itemID = m[1]
 	}
-	resp, body, err := s.requestUpstreamWithRetry(r, cfg, upstreamPath, true)
+	resp, err := s.requestUpstreamWithRetry(r, cfg, upstreamPath)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -781,20 +783,19 @@ func (s *Service) modifyPlaybackInfo(w http.ResponseWriter, r *http.Request, cfg
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	defer resp.Body.Close()
-	body = maybeGunzipBody(resp, body)
+	resp.Body = maybeGunzipBody(resp.Header, resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		writeUpstreamBody(w, resp, body)
+		resp.WriteTo(w)
 		return
 	}
-	if looksLikeHTML(body) {
+	if looksLikeHTML(resp.Body) {
 		s.log.Warn("飞牛反代 PlaybackInfo 收到 HTML，非 JSON", "path", upstreamPath, "client_path", fullPath)
-		writeUpstreamBody(w, resp, body)
+		resp.WriteTo(w)
 		return
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(body, &payload); err != nil {
-		writeUpstreamBody(w, resp, body)
+	if err := json.Unmarshal(resp.Body, &payload); err != nil {
+		resp.WriteTo(w)
 		return
 	}
 	if itemID == "" {
@@ -813,16 +814,13 @@ func (s *Service) modifyPlaybackInfo(w http.ResponseWriter, r *http.Request, cfg
 	}
 	if changed {
 		if out, err := json.Marshal(payload); err == nil {
-			body = out
+			resp.Body = out
 		}
 	}
-	headers := responseHeaders(resp.Header)
-	headers.Set("Content-Type", "application/json; charset=utf-8")
-	headers.Set("Content-Length", strconv.Itoa(len(body)))
-	headers.Del("Content-Encoding")
-	writeHeaders(w, headers)
-	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(body)
+	resp.Header.Set("Content-Type", "application/json; charset=utf-8")
+	resp.Header.Set("Content-Length", strconv.Itoa(len(resp.Body)))
+	resp.Header.Del("Content-Encoding")
+	resp.WriteTo(w)
 }
 
 // rewriteStrmMediaSource 缓存并预热 STRM 播放地址，同时改写播放能力字段。
@@ -877,8 +875,8 @@ func withEmbyAPIPrefix(fullPath string) string {
 	return "emby/" + p
 }
 
-func maybeGunzipBody(resp *http.Response, body []byte) []byte {
-	if resp == nil || !strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
+func maybeGunzipBody(headers http.Header, body []byte) []byte {
+	if !strings.EqualFold(headers.Get("Content-Encoding"), "gzip") {
 		return body
 	}
 	gr, err := gzip.NewReader(bytes.NewReader(body))
@@ -904,25 +902,23 @@ func looksLikeHTML(body []byte) bool {
 }
 
 func (s *Service) modifyBaseHTMLPlayer(w http.ResponseWriter, r *http.Request, cfg Config, fullPath string) {
-	resp, body, err := s.requestUpstream(r, cfg, fullPath, true)
+	resp, err := s.requestUpstream(r, cfg, fullPath)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	defer resp.Body.Close()
+	body := resp.Body
 	crossOriginGuard := []byte(";try{(function(){var s=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){if(this&&this.tagName&&/^(VIDEO|AUDIO)$/i.test(this.tagName)&&String(n).toLowerCase()==='crossorigin')return;return s.call(this,n,v)};try{Object.defineProperty(HTMLMediaElement.prototype,'crossOrigin',{get:function(){return null},set:function(){return null},configurable:true})}catch(e){}})()}catch(e){};")
 	body = bytes.ReplaceAll(body, []byte(`mediaSource.IsRemote&&"DirectPlay"===playMethod?null:"anonymous"`), []byte("null"))
 	body = htmlCrossOriginRE.ReplaceAll(body, []byte("null"))
 	if !bytes.Contains(body, []byte("HTMLMediaElement.prototype,'crossOrigin'")) {
 		body = append(crossOriginGuard, body...)
 	}
-	headers := responseHeaders(resp.Header)
-	headers.Set("Content-Length", strconv.Itoa(len(body)))
-	headers.Set("Cache-Control", "no-store")
-	headers.Del("Content-Encoding")
-	writeHeaders(w, headers)
-	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(body)
+	resp.Body = body
+	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	resp.Header.Set("Cache-Control", "no-store")
+	resp.Header.Del("Content-Encoding")
+	resp.WriteTo(w)
 }
 
 func (s *Service) proxyRequest(w http.ResponseWriter, r *http.Request, cfg Config, fullPath string) {
@@ -962,37 +958,20 @@ func (s *Service) proxyRequest(w http.ResponseWriter, r *http.Request, cfg Confi
 }
 
 // requestUpstreamWithRetry 仅对 PlaybackInfo 短暂断连和 400/403 额外重试一次。
-func (s *Service) requestUpstreamWithRetry(r *http.Request, cfg Config, fullPath string, identity bool) (*http.Response, []byte, error) {
-	var lastErr error
-	for attempt := 1; attempt <= playbackInfoRetries; attempt++ {
-		resp, body, err := s.requestUpstream(r, cfg, fullPath, identity)
-		if err != nil {
-			lastErr = err
-			if attempt < playbackInfoRetries {
-				time.Sleep(playbackInfoRetryGap)
-			}
-			continue
+func (s *Service) requestUpstreamWithRetry(r *http.Request, cfg Config, fullPath string) (*proxybase.BufferedResponse, error) {
+	for attempt := 1; ; attempt++ {
+		resp, err := s.requestUpstream(r, cfg, fullPath)
+		if attempt >= playbackInfoRetries || (err == nil && resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusForbidden) {
+			return resp, err
 		}
-		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusForbidden {
-			resp.Body.Close()
-			if attempt < playbackInfoRetries {
-				time.Sleep(playbackInfoRetryGap)
-				continue
-			}
-			resp.Body = io.NopCloser(bytes.NewReader(body))
-		}
-		return resp, body, nil
+		time.Sleep(playbackInfoRetryGap)
 	}
-	if lastErr != nil {
-		return nil, nil, lastErr
-	}
-	return nil, nil, errors.New("PlaybackInfo 重试失败")
 }
 
-func (s *Service) requestUpstream(r *http.Request, cfg Config, fullPath string, identity bool) (*http.Response, []byte, error) {
+func (s *Service) requestUpstream(r *http.Request, cfg Config, fullPath string) (*proxybase.BufferedResponse, error) {
 	target, err := targetURL(cfg, fullPath, r.URL.RawQuery)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var body io.Reader
 	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
@@ -1002,20 +981,11 @@ func (s *Service) requestUpstream(r *http.Request, cfg Config, fullPath string, 
 	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, body)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	copyRequestHeaders(req.Header, r.Header, identity)
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return nil, nil, err
-	}
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		resp.Body.Close()
-		return nil, nil, err
-	}
-	resp.Body = io.NopCloser(bytes.NewReader(data))
-	return resp, data, nil
+	proxybase.CopyHeaders(req.Header, r.Header)
+	req.Header.Set("Accept-Encoding", "identity")
+	return proxybase.DoBuffered(s.client, req)
 }
 
 // prewarmPlayback 在 PlaybackInfo 阶段后台预解析直链，缩短首次拉流等待。
@@ -1299,12 +1269,9 @@ func targetURL(cfg Config, fullPath, rawQuery string) (string, error) {
 	return target.String(), nil
 }
 
-func normalizeFnosURL(raw string, required bool) (string, error) {
+func normalizeFnosURL(raw string) (string, error) {
 	v := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if v == "" {
-		if required {
-			return "", domain.Errorf(domain.CodeValidation, "请填写飞牛影视地址")
-		}
 		return "", nil
 	}
 	u, err := url.Parse(v)
@@ -1338,47 +1305,6 @@ func extractItemID(fullPath string) string {
 		}
 	}
 	return ""
-}
-
-func responseHeaders(src http.Header) http.Header {
-	dst := make(http.Header, len(src))
-	for k, values := range src {
-		if _, skip := proxybase.HopByHopHeaderNames[strings.ToLower(k)]; skip {
-			continue
-		}
-		for _, v := range values {
-			dst.Add(k, v)
-		}
-	}
-	return dst
-}
-
-func copyRequestHeaders(dst, src http.Header, identity bool) {
-	for k, values := range src {
-		if _, skip := proxybase.HopByHopHeaderNames[strings.ToLower(k)]; skip {
-			continue
-		}
-		for _, v := range values {
-			dst.Add(k, v)
-		}
-	}
-	if identity {
-		dst.Set("Accept-Encoding", "identity")
-	}
-}
-
-func writeHeaders(w http.ResponseWriter, headers http.Header) {
-	for k, values := range headers {
-		for _, v := range values {
-			w.Header().Add(k, v)
-		}
-	}
-}
-
-func writeUpstreamBody(w http.ResponseWriter, resp *http.Response, body []byte) {
-	writeHeaders(w, responseHeaders(resp.Header))
-	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(body)
 }
 
 func rewriteLocation(location string, cfg Config, r *http.Request) string {

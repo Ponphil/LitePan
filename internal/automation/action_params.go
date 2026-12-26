@@ -1,6 +1,7 @@
 package automation
 
 import (
+	"strconv"
 	"strings"
 
 	"litepan/internal/domain"
@@ -32,6 +33,25 @@ func parseOrganizeActionParams(params map[string]any) organizeActionParams {
 	}
 }
 
+// 空值和 0 在刮削动作中表示全部任务，非法值不能回落到 0。
+func parseStrmTaskID(value any) int64 {
+	if n, ok := value.(float64); ok {
+		if n < 0 || n >= 1<<53 || float64(int64(n)) != n {
+			return -1
+		}
+		return int64(n)
+	}
+	raw := strings.TrimSpace(anyString(value))
+	if raw == "" {
+		return 0
+	}
+	id, err := strconv.ParseUint(raw, 10, 63)
+	if err != nil {
+		return -1
+	}
+	return int64(id)
+}
+
 type strmScanParams struct {
 	taskID  int64
 	runMode string
@@ -42,7 +62,7 @@ func parseStrmScanParams(params map[string]any) strmScanParams {
 	if mode == "" {
 		mode = domain.StrmRunModeAuto
 	}
-	return strmScanParams{taskID: int64(anyInt(params["task_id"])), runMode: mode}
+	return strmScanParams{taskID: parseStrmTaskID(params["task_id"]), runMode: mode}
 }
 
 type strmScrapeActionParams struct {
@@ -55,7 +75,7 @@ type strmScrapeActionParams struct {
 func parseStrmScrapeActionParams(params map[string]any) strmScrapeActionParams {
 	policy := strings.TrimSpace(anyString(params["failure_policy"]))
 	parsed := strmScrapeActionParams{
-		taskID:        int64(anyInt(params["task_id"])),
+		taskID:        parseStrmTaskID(params["task_id"]),
 		writeMode:     strings.TrimSpace(anyString(params["write_mode"])),
 		failurePolicy: policy,
 	}
@@ -98,26 +118,4 @@ func parseFnosLibraryActionParams(params map[string]any) fnosLibraryActionParams
 		libraryName: strings.TrimSpace(anyString(params["library_name"])),
 		refreshMode: anyInt(params["refresh_mode"]),
 	}
-}
-
-// preparedAction 预解析刷新目录所依赖的任务参数。
-type preparedAction struct {
-	RuleAction
-	organize organizeActionParams
-	strm     strmScanParams
-}
-
-func prepareActions(actions []RuleAction) []preparedAction {
-	prepared := make([]preparedAction, len(actions))
-	for i, action := range actions {
-		item := &prepared[i]
-		item.RuleAction = action
-		switch action.Type {
-		case domain.AutomationActionOrganize:
-			item.organize = parseOrganizeActionParams(action.Params)
-		case domain.AutomationActionStrm:
-			item.strm = parseStrmScanParams(action.Params)
-		}
-	}
-	return prepared
 }

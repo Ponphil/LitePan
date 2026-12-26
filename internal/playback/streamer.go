@@ -2,9 +2,7 @@ package playback
 
 import (
 	"fmt"
-	"mime"
 	"net/http"
-	"path"
 	"strings"
 )
 
@@ -20,20 +18,13 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, req Reques
 		name = "download"
 	}
 
-	if localPath := strings.TrimSpace(res.Link.LocalPath); localPath != "" {
+	if localPath := res.Link.LocalPath; strings.TrimSpace(localPath) != "" {
 		return s.serveLocalFile(w, r, res, name, localPath, intent)
 	}
 
-	lh := &linkHolder{
-		svc:            s,
-		link:           res.Link,
-		accountID:      req.AccountID,
-		fileID:         req.FileID,
-		ua:             ua,
-		playback:       intent.allowsPlaybackResolve(),
-		skipRangeLimit: intent.SkipRangeLimit,
-		refreshLeft:    2,
-	}
+	lh := newLinkHolder(s, res.Link, req.AccountID, req.FileID, ua)
+	lh.playback = intent.allowsPlaybackResolve()
+	lh.skipRangeLimit = intent.SkipRangeLimit
 	partSize := res.Link.ChunkSize
 	if partSize <= 0 {
 		partSize = defaultPartSize
@@ -53,22 +44,20 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, req Reques
 	if etag == "" {
 		etag = stableETag(res.File.ID, size, modTime)
 	}
-	ctype := mime.TypeByExtension(path.Ext(name))
-	if ctype == "" {
-		ctype = "application/octet-stream"
-	}
+	ctype := contentTypeForName(name)
 	inline := intent.Inline && isInlinePreviewType(ctype)
 	disp := contentDisposition(name, inline)
+	headers := streamHeaders{
+		contentType:        ctype,
+		etag:               etag,
+		contentDisposition: disp,
+		acceptRanges:       true,
+		modTime:            modTime,
+	}
 
 	if r.Method == http.MethodHead {
-		writeStreamHeaders(w, streamHeaders{
-			contentType:        ctype,
-			etag:               etag,
-			contentDisposition: disp,
-			contentLength:      size,
-			acceptRanges:       true,
-			modTime:            modTime,
-		})
+		headers.contentLength = size
+		writeStreamHeaders(w, headers)
 		w.WriteHeader(http.StatusOK)
 		return nil
 	}
@@ -80,53 +69,40 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, req Reques
 	}
 
 	rangeHdr := strings.TrimSpace(r.Header.Get("Range"))
-	if rangeHdr != "" {
-		if size > 0 {
-			ranges, perr := parseRanges(rangeHdr, size)
-			if perr != nil {
-				w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
-				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
-				return nil
-			}
-			headers := streamHeaders{
-				contentType:        ctype,
-				etag:               etag,
-				contentDisposition: disp,
-				acceptRanges:       true,
-				modTime:            modTime,
-			}
-			if len(ranges) > 1 {
-				return s.streamMultipartRanges(w, r, lh, ranges, size, partSize, headers)
-			}
-			if len(ranges) == 1 {
-				ra := ranges[0]
-				headers.contentLength = ra.length()
-				headers.contentRange = ra.contentRange(size)
-				writeStreamHeaders(w, headers)
-				w.WriteHeader(http.StatusPartialContent)
-				return s.streamUpstreamBody(r.Context(), w, lh, ra.start, ra.end, partSize)
-			}
-		} else {
-			return s.passthrough(w, r, req, res, ua)
+	// 无法探测大小时，续传使用的是上游 ETag，由上游校验 If-Range。
+	if rangeHdr != "" && size <= 0 {
+		return s.passthrough(w, r, req, res, ua)
+	}
+	if rangeHdr != "" && ifRangeMatches(r, etag, modTime) {
+		ranges, perr := parseRanges(rangeHdr, size)
+		if perr != nil {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return nil
+		}
+		if len(ranges) > 1 {
+			return s.streamMultipartRanges(w, r, lh, ranges, size, partSize, headers)
+		}
+		if len(ranges) == 1 {
+			ra := ranges[0]
+			headers.contentLength = ra.length()
+			headers.contentRange = ra.contentRange(size)
+			writeStreamHeaders(w, headers)
+			w.WriteHeader(http.StatusPartialContent)
+			return s.streamUpstreamBody(r.Context(), w, lh, ra.start, ra.end, partSize)
 		}
 	}
 
 	if size > 0 {
-		writeStreamHeaders(w, streamHeaders{
-			contentType:        ctype,
-			etag:               etag,
-			contentDisposition: disp,
-			contentLength:      size,
-			acceptRanges:       true,
-			modTime:            modTime,
-		})
+		headers.contentLength = size
+		writeStreamHeaders(w, headers)
 		w.WriteHeader(http.StatusOK)
 		return s.streamUpstreamBody(r.Context(), w, lh, 0, size-1, partSize)
 	}
 
 	seeker := s.newHTTPSeeker(r.Context(), req.AccountID, req.FileID, ua, res)
 	defer seeker.Close()
-	serveContent(w, r, seeker, etag, name, size)
+	serveContent(w, r, seeker, etag, name, size, modTime)
 	return nil
 }
 

@@ -98,7 +98,6 @@ func DefaultMount(m *domain.FuseMount) {
 	if m.State == "" {
 		m.State = domain.FuseStateUnmounted
 	}
-	m.ReadOnly = true
 	if m.DirMode == 0 {
 		m.DirMode = 0o755
 	}

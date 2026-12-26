@@ -35,6 +35,51 @@ type stagingFile struct {
 	taskID  string
 }
 
+func (f *stagingFile) shouldRetire(ctx context.Context) bool {
+	f.mu.RLock()
+	taskID, uploads, tempPath := f.taskID, f.uploads, f.tempPath
+	name, parentID, b := f.name, f.parentID, f.b
+	f.mu.RUnlock()
+	if taskID == "" || uploads == nil {
+		return false
+	}
+	task, ok := uploads.Get(ctx, taskID)
+	if ok && task != nil {
+		return task.Status == upload.StatusSuccess || task.Status == upload.StatusSkipped
+	}
+	// 历史记录可能已清理。临时文件也消失时让调用方重新查询远端，不能假定上传成功。
+	_, err := os.Stat(tempPath)
+	if tempPath != "" && os.IsNotExist(err) {
+		return true
+	}
+	if err != nil || b == nil || b.deps.Files == nil {
+		return false
+	}
+	// 临时文件还在时远端也可能已经收到文件，不能把已完成的节点一直留在 staging。
+	items, err := b.deps.Files.List(ctx, b.accountID(), parentID, true)
+	if err != nil {
+		return false
+	}
+	for _, item := range items {
+		if item.Name == name && !item.IsDir && item.ID != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *cloudDir) retireStaging(ctx context.Context, name string, ch *fs.Inode) bool {
+	st, ok := ch.Operations().(*stagingFile)
+	if !ok || !st.shouldRetire(ctx) || d.GetChild(name) != ch {
+		return false
+	}
+	if st.tempPath != "" {
+		_ = os.Remove(st.tempPath)
+	}
+	d.RmChild(name)
+	return true
+}
+
 var (
 	_ fs.NodeGetattrer = (*stagingFile)(nil)
 	_ fs.NodeOpener    = (*stagingFile)(nil)
@@ -68,7 +113,7 @@ func (d *cloudDir) Create(ctx context.Context, name string, flags uint32, _ uint
 		name:        name,
 		tempPath:    tmpPath,
 		modTime:     time.Now(),
-		parentID:    d.item.ID,
+		parentID:    d.id(),
 		displayPath: d.targetDisplayPath(),
 	}
 	child := d.NewPersistentInode(ctx, node, fs.StableAttr{
@@ -85,8 +130,8 @@ func (d *cloudDir) Create(ctx context.Context, name string, flags uint32, _ uint
 		node:              node,
 		uploads:           d.b.deps.Uploads,
 		accountID:         d.b.accountID(),
-		parentID:          d.item.ID,
-		targetDisplayPath: d.targetDisplayPath(),
+		parentID:          node.parentID,
+		targetDisplayPath: node.displayPath,
 		fileName:          name,
 		tempPath:          tmpPath,
 		file:              tmp,

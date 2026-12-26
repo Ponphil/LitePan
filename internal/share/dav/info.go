@@ -46,20 +46,14 @@ func (n *nodeInfo) ContentType(ctx context.Context) (string, error) {
 }
 
 func fileInfoFromNode(node *Node) *nodeInfo {
-	mode := os.FileMode(0o644)
-	dir := node.IsRoot || node.IsAccount || node.Item.IsDir
-	if dir {
-		mode = os.ModeDir | 0o755
-	}
-	name := node.Item.Name
+	item := node.Item
 	if node.IsRoot {
-		name = "/"
+		item.Name = "/"
 	}
-	mod := node.Item.ModTime
-	if mod.IsZero() {
-		mod = time.Now().UTC()
+	if node.IsRoot || node.IsAccount {
+		item.IsDir = true
 	}
-	return &nodeInfo{name: name, size: node.Item.Size, mode: mode, dir: dir, mod: mod, etag: stableFileETag(node.Item)}
+	return itemInfo(item)
 }
 
 func itemInfo(it domain.FileItem) *nodeInfo {

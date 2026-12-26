@@ -1,11 +1,14 @@
 package playback
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
+	"litepan/internal/core/driverexec"
 	"litepan/internal/domain"
 )
 
@@ -98,6 +101,25 @@ func TestResolveCacheVariantSeparatesPlaybackAndOriginal(t *testing.T) {
 	originalKey := resolveCacheVariant("FFmpeg", false)
 	if playbackKey == originalKey {
 		t.Fatal("播放与原始文件解析不应共用缓存变体")
+	}
+}
+
+func TestResolveFetchesModTimeWhenLinkHasNameAndSize(t *testing.T) {
+	modTime := time.Date(2026, 12, 22, 2, 0, 0, 123456789, time.UTC)
+	drv := &transferRefreshDriver{
+		url: "https://example.invalid/file", fileName: "movie.bin",
+		fileInfo: &domain.FileItem{ID: "file", Name: "movie.bin", Size: 6, ModTime: modTime},
+	}
+	svc := NewService(driverexec.New(transferProvider{drv}, nil), nil)
+	res, err := svc.Resolve(context.Background(), 1, "file", "ua", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.File.Name != "movie.bin" || res.File.Size != 6 || !res.File.ModTime.Equal(modTime) {
+		t.Fatalf("链接已带名字和大小也不应跳过版本元数据：%+v", res.File)
+	}
+	if drv.infoCalls.Load() != 1 {
+		t.Fatalf("应调用一次 InfoGetter 补缺：%d", drv.infoCalls.Load())
 	}
 }
 

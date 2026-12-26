@@ -33,9 +33,6 @@ func (r *Resolver) resolveUnderAccountCached(ctx context.Context, accountID int6
 	start := 0
 
 	if wc != nil && wc.enabled() {
-		if ent, ok := wc.getPath(ctx, accountID, webPathFromParts(parts)); ok {
-			return &ent.Item, ent.ParentID, nil
-		}
 		for end := len(parts); end > 0; end-- {
 			prefix := webPathFromParts(parts[:end])
 			ent, ok := wc.getPath(ctx, accountID, prefix)

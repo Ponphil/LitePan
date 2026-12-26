@@ -8,13 +8,92 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
+	"litepan/internal/domain"
 	"litepan/internal/playback"
 	"litepan/internal/proxybase"
 	"litepan/internal/strm"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type trackedBody struct {
+	io.Reader
+	closes int
+}
+
+func (b *trackedBody) Close() error { b.closes++; return nil }
+
+func TestBufferedRetryClosesOriginalBodies(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		status, attempts int
+		readErr          bool
+	}{
+		{"成功", http.StatusOK, 1, false},
+		{"重试耗尽", http.StatusForbidden, 2, false},
+		{"读取失败", http.StatusOK, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var bodies []*trackedBody
+			s := &Service{client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				payload, err := io.ReadAll(r.Body)
+				r.Body.Close()
+				if err != nil || string(payload) != "request" || r.Header.Get("Accept-Encoding") != "identity" {
+					t.Fatalf("上游请求错误：%q，%v，%v", payload, r.Header, err)
+				}
+				b := &trackedBody{Reader: strings.NewReader("reply")}
+				if tc.readErr {
+					b.Reader = iotest.ErrReader(io.ErrUnexpectedEOF)
+				}
+				bodies = append(bodies, b)
+				return &http.Response{StatusCode: tc.status, Header: http.Header{"Set-Cookie": {"a=1", "b=2"}, "Connection": {"close"}}, Body: b}, nil
+			})}}
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("request"))
+			req.Header.Set("Accept-Encoding", "gzip")
+			resp, err := s.requestUpstreamWithRetry(req, Config{FnosURL: "http://upstream.test"}, "PlaybackInfo")
+			if (err != nil) != tc.readErr || len(bodies) != tc.attempts {
+				t.Fatalf("尝试 %d 次，错误 %v", len(bodies), err)
+			}
+			for i, b := range bodies {
+				if b.closes != 1 {
+					t.Errorf("第 %d 个响应关闭了 %d 次", i+1, b.closes)
+				}
+			}
+			if err == nil {
+				rec := httptest.NewRecorder()
+				resp.WriteTo(rec)
+				if rec.Code != tc.status || rec.Body.String() != "reply" || rec.Header().Get("Connection") != "" ||
+					!slices.Equal(rec.Header().Values("Set-Cookie"), []string{"a=1", "b=2"}) {
+					t.Fatalf("转发结果错误：%d %v %q", rec.Code, rec.Header(), rec.Body.String())
+				}
+			}
+		})
+	}
+}
+
+func TestOptionalURLAndEnabledConfigValidation(t *testing.T) {
+	in := UpdateRequest{Enabled: true, Port: "18997"}
+	if cfg, err := ConfigFromUpdate(in); err != nil || cfg.FnosURL != "" {
+		t.Fatalf("空地址归一化：%+v，%v", cfg, err)
+	}
+	svc := testFnosProxyService(t, "http://example.test")
+	_, err := svc.Update(t.Context(), in)
+	if ae, ok := domain.AsAppError(err); !ok || ae.Code != domain.CodeValidation {
+		t.Fatalf("启用时缺地址应报校验错误：%v", err)
+	}
+	in.FnosURL = "not-a-url"
+	_, err = ConfigFromUpdate(in)
+	if ae, ok := domain.AsAppError(err); !ok || ae.Code != domain.CodeValidation {
+		t.Fatalf("地址格式错误应报校验错误：%v", err)
+	}
+}
 
 func TestUpdateRequestAcceptsNumericPort(t *testing.T) {
 	var in UpdateRequest

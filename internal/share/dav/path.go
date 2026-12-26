@@ -1,7 +1,6 @@
 package dav
 
 import (
-	"net/url"
 	"path"
 	"strings"
 )
@@ -11,30 +10,18 @@ type ParsedPath struct {
 	RelParts    []string
 }
 
+// HTTP 层已经解码了 URL.Path，再次解码会把文件名中的字面量 %20 当成空格。
 func ParseWebDAVPath(raw string) ParsedPath {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || raw == "/" {
+	cleaned := path.Clean("/" + raw)
+	if cleaned == "/" {
 		return ParsedPath{}
 	}
-	cleaned := path.Clean("/" + strings.TrimPrefix(raw, "/"))
-	segments := strings.Split(strings.Trim(cleaned, "/"), "/")
-	out := make([]string, 0, len(segments))
-	for _, seg := range segments {
-		if seg == "" {
-			continue
-		}
-		if u, err := url.PathUnescape(seg); err == nil {
-			seg = u
-		}
-		out = append(out, seg)
+	account, rel, _ := strings.Cut(cleaned[1:], "/")
+	parsed := ParsedPath{AccountName: account}
+	if rel != "" {
+		parsed.RelParts = strings.Split(rel, "/")
 	}
-	if len(out) == 0 {
-		return ParsedPath{}
-	}
-	if len(out) == 1 {
-		return ParsedPath{AccountName: out[0]}
-	}
-	return ParsedPath{AccountName: out[0], RelParts: out[1:]}
+	return parsed
 }
 
 func isMacOSMetadataPath(parts []string) bool {

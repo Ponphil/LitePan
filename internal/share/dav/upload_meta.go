@@ -1,36 +1,11 @@
 package dav
 
 import (
-	"context"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 )
-
-type uploadTimesCtxKey struct{}
-
-// UploadTimes 从 WebDAV PUT 请求头解析出的本地文件时间，供上传链路保留 mtime。
-type UploadTimes struct {
-	ModTime    *time.Time
-	CreateTime *time.Time
-}
-
-func contextWithUploadTimes(ctx context.Context, h http.Header) context.Context {
-	mod, create := parseUploadTimes(h)
-	if mod == nil && create == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, uploadTimesCtxKey{}, UploadTimes{
-		ModTime:    mod,
-		CreateTime: create,
-	})
-}
-
-func uploadTimesFromContext(ctx context.Context) (UploadTimes, bool) {
-	v, ok := ctx.Value(uploadTimesCtxKey{}).(UploadTimes)
-	return v, ok
-}
 
 func parseUploadTimes(h http.Header) (mod, create *time.Time) {
 	if t, ok := parseHeaderUnixTime(h.Get("X-OC-Mtime")); ok {

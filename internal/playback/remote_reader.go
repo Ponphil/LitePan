@@ -41,11 +41,11 @@ func (s *Service) OpenRemoteReader(ctx context.Context, accountID int64, fileID,
 	if size <= 0 {
 		size = res.Link.Size
 	}
-	if localPath := strings.TrimSpace(res.Link.LocalPath); localPath != "" {
+	if localPath := res.Link.LocalPath; strings.TrimSpace(localPath) != "" {
 		return openLocalFileReader(localPath, size)
 	}
 	if size <= 0 {
-		lh := &linkHolder{svc: s, link: res.Link, accountID: accountID, fileID: fileID, ua: ua, refreshLeft: 2}
+		lh := newLinkHolder(s, res.Link, accountID, fileID, ua)
 		if probed, err := s.probeSizeViaRange0(ctx, lh); err == nil && probed > 0 {
 			size = probed
 			res.File.Size = probed
@@ -56,14 +56,7 @@ func (s *Service) OpenRemoteReader(ctx context.Context, accountID int64, fileID,
 
 func (s *Service) newRemoteReader(ctx context.Context, accountID int64, fileID, ua string, res Resolved, size int64) *RemoteReader {
 	readCtx, cancel := context.WithCancel(ctx)
-	lh := &linkHolder{
-		svc:         s,
-		link:        res.Link,
-		accountID:   accountID,
-		fileID:      fileID,
-		ua:          ua,
-		refreshLeft: 2,
-	}
+	lh := newLinkHolder(s, res.Link, accountID, fileID, ua)
 	return &RemoteReader{
 		window: newRemoteWindowReader(s, readCtx, lh, res.Link, size),
 		cancel: cancel,

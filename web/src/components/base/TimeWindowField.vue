@@ -17,9 +17,7 @@ withDefaults(
     startTime?: string;
     endTime?: string;
     allDay?: boolean;
-    allowDaily?: boolean;
     allowManual?: boolean;
-    dailyOnly?: boolean;
     mode?: string;
     manualLocked?: boolean;
     manualLockedReason?: string;
@@ -28,9 +26,7 @@ withDefaults(
     startTime: "00:00",
     endTime: "00:00",
     allDay: false,
-    allowDaily: false,
     allowManual: false,
-    dailyOnly: false,
     mode: "",
     manualLocked: false,
     manualLockedReason: "",
@@ -69,9 +65,7 @@ function onConfirm(payload: TimeWindowFieldPayload) {
       :start-time="startTime"
       :end-time="endTime"
       :all-day="allDay"
-      :allow-daily="allowDaily"
       :allow-manual="allowManual"
-      :daily-only="dailyOnly"
       :mode="mode"
       :manual-locked="manualLocked"
       :manual-locked-reason="manualLockedReason"

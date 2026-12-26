@@ -78,6 +78,10 @@ func (s *Service) listLibraries(ctx context.Context, in ManagementUpdateRequest)
 	if err != nil {
 		return nil, err
 	}
+	return s.listLibrariesWithToken(ctx, token)
+}
+
+func (s *Service) listLibrariesWithToken(ctx context.Context, token string) ([]MediaLibrary, error) {
 	var rows []struct {
 		GUID  string `json:"guid"`
 		Name  string `json:"name"`
@@ -101,21 +105,38 @@ func (s *Service) listLibraries(ctx context.Context, in ManagementUpdateRequest)
 
 func (s *Service) ScanLibrary(ctx context.Context, libraryID string) error {
 	libraryID = strings.TrimSpace(libraryID)
-	if libraryID == "" {
-		return domain.Errorf(domain.CodeValidation, "请选择飞牛影视媒体库")
-	}
 	token, err := s.loginManagement(ctx, ManagementUpdateRequest{})
 	if err != nil {
 		return err
 	}
+	if libraryID == "" {
+		libraries, listErr := s.listLibrariesWithToken(ctx, token)
+		if listErr != nil {
+			return listErr
+		}
+		if len(libraries) == 0 {
+			return domain.Errorf(domain.CodeValidation, "没有可用的飞牛影视媒体库")
+		}
+		var failures []string
+		for _, library := range libraries {
+			if scanErr := s.scanLibrary(ctx, token, library.ID); scanErr != nil {
+				failures = append(failures, fmt.Sprintf("%s: %v", library.Name, scanErr))
+			}
+		}
+		if len(failures) > 0 {
+			return domain.Errorf(domain.CodeDriverError, "飞牛影视扫描部分媒体库失败：%s", strings.Join(failures, "；"))
+		}
+		return nil
+	}
+	return s.scanLibrary(ctx, token, libraryID)
+}
+
+func (s *Service) scanLibrary(ctx context.Context, token, libraryID string) error {
 	return s.managementRequest(ctx, token, http.MethodPost, "/mdb/scan/"+url.PathEscape(libraryID), map[string]any{"guid": libraryID}, nil)
 }
 
 func (s *Service) RefreshMetadata(ctx context.Context, libraryID string, refreshMode int) error {
 	libraryID = strings.TrimSpace(libraryID)
-	if libraryID == "" {
-		return domain.Errorf(domain.CodeValidation, "请选择飞牛影视媒体库")
-	}
 	if refreshMode != 0 && refreshMode != 1 {
 		return domain.Errorf(domain.CodeValidation, "飞牛影视元数据刷新方式无效")
 	}
@@ -123,6 +144,29 @@ func (s *Service) RefreshMetadata(ctx context.Context, libraryID string, refresh
 	if err != nil {
 		return err
 	}
+	if libraryID == "" {
+		libraries, listErr := s.listLibrariesWithToken(ctx, token)
+		if listErr != nil {
+			return listErr
+		}
+		if len(libraries) == 0 {
+			return domain.Errorf(domain.CodeValidation, "没有可用的飞牛影视媒体库")
+		}
+		var failures []string
+		for _, library := range libraries {
+			if refreshErr := s.refreshMetadata(ctx, token, library.ID, refreshMode); refreshErr != nil {
+				failures = append(failures, fmt.Sprintf("%s: %v", library.Name, refreshErr))
+			}
+		}
+		if len(failures) > 0 {
+			return domain.Errorf(domain.CodeDriverError, "飞牛影视刷新部分媒体库元数据失败：%s", strings.Join(failures, "；"))
+		}
+		return nil
+	}
+	return s.refreshMetadata(ctx, token, libraryID, refreshMode)
+}
+
+func (s *Service) refreshMetadata(ctx context.Context, token, libraryID string, refreshMode int) error {
 	return s.managementRequest(ctx, token, http.MethodPost, "/mdb/refresh", map[string]any{
 		"mdb_guid":     libraryID,
 		"refresh_mode": refreshMode,

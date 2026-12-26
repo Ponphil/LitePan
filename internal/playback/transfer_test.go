@@ -141,6 +141,36 @@ func TestTransferResumesInterruptedPartWithoutRefreshing(t *testing.T) {
 	}
 }
 
+func TestOriginalTransferReadsLocalPath(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "local.bin ")
+	if err := os.WriteFile(source, []byte("abcdef"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := Resolved{
+		File: domain.FileItem{ID: source, Name: "local.bin", Size: 6},
+		Link: domain.DownloadInfo{LocalPath: source, Size: 6, ForceProxy: true},
+	}
+	svc := &Service{}
+	var dst bytes.Buffer
+	size, err := svc.CopyOriginalFull(t.Context(), &dst, 1, source, res)
+	if err != nil || size != 6 || dst.String() != "abcdef" {
+		t.Fatalf("本地源完整读取 size=%d data=%q err=%v", size, dst.String(), err)
+	}
+	dstFile := transferTestFile(t)
+	prefix, err := svc.DownloadOriginal(t.Context(), dstFile, 1, source, res, 2, 5, func(n, prefix int64) error {
+		if n != prefix-2 {
+			t.Fatalf("进度参数 n=%d prefix=%d", n, prefix)
+		}
+		return nil
+	})
+	if err != nil || prefix != 6 {
+		t.Fatalf("本地源区间读取 prefix=%d err=%v", prefix, err)
+	}
+	if got, err := os.ReadFile(dstFile.Name()); err != nil || string(got) != "\x00\x00cdef" {
+		t.Fatalf("本地源区间内容=%q err=%v", got, err)
+	}
+}
+
 func TestTransferRetryableStatusesDoNotRefresh(t *testing.T) {
 	for _, status := range []int{http.StatusInternalServerError, http.StatusTooManyRequests} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
@@ -171,8 +201,11 @@ func TestTransferRetryableStatusesDoNotRefresh(t *testing.T) {
 }
 
 type transferRefreshDriver struct {
-	url   string
-	calls atomic.Int32
+	url       string
+	calls     atomic.Int32
+	fileName  string
+	fileInfo  *domain.FileItem
+	infoCalls atomic.Int32
 }
 
 func (d *transferRefreshDriver) Config() driver.Config      { return driver.Config{Name: "mock"} }
@@ -185,7 +218,16 @@ func (d *transferRefreshDriver) ListFiles(context.Context, string) ([]domain.Fil
 }
 func (d *transferRefreshDriver) ResolveDownload(context.Context, driver.DownloadRequest) (*domain.DownloadInfo, error) {
 	d.calls.Add(1)
-	return &domain.DownloadInfo{URL: d.url, Size: 6, Headers: http.Header{"Authorization": {"fresh"}}}, nil
+	return &domain.DownloadInfo{URL: d.url, Size: 6, FileName: d.fileName, Headers: http.Header{"Authorization": {"fresh"}}}, nil
+}
+
+func (d *transferRefreshDriver) GetFileInfo(context.Context, string) (*domain.FileItem, error) {
+	d.infoCalls.Add(1)
+	if d.fileInfo != nil {
+		copy := *d.fileInfo
+		return &copy, nil
+	}
+	return &domain.FileItem{ID: "file", Name: "movie.bin", Size: 6}, nil
 }
 
 type transferProvider struct{ drv *transferRefreshDriver }

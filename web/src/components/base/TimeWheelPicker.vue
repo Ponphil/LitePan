@@ -3,7 +3,7 @@
     <div v-if="visible" class="twp-overlay">
       <div class="twp-modal" @click.stop>
         <div class="twp-body">
-          <div class="twp-all-day-row" v-if="!dailyOnly && !allowDaily">
+          <div class="twp-all-day-row" v-if="!dailyOnly">
             <div v-if="allowManual" class="twp-mode-seg">
               <button
                 type="button"
@@ -21,14 +21,6 @@
               :class="{ active: isAllDay }"
               @click="setAllDay"
             >全天</button>
-          </div>
-          <div class="twp-all-day-row" v-else-if="!dailyOnly">
-            <div class="twp-mode-seg">
-              <button type="button" class="twp-mode-btn" :class="{ active: mode === 'allday' }" :disabled="isManualLocked" @click="setModeAllday">全天</button>
-              <button type="button" class="twp-mode-btn" :class="{ active: mode === 'window' }" :disabled="isManualLocked" @click="setModeWindow">时间段</button>
-              <button v-if="allowDaily" type="button" class="twp-mode-btn" :class="{ active: mode === 'daily' }" @click="setModeDaily">每天定时</button>
-              <button v-if="allowManual" type="button" class="twp-mode-btn" :class="{ active: mode === 'manual' }" @click="setModeManual">不再执行</button>
-            </div>
           </div>
 
           <div v-if="mode === 'manual'" class="twp-manual-hint">
@@ -48,31 +40,28 @@
               </template>
             </div>
             <div class="twp-wheels-row" :class="{ 'twp-daily': mode === 'daily' }">
-              <div class="twp-wheel" @mouseenter="hoveredWheel = 'startHour'" @mouseleave="clearHover('startHour')">
-                <button v-show="isWheelActive('startHour')" type="button" class="twp-step twp-step-up" :disabled="!canStep('startHour', -1)" @mousedown.stop.prevent="startStepHold('startHour', -1)" @touchstart.stop.prevent="startStepHold('startHour', -1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 14.5 12 8l6.5 6.5" /></svg></button>
-                <button v-show="isWheelActive('startHour')" type="button" class="twp-step twp-step-down" :disabled="!canStep('startHour', 1)" @mousedown.stop.prevent="startStepHold('startHour', 1)" @touchstart.stop.prevent="startStepHold('startHour', 1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 9.5 12 16l6.5-6.5" /></svg></button>
-                <div v-for="h in 24" :key="'sh'+h" class="twp-item" :class="{ 'twp-sel': isCenter('startHour', h-1) }" :style="itemStyle('startHour', h-1)">{{ String(h-1).padStart(2,'0') }}</div>
+              <div
+                v-for="wheel in wheelColumns"
+                :key="wheel.key"
+                v-show="mode !== 'daily' || wheel.key === 'startHour' || wheel.key === 'startMin'"
+                :ref="(el) => setWheelEl(wheel.key, el)"
+                class="twp-wheel"
+                @scroll.passive="onWheelScroll(wheel.key, $event)"
+                @click="onWheelClick(wheel.key, $event)"
+              >
+                <div
+                  v-for="i in wheel.count * LOOP_COPIES"
+                  :key="i"
+                  class="twp-item"
+                  :class="{ 'twp-sel': isCenter(wheel.key, (i - 1) % wheel.count) }"
+                  :data-index="i - 1"
+                >{{ valueLabel((i - 1) % wheel.count) }}</div>
               </div>
-              <div class="twp-wheel" @mouseenter="hoveredWheel = 'startMin'" @mouseleave="clearHover('startMin')">
-                <button v-show="isWheelActive('startMin')" type="button" class="twp-step twp-step-up" :disabled="!canStep('startMin', -1)" @mousedown.stop.prevent="startStepHold('startMin', -1)" @touchstart.stop.prevent="startStepHold('startMin', -1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 14.5 12 8l6.5 6.5" /></svg></button>
-                <button v-show="isWheelActive('startMin')" type="button" class="twp-step twp-step-down" :disabled="!canStep('startMin', 1)" @mousedown.stop.prevent="startStepHold('startMin', 1)" @touchstart.stop.prevent="startStepHold('startMin', 1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 9.5 12 16l6.5-6.5" /></svg></button>
-                <div v-for="m in 60" :key="'sm'+m" class="twp-item" :class="{ 'twp-sel': isCenter('startMin', m-1) }" :style="itemStyle('startMin', m-1)">{{ String(m-1).padStart(2,'0') }}</div>
-              </div>
-              <div class="twp-wheel" v-show="mode !== 'daily'" @mouseenter="hoveredWheel = 'endHour'" @mouseleave="clearHover('endHour')">
-                <button v-show="isWheelActive('endHour')" type="button" class="twp-step twp-step-up" :disabled="!canStep('endHour', -1)" @mousedown.stop.prevent="startStepHold('endHour', -1)" @touchstart.stop.prevent="startStepHold('endHour', -1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 14.5 12 8l6.5 6.5" /></svg></button>
-                <button v-show="isWheelActive('endHour')" type="button" class="twp-step twp-step-down" :disabled="!canStep('endHour', 1)" @mousedown.stop.prevent="startStepHold('endHour', 1)" @touchstart.stop.prevent="startStepHold('endHour', 1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 9.5 12 16l6.5-6.5" /></svg></button>
-                <div v-for="h in 24" :key="'eh'+h" class="twp-item" :class="{ 'twp-sel': isCenter('endHour', h-1) }" :style="itemStyle('endHour', h-1)">{{ String(h-1).padStart(2,'0') }}</div>
-              </div>
-              <div class="twp-wheel" v-show="mode !== 'daily'" @mouseenter="hoveredWheel = 'endMin'" @mouseleave="clearHover('endMin')">
-                <button v-show="isWheelActive('endMin')" type="button" class="twp-step twp-step-up" :disabled="!canStep('endMin', -1)" @mousedown.stop.prevent="startStepHold('endMin', -1)" @touchstart.stop.prevent="startStepHold('endMin', -1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 14.5 12 8l6.5 6.5" /></svg></button>
-                <button v-show="isWheelActive('endMin')" type="button" class="twp-step twp-step-down" :disabled="!canStep('endMin', 1)" @mousedown.stop.prevent="startStepHold('endMin', 1)" @touchstart.stop.prevent="startStepHold('endMin', 1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 9.5 12 16l6.5-6.5" /></svg></button>
-                <div v-for="m in 60" :key="'em'+m" class="twp-item" :class="{ 'twp-sel': isCenter('endMin', m-1) }" :style="itemStyle('endMin', m-1)">{{ String(m-1).padStart(2,'0') }}</div>
-              </div>
-              <div class="twp-lines">
+              <div class="twp-lines" aria-hidden="true">
                 <div class="twp-line twp-line-top"></div>
                 <div class="twp-line twp-line-bot"></div>
               </div>
-              <div class="twp-fade"></div>
+              <div class="twp-fade" aria-hidden="true"></div>
             </div>
           </div>
         </div>
@@ -86,156 +75,154 @@
   </Teleport>
 </template>
 
-<script setup>
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import type { Ref } from 'vue'
+import type { TimeWindowWheelPayload } from '@/composables/useTimeWindowSchedule'
 
-const props = defineProps({
-  visible: { type: Boolean, default: false },
-  startTime: { type: String, default: '00:00' },
-  endTime: { type: String, default: '00:00' },
-  allDay: { type: Boolean, default: false },
-  allowDaily: { type: Boolean, default: false },
-  allowManual: { type: Boolean, default: false },
-  dailyOnly: { type: Boolean, default: false },
-  mode: { type: String, default: '' },  // 'allday' | 'window' | 'daily' | 'manual'，仅 allowDaily 时生效
-  manualLocked: { type: Boolean, default: false },
-  manualLockedReason: { type: String, default: '' },
+type WheelKey = 'startHour' | 'startMin' | 'endHour' | 'endMin'
+type WheelMode = 'allday' | 'window' | 'daily' | 'manual'
+
+const props = withDefaults(defineProps<{
+  visible?: boolean
+  startTime?: string
+  endTime?: string
+  allDay?: boolean
+  allowManual?: boolean
+  dailyOnly?: boolean
+  mode?: string
+  manualLocked?: boolean
+  manualLockedReason?: string
+}>(), {
+  visible: false,
+  startTime: '00:00',
+  endTime: '00:00',
+  allDay: false,
+  allowManual: false,
+  dailyOnly: false,
+  mode: '',
+  manualLocked: false,
+  manualLockedReason: '',
 })
 
-const emit = defineEmits(['confirm', 'cancel'])
+const emit = defineEmits<{
+  confirm: [payload: TimeWindowWheelPayload]
+  cancel: []
+}>()
 
-const ITEM_H = 34
-const VISIBLE_RADIUS = 1
+const ITEM_H = 44
+const LOOP_COPIES = 3
+const WHEEL_COUNTS: Record<WheelKey, number> = {
+  startHour: 24,
+  startMin: 60,
+  endHour: 24,
+  endMin: 60,
+}
+const wheelColumns = (Object.keys(WHEEL_COUNTS) as WheelKey[]).map(key => ({ key, count: WHEEL_COUNTS[key] }))
 
 const startH = ref(0)
 const startM = ref(0)
 const endH = ref(0)
 const endM = ref(0)
 const isAllDay = ref(false)
-const mode = ref('window')
+const mode = ref<WheelMode>('window')
 
-const displayStartH = ref(0)
-const displayStartM = ref(0)
-const displayEndH = ref(0)
-const displayEndM = ref(0)
-const hoveredWheel = ref('')
-const activeColor = ref('#3b82f6')
-const inactiveColor = ref('#9aa6b6')
+const wheelValues: Record<WheelKey, Ref<number>> = {
+  startHour: startH,
+  startMin: startM,
+  endHour: endH,
+  endMin: endM,
+}
+const wheelEls: Partial<Record<WheelKey, HTMLDivElement>> = {}
+const scrollSettleTimers: Partial<Record<WheelKey, number>> = {}
+
 const isManualLocked = computed(() => props.allowManual && props.manualLocked && mode.value === 'manual')
 const manualLockedReasonText = computed(() => (
   props.manualLockedReason || '当前任务处于不再自动执行状态，不能直接改回全天或时间段；如需恢复定时，请先解除相关自动联动后再调整。'
 ))
 
-let stepHoldTimer = null
-let stepHoldInterval = null
-const stepHoldKey = ref('')
-
-function parse(t) {
+function parse(t: string) {
   try {
     const [h, m] = String(t || '00:00').split(':').map(Number)
     return { h: Math.max(0, Math.min(23, h || 0)), m: Math.max(0, Math.min(59, m || 0)) }
   } catch { return { h: 0, m: 0 } }
 }
 
-function getWheel(key) {
-  if (key === 'startHour') return { max: 23, val: startH, disp: displayStartH, setVal: (v) => { startH.value = v }, setDisp: (v) => { displayStartH.value = v } }
-  if (key === 'startMin') return { max: 59, val: startM, disp: displayStartM, setVal: (v) => { startM.value = v }, setDisp: (v) => { displayStartM.value = v } }
-  if (key === 'endHour') return { max: 23, val: endH, disp: displayEndH, setVal: (v) => { endH.value = v }, setDisp: (v) => { displayEndH.value = v } }
-  if (key === 'endMin') return { max: 59, val: endM, disp: displayEndM, setVal: (v) => { endM.value = v }, setDisp: (v) => { displayEndM.value = v } }
-  return null
-}
-
 function checkAllDay() {
   isAllDay.value = (startH.value === 0 && startM.value === 0 && endH.value === 23 && endM.value === 59)
 }
 
-function isCenter(key, value) {
-  const w = getWheel(key)
-  return w ? value === w.disp.value : false
+function isCenter(key: WheelKey, value: number) {
+  return wheelValues[key].value === value
 }
 
-function itemStyle(key, value) {
-  const w = getWheel(key)
-  if (!w) return {}
-  const diff = value - w.disp.value
-  const abs = Math.abs(diff)
-  const hidden = abs > VISIBLE_RADIUS
-  const scale = abs === 0 ? 1 : 0.88
-  const opacity = hidden ? 0 : abs === 0 ? 1 : abs === 1 ? 0.58 : 0.26
-  const color = abs === 0 ? activeColor.value : inactiveColor.value
-
-  return {
-    transform: `translateY(calc(-50% + ${diff * ITEM_H}px)) scale(${scale})`,
-    opacity,
-    color,
-    pointerEvents: 'none',
-    zIndex: VISIBLE_RADIUS + 1 - abs
-  }
+function valueLabel(value: number) {
+  return String(value).padStart(2, '0')
 }
 
-function canStep(key, dir) {
-  const w = getWheel(key)
-  if (!w) return false
-  const next = w.val.value + dir
-  return next >= 0 && next <= w.max
-}
-
-function stepValue(key, dir) {
-  const w = getWheel(key)
-  if (!w) return
-  const next = Math.max(0, Math.min(w.val.value + dir, w.max))
-  if (next === w.val.value) return
-  w.setVal(next)
-  w.setDisp(next)
+function setWheelValue(key: WheelKey, value: number) {
+  wheelValues[key].value = value
   checkAllDay()
 }
 
-function isWheelActive(key) {
-  return hoveredWheel.value === key || stepHoldKey.value === key
+function setWheelEl(key: WheelKey, el: unknown) {
+  if (el instanceof HTMLDivElement) wheelEls[key] = el
+  else delete wheelEls[key]
 }
 
-function clearHover(key) {
-  if (hoveredWheel.value === key && stepHoldKey.value !== key) {
-    hoveredWheel.value = ''
+function syncAllWheels() {
+  for (const wheel of wheelColumns) {
+    const el = wheelEls[wheel.key]
+    if (!el) continue
+    el.scrollTop = (wheel.count + wheelValues[wheel.key].value) * ITEM_H
   }
 }
 
-function startStepHold(key, dir) {
-  stopStepHold()
-  stepHoldKey.value = key
-  stepValue(key, dir)
-
-  stepHoldTimer = window.setTimeout(() => {
-    stepHoldInterval = window.setInterval(() => {
-      if (!canStep(key, dir)) {
-        stopStepHold()
-        return
-      }
-      stepValue(key, dir)
-    }, 70)
-  }, 280)
-
-  window.addEventListener('mouseup', stopStepHold)
-  window.addEventListener('touchend', stopStepHold)
-  window.addEventListener('touchcancel', stopStepHold)
+function clearScrollSettleTimers() {
+  for (const key of Object.keys(scrollSettleTimers) as WheelKey[]) {
+    window.clearTimeout(scrollSettleTimers[key])
+    delete scrollSettleTimers[key]
+  }
 }
 
-function stopStepHold() {
-  if (stepHoldTimer) {
-    clearTimeout(stepHoldTimer)
-    stepHoldTimer = null
-  }
-  if (stepHoldInterval) {
-    clearInterval(stepHoldInterval)
-    stepHoldInterval = null
-  }
-  stepHoldKey.value = ''
-  window.removeEventListener('mouseup', stopStepHold)
-  window.removeEventListener('touchend', stopStepHold)
-  window.removeEventListener('touchcancel', stopStepHold)
+function scheduleWheelSync() {
+  void nextTick(syncAllWheels)
 }
 
-function onKeydown(event) {
+function normalizeWheelScroll(key: WheelKey) {
+  const el = wheelEls[key]
+  if (!el) return
+  const count = WHEEL_COUNTS[key]
+  const index = Math.round(el.scrollTop / ITEM_H)
+  if (index < count) el.scrollTop = (index + count) * ITEM_H
+  else if (index >= count * (LOOP_COPIES - 1)) el.scrollTop = (index - count) * ITEM_H
+}
+
+function onWheelScroll(key: WheelKey, event: Event) {
+  const el = event.currentTarget as HTMLDivElement
+  const count = WHEEL_COUNTS[key]
+  const index = Math.round(el.scrollTop / ITEM_H)
+  setWheelValue(key, ((index % count) + count) % count)
+
+  const pending = scrollSettleTimers[key]
+  if (pending) window.clearTimeout(pending)
+  scrollSettleTimers[key] = window.setTimeout(() => {
+    delete scrollSettleTimers[key]
+    normalizeWheelScroll(key)
+  }, 120)
+}
+
+function onWheelClick(key: WheelKey, event: Event) {
+  const target = event.target instanceof Element ? event.target.closest<HTMLElement>('.twp-item') : null
+  if (!target) return
+  const el = wheelEls[key]
+  const index = Number(target.dataset.index)
+  if (!el || !Number.isFinite(index)) return
+  if (Math.round(el.scrollTop / ITEM_H) === index) return
+  el.scrollTo({ top: index * ITEM_H, behavior: 'smooth' })
+}
+
+function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault?.()
     event.stopPropagation?.()
@@ -245,29 +232,23 @@ function onKeydown(event) {
 }
 
 onBeforeUnmount(() => {
-  stopStepHold()
+  clearScrollSettleTimers()
   window.removeEventListener('keydown', onKeydown, true)
 })
 
 watch(() => props.visible, (v) => {
   if (v) {
-    const isDark = document?.documentElement?.dataset?.theme === 'dark'
-    activeColor.value = isDark ? '#60a5fa' : '#3b82f6'
-    inactiveColor.value = isDark ? 'rgba(148, 163, 184, 0.78)' : '#9aa6b6'
+    clearScrollSettleTimers()
     window.addEventListener('keydown', onKeydown, true)
-    if (props.dailyOnly || (props.allowDaily && props.mode === 'daily')) {
+    if (props.dailyOnly) {
       const s = parse(props.startTime)
       startH.value = s.h; startM.value = s.m
-      displayStartH.value = s.h; displayStartM.value = s.m
       endH.value = 23; endM.value = 59
-      displayEndH.value = 23; displayEndM.value = 59
       isAllDay.value = false
       mode.value = 'daily'
     } else if (props.allDay) {
       startH.value = 0; startM.value = 0
       endH.value = 23; endM.value = 59
-      displayStartH.value = 0; displayStartM.value = 0
-      displayEndH.value = 23; displayEndM.value = 59
       isAllDay.value = true
       mode.value = 'allday'
     } else {
@@ -275,19 +256,18 @@ watch(() => props.visible, (v) => {
       const e = parse(props.endTime)
       startH.value = s.h; startM.value = s.m
       endH.value = e.h; endM.value = e.m
-      displayStartH.value = s.h; displayStartM.value = s.m
-      displayEndH.value = e.h; displayEndM.value = e.m
       checkAllDay()
       mode.value = 'window'
     }
     if (props.allowManual && props.mode === 'manual') {
       mode.value = 'manual'
     }
+    scheduleWheelSync()
   } else {
-    stopStepHold()
+    clearScrollSettleTimers()
     window.removeEventListener('keydown', onKeydown, true)
   }
-})
+}, { immediate: true })
 
 function setAllDay() {
   if (isManualLocked.value) return
@@ -295,29 +275,7 @@ function setAllDay() {
   isAllDay.value = true
   startH.value = 0; startM.value = 0
   endH.value = 23; endM.value = 59
-  displayStartH.value = 0; displayStartM.value = 0
-  displayEndH.value = 23; displayEndM.value = 59
-}
-
-function setModeAllday() {
-  if (isManualLocked.value) return
-  mode.value = 'allday'
-  setAllDay()
-}
-
-function setModeWindow() {
-  if (isManualLocked.value) return
-  mode.value = 'window'
-  // 从全天切回时间段时给个非全天的默认区间，避免又被判成全天
-  if (startH.value === 0 && startM.value === 0 && endH.value === 23 && endM.value === 59) {
-    endH.value = 0; endM.value = 0
-    displayEndH.value = 0; displayEndM.value = 0
-  }
-  checkAllDay()
-}
-
-function setModeDaily() {
-  mode.value = 'daily'
+  scheduleWheelSync()
 }
 
 function setModeManual() {
@@ -325,12 +283,12 @@ function setModeManual() {
 }
 
 function confirm() {
-  const fmt = (h, m) => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+  const fmt = (h: number, m: number) => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
   if (props.allowManual && mode.value === 'manual') {
     emit('confirm', { mode: 'manual', allDay: false, startTime: fmt(startH.value, startM.value), endTime: fmt(endH.value, endM.value) })
     return
   }
-  if (props.dailyOnly || (props.allowDaily && mode.value === 'daily')) {
+  if (props.dailyOnly) {
     const t = fmt(startH.value, startM.value)
     emit('confirm', { mode: 'daily', allDay: false, startTime: t, endTime: t })
     return
@@ -452,7 +410,7 @@ function confirm() {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  height: 188px;
+  height: 220px;
   justify-content: center;
   background: var(--surface-sunken);
   border-radius: var(--radius-card);
@@ -508,102 +466,58 @@ function confirm() {
 .twp-wheels-row {
   position: relative;
   display: flex;
-  height: 188px;
+  height: 220px;
   background: var(--surface-sunken);
   border-radius: var(--radius-card);
   overflow: hidden;
+  --twp-item-color: #9aa6b6;
+  --twp-item-active: #3b82f6;
 }
 
 .twp-wheel {
   flex: 1;
   width: 78px;
   height: 100%;
-  overflow: hidden;
   position: relative;
   z-index: 1;
   cursor: default;
-  touch-action: manipulation;
+  padding: 88px 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
 }
 
 .twp-wheel::-webkit-scrollbar {
   display: none;
 }
 
-.twp-step {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 28px;
-  height: 28px;
-  border: 0;
-  background: transparent;
-  color: #3b82f6;
-  cursor: pointer;
-  z-index: 6;
-  opacity: 0.72;
-  transition: all 0.16s ease;
-  user-select: none;
-  padding: 3px;
-}
-
-.twp-step:hover {
-  color: #2563eb;
-  opacity: 1;
-  transform: translateX(-50%) scale(1.12);
-}
-
-.twp-step:active {
-  transform: translateX(-50%) scale(0.94);
-}
-
-.twp-step:disabled {
-  opacity: 0.18;
-  cursor: not-allowed;
-  transform: translateX(-50%);
-}
-
-.twp-step-up {
-  top: 7px;
-}
-
-.twp-step-down {
-  bottom: 7px;
-}
-
-.twp-step svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
 .twp-item {
-  position: absolute;
-  top: 50%;
-  left: 0;
-  right: 0;
-  height: 34px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
-  font-weight: 400;
+  height: 44px;
+  color: var(--twp-item-color);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1;
   font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  scroll-snap-align: center;
   user-select: none;
-  will-change: transform, opacity, color, font-size;
   transition:
-    transform 0.22s cubic-bezier(0.22, 0.9, 0.28, 1),
-    opacity 0.22s ease,
-    color 0.22s ease,
-    font-size 0.22s ease;
+    color 0.16s ease,
+    font-size 0.18s ease,
+    font-weight 0.18s ease;
 }
 
 .twp-item.twp-sel {
-  font-size: 20px;
+  color: var(--twp-item-active);
+  font-size: 22px;
   font-weight: 600;
 }
 
@@ -611,7 +525,7 @@ function confirm() {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 2;
+  z-index: 3;
 }
 
 .twp-line {
@@ -623,25 +537,25 @@ function confirm() {
 }
 
 .twp-line-top {
-  top: 77px;
+  top: calc(50% - 22px);
 }
 
 .twp-line-bot {
-  top: 111px;
+  top: calc(50% + 22px);
 }
 
 .twp-fade {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 0;
+  z-index: 2;
   background:
     linear-gradient(to bottom,
       var(--surface-sunken) 0%,
-      color-mix(in srgb, var(--surface-sunken) 60%, transparent) 30%,
-      transparent 38%,
-      transparent 62%,
-      color-mix(in srgb, var(--surface-sunken) 60%, transparent) 70%,
+      color-mix(in srgb, var(--surface-sunken) 60%, transparent) 22%,
+      transparent 36%,
+      transparent 64%,
+      color-mix(in srgb, var(--surface-sunken) 60%, transparent) 78%,
       var(--surface-sunken) 100%
     );
 }
@@ -692,5 +606,10 @@ function confirm() {
 
 :global(:root[data-theme="dark"] .twp-modal) {
   box-shadow: 0 24px 72px rgba(0, 0, 0, 0.5);
+}
+
+:global(:root[data-theme="dark"] .twp-wheels-row) {
+  --twp-item-color: rgba(148, 163, 184, 0.78);
+  --twp-item-active: #60a5fa;
 }
 </style>

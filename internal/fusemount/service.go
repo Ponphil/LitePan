@@ -154,14 +154,19 @@ func (s *Service) remountRecoveredAccount(accountID int64) {
 func (s *Service) Compiled() bool { return sharefuse.Compiled() }
 
 func (s *Service) Enabled(ctx context.Context) bool {
+	enabled, _ := s.readEnabled(ctx)
+	return enabled
+}
+
+func (s *Service) readEnabled(ctx context.Context) (bool, error) {
 	if s.configs == nil {
-		return false
+		return false, nil
 	}
 	v, ok, err := s.configs.Get(ctx, KeyEnabled)
 	if err != nil || !ok {
-		return false
+		return false, err
 	}
-	return strings.EqualFold(strings.TrimSpace(v), "true") || v == "1"
+	return strings.EqualFold(strings.TrimSpace(v), "true") || v == "1", nil
 }
 
 func (s *Service) SetEnabled(ctx context.Context, on bool) error {
@@ -198,18 +203,21 @@ func ApplyConfiguredMountRoot(ctx context.Context, configs domain.ConfigReposito
 
 // SetConfig 保存本地挂载配置：enabled 总是更新，mountRoot 为 nil 时不动，空串表示清空，改后需重启。
 func (s *Service) SetConfig(ctx context.Context, enabled bool, mountRoot *string) error {
+	var root string
+	if mountRoot != nil {
+		root = strings.TrimSpace(*mountRoot)
+		if root != "" && !filepath.IsAbs(root) {
+			return domain.Errorf(domain.CodeValidation, "挂载根目录必须是绝对路径")
+		}
+		if s.configs == nil {
+			return domain.Errorf(domain.CodeInternal, "配置仓储未就绪")
+		}
+	}
 	if err := s.SetEnabled(ctx, enabled); err != nil {
 		return err
 	}
 	if mountRoot == nil {
 		return nil
-	}
-	root := strings.TrimSpace(*mountRoot)
-	if root != "" && !filepath.IsAbs(root) {
-		return domain.Errorf(domain.CodeValidation, "挂载根目录必须是绝对路径")
-	}
-	if s.configs == nil {
-		return domain.Errorf(domain.CodeInternal, "配置仓储未就绪")
 	}
 	if err := s.configs.Set(ctx, KeyMountRoot, root); err != nil {
 		return err
@@ -306,11 +314,6 @@ func (s *Service) Update(ctx context.Context, m *domain.FuseMount) (*domain.Fuse
 		return nil, err
 	}
 	wasActive := isActiveMountState(cur.State)
-	if wasActive {
-		if err := s.Unmount(ctx, m.ID); err != nil {
-			return nil, err
-		}
-	}
 	all, err := s.repo.List(ctx)
 	if err != nil {
 		return nil, err
@@ -321,24 +324,45 @@ func (s *Service) Update(ctx context.Context, m *domain.FuseMount) (*domain.Fuse
 	if err := ValidateMount(m, all, m.ID); err != nil {
 		return nil, err
 	}
-	if err := reclaimMountPoint(m.MountPoint); err != nil {
-		return nil, err
-	}
+	sameMountPoint := filepath.Clean(m.MountPoint) == filepath.Clean(cur.MountPoint)
 	if err := s.ensureSourceDir(ctx, m); err != nil {
 		return nil, err
 	}
+	if !wasActive || !sameMountPoint {
+		if err := reclaimMountPoint(m.MountPoint); err != nil {
+			return nil, err
+		}
+	}
+	if wasActive {
+		// 前置校验通过后才卸载旧挂载。卸载后若后续步骤失败，直接返回错误由用户重试；
+		// 不为极低概率的数据库/挂载失败保留整套旧挂载回滚状态机。
+		if err := s.Unmount(ctx, m.ID); err != nil {
+			return nil, err
+		}
+		if sameMountPoint {
+			if err := reclaimMountPoint(m.MountPoint); err != nil {
+				return nil, fmt.Errorf("更新挂载点失败: %w", err)
+			}
+		}
+	}
 	if err := s.repo.Update(ctx, m); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("保存挂载配置失败: %w", err)
 	}
 	out, err := s.repo.Get(ctx, m.ID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("回读挂载配置失败: %w", err)
 	}
-	if s.Enabled(ctx) && out.Enabled && (out.AutoMount || wasActive) {
-		if err := s.Mount(ctx, m.ID); err != nil {
+	if out.Enabled && (out.AutoMount || wasActive) {
+		enabled, err := s.readEnabled(ctx)
+		if err != nil {
 			return nil, err
 		}
-		out, _ = s.repo.Get(ctx, m.ID)
+		if enabled {
+			if err := s.Mount(ctx, m.ID); err != nil {
+				return nil, fmt.Errorf("挂载新配置失败: %w", err)
+			}
+			out.State, out.LastError = domain.FuseStateMounted, ""
+		}
 	}
 	s.log.Info("FUSE 挂载点已更新", s.mountFields(out)...)
 	return out, nil
@@ -350,7 +374,7 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 		return err
 	}
 	if isActiveMountState(m.State) {
-		if err := s.releaseMountPoint(ctx, id, m.MountPoint); err != nil {
+		if err := s.releaseMountPoint(ctx, id, m.Name, m.MountPoint); err != nil {
 			return err
 		}
 		_ = s.repo.UpdateRuntime(ctx, id, domain.FuseStateUnmounted, "")
@@ -395,7 +419,7 @@ func (s *Service) mount(ctx context.Context, id int64, trigger string, notify bo
 		s.reportMountFailure(ctx, m, trigger, err, notify)
 		return err
 	}
-	if err := s.prepareMountPoint(ctx, id, m.MountPoint); err != nil {
+	if err := s.prepareMountPoint(ctx, id, m.Name, m.MountPoint); err != nil {
 		s.reportMountFailure(ctx, m, trigger, err, notify)
 		return err
 	}
@@ -428,12 +452,12 @@ func (s *Service) Unmount(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if err := s.releaseMountPoint(ctx, id, m.MountPoint); err != nil {
-		_ = s.repo.UpdateRuntime(ctx, id, domain.FuseStateError, err.Error())
+	if err := s.releaseMountPoint(ctx, m.ID, m.Name, m.MountPoint); err != nil {
+		_ = s.repo.UpdateRuntime(ctx, m.ID, domain.FuseStateError, err.Error())
 		s.log.Warn("FUSE 卸载失败", append(s.mountFields(m), "err", err)...)
 		return err
 	}
-	if err := s.repo.UpdateRuntime(ctx, id, domain.FuseStateUnmounted, ""); err != nil {
+	if err := s.repo.UpdateRuntime(ctx, m.ID, domain.FuseStateUnmounted, ""); err != nil {
 		s.log.Warn("更新 FUSE 卸载状态失败", append(s.mountFields(m), "err", err)...)
 		return err
 	}
@@ -531,22 +555,28 @@ func (s *Service) Stop(ctx context.Context) {
 	}
 }
 
-func (s *Service) releaseMountPoint(ctx context.Context, id int64, mountPoint string) error {
+func (s *Service) releaseMountPoint(ctx context.Context, id int64, mountName, mountPoint string) error {
+	if err := checkMountPointOwner(mountPoint, mountName, id); err != nil {
+		return err
+	}
 	unmountDone := make(chan error, 1)
 	go func() { unmountDone <- s.mgr.Unmount(ctx, id) }()
 	select {
 	case err := <-unmountDone:
 		if err == nil {
-			return forceReleaseMountPoint(mountPoint)
+			return forceReleaseMountPoint(mountPoint, mountName, id)
 		}
 		s.log.Warn("FUSE 正常卸载失败，尝试强制释放", "mount", mountPoint, "err", err)
 	case <-ctx.Done():
 		s.log.Warn("FUSE 正常卸载超时，尝试强制释放", "mount", mountPoint, "err", ctx.Err())
 	}
-	return forceReleaseMountPoint(mountPoint)
+	return forceReleaseMountPoint(mountPoint, mountName, id)
 }
 
-func (s *Service) prepareMountPoint(ctx context.Context, id int64, mountPoint string) error {
+func (s *Service) prepareMountPoint(ctx context.Context, id int64, mountName, mountPoint string) error {
+	if err := checkMountPointOwner(mountPoint, mountName, id); err != nil {
+		return err
+	}
 	_ = s.mgr.Unmount(ctx, id)
 	if err := reclaimMountPoint(mountPoint); err != nil {
 		return err
@@ -561,16 +591,15 @@ func (s *Service) unmountKnown(ctx context.Context, m *domain.FuseMount) error {
 	if m == nil {
 		return nil
 	}
-	if err := s.releaseMountPoint(ctx, m.ID, m.MountPoint); err != nil {
-		if isActiveMountState(m.State) {
-			_ = s.repo.UpdateRuntime(ctx, m.ID, domain.FuseStateError, err.Error())
-		}
+	// 启动时数据库里可能还留着早已停用、路径已被其他程序占用的记录，不能按路径强卸。
+	if !isActiveMountState(m.State) {
+		return nil
+	}
+	if err := s.releaseMountPoint(ctx, m.ID, m.Name, m.MountPoint); err != nil {
+		_ = s.repo.UpdateRuntime(ctx, m.ID, domain.FuseStateError, err.Error())
 		return err
 	}
-	if isActiveMountState(m.State) {
-		return s.repo.UpdateRuntime(ctx, m.ID, domain.FuseStateUnmounted, "")
-	}
-	return nil
+	return s.repo.UpdateRuntime(ctx, m.ID, domain.FuseStateUnmounted, "")
 }
 
 func (s *Service) cleanupOrphanMountDirs(known []*domain.FuseMount) {
@@ -591,16 +620,36 @@ func (s *Service) cleanupOrphanMountDirs(known []*domain.FuseMount) {
 		if _, ok := knownPaths[p]; ok {
 			continue
 		}
-		if err := forceReleaseMountPoint(p); err != nil {
-			s.log.Warn("清理孤立挂载目录失败", "path", p, "err", err)
-			continue
-		}
 		if err := removeMountPointDir(p); err != nil {
 			s.log.Warn("删除孤立挂载目录失败", "path", p, "err", err)
 			continue
 		}
 		s.log.Info("已清理孤立挂载目录", "path", p)
 	}
+}
+
+func removeEmptyMountPointDir(mountPoint string) error {
+	info, err := os.Lstat(mountPoint)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return domain.Errorf(domain.CodeValidation, "挂载点 %s 已存在且不是普通目录，请更换挂载点", mountPoint)
+	}
+	entries, err := os.ReadDir(mountPoint)
+	if err != nil {
+		return err
+	}
+	if len(entries) > 0 {
+		return domain.Errorf(domain.CodeValidation, "挂载点 %s 目录非空，请先清空或更换挂载点", mountPoint)
+	}
+	if err := removeEmptyDir(mountPoint); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (s *Service) ensureSourceDir(ctx context.Context, m *domain.FuseMount) error {

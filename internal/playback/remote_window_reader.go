@@ -333,12 +333,15 @@ func (r *remoteWindowReader) readRangeOnce(ctx context.Context, off int64, dest 
 	end := off + int64(len(dest)) - 1
 	link := r.lh.snapshot()
 	for try := 0; try < 2; try++ {
-		resp, err := r.svc.doRangeRequest(ctx, r.lh.accountID, link, off, end, r.lh.skipRangeLimit, r.lh.waitRangeLimit)
+		resp, err := r.svc.doRangeRequest(ctx, r.lh.accountID, link, off, end, r.lh.skipRangeLimit)
 		if err != nil {
 			return 0, err
 		}
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			_ = resp.Body.Close()
+			if try == 1 {
+				return 0, domain.Errorf(domain.CodeDriverError, "上游临时地址刷新后仍不可用：HTTP %d", resp.StatusCode)
+			}
 			newLink, refreshed, refreshErr := r.lh.refreshAfterFailure(ctx, link, resp.StatusCode)
 			if refreshErr != nil {
 				return 0, refreshErr

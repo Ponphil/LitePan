@@ -1,7 +1,6 @@
 package playback
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 )
@@ -15,7 +14,7 @@ func writeRedirect(w http.ResponseWriter, r *http.Request, res Resolved, intent 
 		if err == nil {
 			w.Header().Set("Location", url)
 			w.Header().Set("Accept-Ranges", "bytes")
-			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, res.File.Size))
+			w.Header().Set("Content-Range", byteRange{start: start, end: end}.contentRange(res.File.Size))
 			w.WriteHeader(http.StatusFound)
 			return
 		}

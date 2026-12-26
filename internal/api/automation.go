@@ -10,7 +10,9 @@ import (
 )
 
 type automationValidateDTO struct {
-	Actions []automation.RuleAction `json:"actions"`
+	Actions       []automation.RuleAction `json:"actions"`
+	TriggerType   string                  `json:"trigger_type"`
+	TriggerConfig map[string]any          `json:"trigger_config"`
 }
 
 func (h *Handler) listAutomationRules(w http.ResponseWriter, r *http.Request) {
@@ -123,7 +125,7 @@ func (h *Handler) validateAutomationRule(w http.ResponseWriter, r *http.Request)
 		writeErr(w, err)
 		return
 	}
-	data, err := h.automation.ValidateRule(r.Context(), in.Actions)
+	data, err := h.automation.ValidateRuleForTrigger(r.Context(), in.TriggerType, in.TriggerConfig, in.Actions)
 	if err != nil {
 		writeErr(w, err)
 		return

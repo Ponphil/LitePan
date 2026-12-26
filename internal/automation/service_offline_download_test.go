@@ -71,7 +71,7 @@ func TestMatchOfflineDownload(t *testing.T) {
 	}
 }
 
-func TestOfflineDownloadTriggerQueuesMatchingRunningRuleOnce(t *testing.T) {
+func TestOfflineDownloadTriggerQueuesOnce(t *testing.T) {
 	t.Parallel()
 
 	triggerConfig, _ := json.Marshal(map[string]any{
@@ -87,53 +87,30 @@ func TestOfflineDownloadTriggerQueuesMatchingRunningRuleOnce(t *testing.T) {
 		Actions:       []byte("[]"),
 		Status:        domain.AutomationStatusRunning,
 	}
-	service := New(Options{Rules: newAutomationRuleRepo(rule), Runs: &automationRunRepo{}})
-	service.runningRuleID = 99
-	event := eventbus.OfflineDownloadCompleted{
-		TaskID: "offline-1", AccountID: 7, TargetParentID: "child", TargetDisplayPath: "/电影/科幻",
-	}
+	for _, tt := range []struct {
+		name      string
+		runningID int64
+	}{
+		{"其他规则执行中", 99},
+		{"当前规则执行中", rule.ID},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			service := New(Options{Rules: newAutomationRuleRepo(rule), Runs: &automationRunRepo{}})
+			service.runningRuleID = tt.runningID
+			event := eventbus.OfflineDownloadCompleted{
+				TaskID: "offline-1", AccountID: 7, TargetParentID: "child", TargetDisplayPath: "/电影/科幻",
+			}
 
-	service.onOfflineDownloadCompleted(context.Background(), event)
-	service.onOfflineDownloadCompleted(context.Background(), event)
+			service.onOfflineDownloadCompleted(context.Background(), event)
+			service.onOfflineDownloadCompleted(context.Background(), event)
 
-	if got := len(service.pendingRuns); got != 1 {
-		t.Fatalf("匹配事件应去重后只排队一次，实际 %d", got)
-	}
-	if queued := service.pendingRuns[0]; queued.ruleID != rule.ID || queued.triggerSource != domain.AutomationTriggerOfflineDownload {
-		t.Fatalf("排队内容不正确: %#v", queued)
-	}
-}
-
-func TestOfflineDownloadTriggerQueuesOneRerunWhileSameRuleIsRunning(t *testing.T) {
-	t.Parallel()
-
-	triggerConfig, _ := json.Marshal(map[string]any{
-		"account_id": 7,
-		"parent_id":  "movies",
-		"path":       "/电影",
-	})
-	rule := &domain.AutomationRule{
-		ID:            21,
-		Name:          "离线完成后整理",
-		TriggerType:   domain.AutomationTriggerOfflineDownload,
-		TriggerConfig: triggerConfig,
-		Actions:       []byte("[]"),
-		Status:        domain.AutomationStatusRunning,
-	}
-	service := New(Options{Rules: newAutomationRuleRepo(rule), Runs: &automationRunRepo{}})
-	service.runningRuleID = rule.ID
-	event := eventbus.OfflineDownloadCompleted{
-		TaskID: "offline-1", AccountID: 7, TargetParentID: "child", TargetDisplayPath: "/电影/科幻",
-	}
-
-	service.onOfflineDownloadCompleted(context.Background(), event)
-	service.onOfflineDownloadCompleted(context.Background(), event)
-
-	if got := len(service.pendingRuns); got != 1 {
-		t.Fatalf("规则运行期间应合并为一次后续执行，实际 %d", got)
-	}
-	if queued := service.pendingRuns[0]; queued.ruleID != rule.ID || queued.triggerSource != domain.AutomationTriggerOfflineDownload {
-		t.Fatalf("排队内容不正确: %#v", queued)
+			if got := len(service.pendingRuns); got != 1 {
+				t.Fatalf("匹配事件应去重后只排队一次，实际 %d", got)
+			}
+			if queued := service.pendingRuns[0]; queued.ruleID != rule.ID || queued.triggerSource != domain.AutomationTriggerOfflineDownload {
+				t.Fatalf("排队内容不正确: %#v", queued)
+			}
+		})
 	}
 }
 

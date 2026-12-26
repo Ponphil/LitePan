@@ -37,9 +37,12 @@ type linkHolder struct {
 	ua             string
 	playback       bool
 	skipRangeLimit bool
-	waitRangeLimit bool
 	refreshLeft    int
 	generation     int64
+}
+
+func newLinkHolder(s *Service, link domain.DownloadInfo, accountID int64, fileID, ua string) *linkHolder {
+	return &linkHolder{svc: s, link: link, accountID: accountID, fileID: fileID, ua: ua, refreshLeft: 2}
 }
 
 func (lh *linkHolder) snapshot() domain.DownloadInfo {
@@ -221,7 +224,7 @@ func writeAll(w io.Writer, data []byte) error {
 func (s *Service) pipeUpstreamRange(ctx context.Context, w io.Writer, lh *linkHolder, start, end int64) error {
 	link := lh.snapshot()
 	for try := 0; try < 2; try++ {
-		resp, err := s.doRangeRequest(ctx, lh.accountID, link, start, end, lh.skipRangeLimit, lh.waitRangeLimit)
+		resp, err := s.doRangeRequest(ctx, lh.accountID, link, start, end, lh.skipRangeLimit)
 		if err != nil {
 			if try == 0 && ctx.Err() == nil {
 				newLink, refreshed, rerr := lh.refreshAfterFailure(ctx, link, 0)
@@ -237,6 +240,9 @@ func (s *Service) pipeUpstreamRange(ctx context.Context, w io.Writer, lh *linkHo
 		}
 		if shouldRefreshUpstreamStatus(resp.StatusCode) {
 			resp.Body.Close()
+			if try == 1 {
+				return domain.Errorf(domain.CodeDriverError, "上游临时地址刷新后仍不可用：HTTP %d", resp.StatusCode)
+			}
 			newLink, refreshed, rerr := lh.refreshAfterFailure(ctx, link, resp.StatusCode)
 			if rerr != nil {
 				return rerr
@@ -320,7 +326,7 @@ func (g *growBuffer) Write(p []byte) (int, error) {
 func (g *growBuffer) Bytes() []byte { return g.b }
 
 func (s *Service) probeSizeViaRange0(ctx context.Context, lh *linkHolder) (int64, error) {
-	resp, err := s.doRangeRequest(ctx, lh.accountID, lh.snapshot(), 0, 0, lh.skipRangeLimit, lh.waitRangeLimit)
+	resp, err := s.doRangeRequest(ctx, lh.accountID, lh.snapshot(), 0, 0, lh.skipRangeLimit)
 	if err != nil {
 		return 0, err
 	}
@@ -351,15 +357,11 @@ func parseContentRangeTotal(v string) (int64, error) {
 	return n, nil
 }
 
-func (s *Service) doRangeRequest(ctx context.Context, accountID int64, link domain.DownloadInfo, start, end int64, skipLimit, waitLimit bool) (*http.Response, error) {
+func (s *Service) doRangeRequest(ctx context.Context, accountID int64, link domain.DownloadInfo, start, end int64, skipLimit bool) (*http.Response, error) {
 	var release func()
 	if !skipLimit {
 		var err error
-		if waitLimit {
-			release, err = s.rangeLimits.acquireBlocking(ctx, accountID, link.Concurrency)
-		} else {
-			release, err = s.rangeLimits.acquire(ctx, accountID, link.Concurrency)
-		}
+		release, err = s.rangeLimits.acquire(ctx, accountID, link.Concurrency)
 		if err != nil {
 			return nil, err
 		}

@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"golang.org/x/net/webdav"
 
@@ -55,11 +54,17 @@ type Server struct {
 	putLocks [64]sync.Mutex
 }
 
-type webDAVHandlerError struct {
-	err error
+type propfindState struct {
+	err      error
+	children map[string]*nodeInfo
 }
 
-type webDAVHandlerErrorKey struct{}
+type propfindStateKey struct{}
+
+func currentPropfind(ctx context.Context) *propfindState {
+	state, _ := ctx.Value(propfindStateKey{}).(*propfindState)
+	return state
+}
 
 func New(d Deps) *Server {
 	log := d.Logs
@@ -84,7 +89,7 @@ func New(d Deps) *Server {
 		FileSystem: fs,
 		LockSystem: webdav.NewMemLS(),
 		Logger: func(r *http.Request, err error) {
-			if captured, ok := r.Context().Value(webDAVHandlerErrorKey{}).(*webDAVHandlerError); ok {
+			if captured := currentPropfind(r.Context()); captured != nil {
 				captured.err = err
 			}
 			if err != nil && log.Enabled(r.Context(), slog.LevelDebug) {
@@ -116,6 +121,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.authenticate(w, r) {
 		return
 	}
+	// 文件句柄只提供属性，交给 x/net 执行 COPY 会先删除目标再复制空内容。
+	if r.Method == "COPY" {
+		http.Error(w, "WebDAV COPY 未实现", http.StatusNotImplemented)
+		return
+	}
 	r = r.WithContext(withAccountListCache(r.Context()))
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		if s.serveRead(w, r) {
@@ -123,7 +133,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Method == http.MethodPut {
-		r = r.WithContext(contextWithUploadTimes(r.Context(), r.Header))
 		s.servePut(w, r)
 		return
 	}
@@ -137,15 +146,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var captured *webDAVHandlerError
+	var captured *propfindState
 	if r.Method == "PROPFIND" {
-		captured = &webDAVHandlerError{}
-		r = r.WithContext(context.WithValue(r.Context(), webDAVHandlerErrorKey{}, captured))
+		captured = &propfindState{}
+		// Depth: 1 只需本层快照。复用 Readdir 的属性，避免逐项回查父目录和打开子目录。
+		if r.Header.Get("Depth") == "1" {
+			captured.children = make(map[string]*nodeInfo)
+		}
+		r = r.WithContext(context.WithValue(r.Context(), propfindStateKey{}, captured))
 	}
 
 	if s.useBufferedHandler(r.Method) {
 		brw := newBufferedResponseWriter()
 		s.handler.ServeHTTP(brw, r)
+		if r.Method == http.MethodOptions {
+			brw.Header().Set("Allow", strings.ReplaceAll(brw.Header().Get("Allow"), ", COPY", ""))
+		}
 		if r.Method == "PROPFIND" {
 			normalizePropfindErrorResponse(brw, captured.err)
 			s.storePropfindCache(r, webPath, brw.statusCode, brw.body)
@@ -158,10 +174,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func normalizePropfindErrorResponse(w *bufferedResponseWriter, err error) {
-	if w == nil || w.statusCode != http.StatusMethodNotAllowed {
+	// x/net 可能先写 207 再报告遍历失败，不能把半截 XML 发给客户端或写入缓存。
+	if w == nil {
+		return
+	}
+	partial := w.statusCode == http.StatusMultiStatus && err != nil
+	if w.statusCode != http.StatusMethodNotAllowed && !partial {
 		return
 	}
 	status, message := webDAVErrorResponse(err)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Del("Content-Length")
 	w.statusCode = status
 	w.body = []byte(message)
 }
@@ -198,7 +221,7 @@ func (s *Server) propfindAccountID(ctx context.Context, webPath string) int64 {
 
 func (s *Server) tryServeCachedPropfind(w http.ResponseWriter, r *http.Request, webPath string) bool {
 	wc := s.wc
-	if wc == nil {
+	if wc == nil || !propfindRequestCacheable(r) {
 		return false
 	}
 	accountID := s.propfindAccountID(r.Context(), webPath)
@@ -215,9 +238,13 @@ func (s *Server) tryServeCachedPropfind(w http.ResponseWriter, r *http.Request, 
 	return true
 }
 
+func propfindRequestCacheable(r *http.Request) bool {
+	return r.ContentLength == 0 && len(r.TransferEncoding) == 0
+}
+
 func (s *Server) storePropfindCache(r *http.Request, webPath string, status int, body []byte) {
 	wc := s.wc
-	if wc == nil || status != http.StatusMultiStatus || len(body) == 0 {
+	if wc == nil || !propfindRequestCacheable(r) || status != http.StatusMultiStatus || len(body) == 0 {
 		return
 	}
 	accountID := s.propfindAccountID(r.Context(), webPath)
@@ -332,15 +359,11 @@ func (s *Server) serveRead(w http.ResponseWriter, r *http.Request) bool {
 func writeFileHead(w http.ResponseWriter, node *Node) {
 	item := node.Item
 	etag := stableFileETag(item)
-	if item.IsDir {
-		w.Header().Set("Content-Type", "httpd/unix-directory")
-	} else {
-		ctype := mime.TypeByExtension(path.Ext(item.Name))
-		if ctype == "" {
-			ctype = "application/octet-stream"
-		}
-		w.Header().Set("Content-Type", ctype)
+	ctype := mime.TypeByExtension(path.Ext(item.Name))
+	if ctype == "" {
+		ctype = "application/octet-stream"
 	}
+	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("ETag", etag)
 	if item.Size > 0 {
@@ -353,11 +376,10 @@ func writeFileHead(w http.ResponseWriter, node *Node) {
 }
 
 func stableFileETag(item domain.FileItem) string {
-	mod := item.ModTime
-	if mod.IsZero() {
-		mod = time.Unix(0, 0)
+	if item.ModTime.IsZero() {
+		return fmt.Sprintf(`W/"%x-%d"`, item.ID, item.Size)
 	}
-	return fmt.Sprintf(`"%x-%d-%d"`, item.ID, item.Size, mod.UnixNano())
+	return fmt.Sprintf(`"%x-%d-%d"`, item.ID, item.Size, item.ModTime.UnixNano())
 }
 
 func resourcePath(r *http.Request) string {
@@ -365,22 +387,7 @@ func resourcePath(r *http.Request) string {
 }
 
 func stripMountPrefix(urlPath string) string {
-	p := strings.TrimPrefix(urlPath, mountPrefix)
-	if p == "" || p == "/" {
-		return "/"
-	}
-	return cleanWebPath(p)
-}
-
-func cleanWebPath(p string) string {
-	p = strings.TrimSpace(p)
-	if p == "" {
-		return "/"
-	}
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p
-	}
-	return pathClean(p)
+	return pathClean(strings.TrimPrefix(urlPath, mountPrefix))
 }
 
 func writeDomainErr(w http.ResponseWriter, err error) {
