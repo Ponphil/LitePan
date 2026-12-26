@@ -1,0 +1,108 @@
+import { http } from "./client";
+
+export interface PluginInputField {
+  key: string;
+  label: string;
+  type: "account" | "file" | "text";
+  required?: boolean;
+  placeholder?: string;
+  default?: string;
+  account_key?: string;
+  file_filter?: "media";
+}
+
+export interface PluginTool {
+  id: string;
+  name: string;
+  description?: string;
+  timeout_seconds?: number;
+  inputs?: PluginInputField[];
+}
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  author?: string;
+  version: string;
+  description?: string;
+  style?: string;
+  ui?: string;
+  ui_bare?: boolean;
+  ui_size?: "sm" | "md" | "lg" | "xl";
+  ui_hide_title?: boolean;
+  api_version: number;
+  permissions?: string[];
+  executables: Record<string, string>;
+  tools: PluginTool[];
+}
+
+export interface InstalledPlugin {
+  id: string;
+  name: string;
+  author?: string;
+  version: string;
+  description?: string;
+  style?: string;
+  ui?: string;
+  ui_bare?: boolean;
+  ui_size?: "sm" | "md" | "lg" | "xl";
+  ui_hide_title?: boolean;
+  api_version: number;
+  permissions?: string[];
+  tools: PluginTool[];
+  logo?: string;
+  enabled: boolean;
+  installed_at: string;
+}
+
+export interface PluginListResponse {
+  plugins: InstalledPlugin[];
+  platform: string;
+  supported_scopes: string[];
+  permissions: Record<string, string>;
+}
+
+export interface PluginStaged {
+  upload_id: string;
+  manifest: PluginManifest;
+  logo?: string;
+}
+
+export interface PluginResultItem {
+  label: string;
+  value: string;
+  tone?: "success" | "error" | "warning" | "muted" | string;
+}
+
+export interface PluginToolResult {
+  ok: boolean;
+  title?: string;
+  summary?: string;
+  items?: PluginResultItem[];
+  notes?: string[];
+  data?: unknown;
+}
+
+export const pluginsApi = {
+  list: () => http.get<PluginListResponse>("/admin/plugins/"),
+  inspect: (file: File) => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return http.form<PluginStaged>("/admin/plugins/inspect", form);
+  },
+  install: (uploadId: string) =>
+    http.post<InstalledPlugin>("/admin/plugins/install", { upload_id: uploadId }),
+  toggle: (id: string) =>
+    http.post<InstalledPlugin>(`/admin/plugins/${encodeURIComponent(id)}/toggle`),
+  uninstall: (id: string) =>
+    http.del<{ id: string }>(`/admin/plugins/${encodeURIComponent(id)}`),
+  runTool: (id: string, tool: string, input: Record<string, unknown>, signal?: AbortSignal) =>
+    http.postWithTimeout<PluginToolResult>(
+      `/admin/plugins/${encodeURIComponent(id)}/tools/${encodeURIComponent(tool)}/run`,
+      { input },
+      150_000,
+      signal,
+    ),
+  uiSession: (id: string) =>
+    http.get<{ token: string }>(`/admin/plugins/${encodeURIComponent(id)}/ui-session`),
+};

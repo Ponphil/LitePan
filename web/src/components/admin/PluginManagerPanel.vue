@@ -1,0 +1,476 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from "vue";
+import AppButton from "@/components/base/AppButton.vue";
+import AppModal from "@/components/base/AppModal.vue";
+import ModalCloseButton from "@/components/base/ModalCloseButton.vue";
+import ToolCard from "@/components/admin/ToolCard.vue";
+import PluginToolDialog from "@/components/admin/PluginToolDialog.vue";
+import PluginUIDialog from "@/components/admin/PluginUIDialog.vue";
+import SvgIcon from "@/components/icons/SvgIcon.vue";
+import { getApiErrorMessage } from "@/api/client";
+import {
+  pluginsApi,
+  type InstalledPlugin,
+  type PluginListResponse,
+  type PluginStaged,
+  type PluginTool,
+} from "@/api/plugins";
+import { confirm } from "@/composables/useConfirm";
+import { toast } from "@/composables/useToast";
+
+const props = withDefaults(defineProps<{ searchQuery?: string; embedded?: boolean }>(), { searchQuery: "", embedded: false });
+const emit = defineEmits<{ count: [number]; "match-count": [number] }>();
+
+const loading = ref(false);
+const loadError = ref("");
+const plugins = ref<InstalledPlugin[]>([]);
+const meta = ref<PluginListResponse | null>(null);
+const fileInput = ref<HTMLInputElement | null>(null);
+const pendingInstall = ref<PluginStaged | null>(null);
+const inspecting = ref(false);
+const installing = ref(false);
+const togglingID = ref("");
+const uninstallingID = ref("");
+const toolDialogOpen = ref(false);
+const customUIDialogOpen = ref(false);
+const openingPluginID = ref("");
+const activePlugin = ref<InstalledPlugin | null>(null);
+const activeTool = ref<PluginTool | null>(null);
+
+function installedOrder(a: InstalledPlugin, b: InstalledPlugin) {
+  const at = Date.parse(a.installed_at);
+  const bt = Date.parse(b.installed_at);
+  const av = Number.isFinite(at) ? at : 0;
+  const bv = Number.isFinite(bt) ? bt : 0;
+  if (av !== bv) return av - bv;
+  return a.name.localeCompare(b.name, "zh-CN") || a.id.localeCompare(b.id);
+}
+
+const orderedPlugins = computed(() => [...plugins.value].sort(installedOrder));
+
+const filtered = computed(() => {
+  const query = props.searchQuery.trim().toLowerCase();
+  const list = orderedPlugins.value;
+  if (!query) return list;
+  return list.filter((plugin) => [
+    plugin.name,
+    plugin.description || "",
+    plugin.id,
+    ...plugin.tools.map((tool) => `${tool.name} ${tool.description || ""}`),
+  ].join(" ").toLowerCase().includes(query));
+});
+
+watch(
+  () => filtered.value.length,
+  (count) => emit("match-count", count),
+  { immediate: true },
+);
+
+function permissionLabel(scope: string) {
+  return meta.value?.permissions[scope] || scope;
+}
+
+async function loadPlugins(showError = true) {
+  loading.value = true;
+  loadError.value = "";
+  try {
+    const data = await pluginsApi.list();
+    plugins.value = data.plugins || [];
+    meta.value = data;
+    emit("count", plugins.value.length);
+  } catch (e) {
+    loadError.value = getApiErrorMessage(e, "加载插件失败");
+    if (showError) toast.error(loadError.value);
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(() => void loadPlugins(false));
+
+function choosePackage() {
+  fileInput.value?.click();
+}
+
+async function handleFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith(".lpp")) {
+    toast.error("请选择 .lpp 插件包");
+    return;
+  }
+  inspecting.value = true;
+  try {
+    pendingInstall.value = await pluginsApi.inspect(file);
+  } catch (e) {
+    toast.error(getApiErrorMessage(e, "读取插件包失败"));
+  } finally {
+    inspecting.value = false;
+  }
+}
+
+function cancelInstall() {
+  if (installing.value) return;
+  pendingInstall.value = null;
+}
+
+async function confirmInstall() {
+  if (!pendingInstall.value || installing.value) return;
+  installing.value = true;
+  try {
+    const installed = await pluginsApi.install(pendingInstall.value.upload_id);
+    pendingInstall.value = null;
+    toast.success(`已安装插件：${installed.name}`);
+    await loadPlugins();
+  } catch (e) {
+    toast.error(getApiErrorMessage(e, "安装插件失败"));
+  } finally {
+    installing.value = false;
+  }
+}
+
+async function togglePlugin(plugin: InstalledPlugin) {
+  if (togglingID.value) return;
+  togglingID.value = plugin.id;
+  try {
+    const updated = await pluginsApi.toggle(plugin.id);
+    const index = plugins.value.findIndex((item) => item.id === updated.id);
+    if (index >= 0) plugins.value[index] = updated;
+    toast.success(`${updated.name} 已${updated.enabled ? "启用" : "停用"}`);
+  } catch (e) {
+    toast.error(getApiErrorMessage(e, "修改插件状态失败"));
+  } finally {
+    togglingID.value = "";
+  }
+}
+
+async function uninstallPlugin(plugin: InstalledPlugin) {
+  if (uninstallingID.value) return;
+  const ok = await confirm({
+    title: `卸载「${plugin.name}」？`,
+    message: "将删除它的本地文件，并收回它调用 LitePan 接口的权限。",
+    confirmText: "卸载",
+    danger: true,
+  }).catch(() => false);
+  if (!ok) return;
+  uninstallingID.value = plugin.id;
+  try {
+    await pluginsApi.uninstall(plugin.id);
+    if (activePlugin.value?.id === plugin.id) {
+      toolDialogOpen.value = false;
+      customUIDialogOpen.value = false;
+    }
+    toast.success(`已卸载插件：${plugin.name}`);
+    await loadPlugins();
+  } catch (e) {
+    toast.error(getApiErrorMessage(e, "卸载插件失败"));
+  } finally {
+    uninstallingID.value = "";
+  }
+}
+
+function openTool(plugin: InstalledPlugin, tool: PluginTool) {
+  activePlugin.value = plugin;
+  activeTool.value = tool;
+  if (plugin.ui) {
+    openingPluginID.value = plugin.id;
+    customUIDialogOpen.value = true;
+  } else {
+    toolDialogOpen.value = true;
+  }
+}
+
+function closeCustomUI() {
+  customUIDialogOpen.value = false;
+  openingPluginID.value = "";
+}
+</script>
+
+<template>
+  <div class="plugin-manager" :class="{ 'plugin-manager--embedded': embedded }">
+    <input
+      ref="fileInput"
+      class="plugin-manager__file"
+      type="file"
+      accept=".lpp"
+      @change="handleFile"
+    >
+    <p v-if="loading && !plugins.length" class="plugin-manager__state">正在读取插件…</p>
+    <div v-else-if="loadError && !plugins.length" class="plugin-manager__state plugin-manager__state--error">
+      {{ loadError }}
+      <AppButton size="sm" variant="secondary" @click="loadPlugins()">重试</AppButton>
+    </div>
+    <template v-else>
+      <div v-if="!embedded && !filtered.length && searchQuery.trim()" class="plugin-manager__state">没有匹配的插件</div>
+      <div v-else class="plugin-manager__grid">
+        <ToolCard
+          v-for="plugin in filtered"
+          :key="plugin.id"
+          :name="plugin.name"
+          :driver="plugin.author ? `${plugin.author} · v${plugin.version}` : `v${plugin.version}`"
+          :logo-text="plugin.name.slice(0, 1)"
+          :logo-src="plugin.logo || ''"
+          logo-fit="contain"
+          :tags="plugin.enabled ? [{ label: '插件' }] : [{ label: '已停用', variant: 'warn' }, { label: '插件' }]"
+        >
+          <template #name-after>
+            <button
+              class="plugin-card__uninstall"
+              type="button"
+              :aria-label="`卸载 ${plugin.name}`"
+              :aria-busy="uninstallingID === plugin.id"
+              :title="uninstallingID === plugin.id ? '正在卸载…' : `卸载 ${plugin.name}`"
+              :disabled="uninstallingID === plugin.id"
+              @click="uninstallPlugin(plugin)"
+            >
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <path d="M3 4h10" stroke-linecap="round" />
+                <path d="M6 4V3.2c0-.7.5-1.2 1.2-1.2h1.6c.7 0 1.2.5 1.2 1.2V4" />
+                <path d="M5 6v7c0 .6.4 1 1 1h4c.6 0 1-.4 1-1V6" />
+              </svg>
+            </button>
+          </template>
+          <template #toggle>
+            <button
+              class="check-toggle"
+              type="button"
+              :class="{ on: plugin.enabled }"
+              :aria-label="plugin.enabled ? `停用 ${plugin.name}` : `启用 ${plugin.name}`"
+              :disabled="togglingID === plugin.id"
+              :title="plugin.enabled ? '停用插件' : '启用插件'"
+              @click="togglePlugin(plugin)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M3.5 8.5 6.5 11.5 12.5 4.5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </button>
+          </template>
+          {{ plugin.description || "此插件未填写说明" }}
+          <template #actions>
+            <AppButton
+              v-for="tool in plugin.tools"
+              :key="tool.id"
+              size="sm"
+              variant="secondary"
+              :disabled="!plugin.enabled || openingPluginID === plugin.id"
+              :aria-busy="openingPluginID === plugin.id"
+              @click="openTool(plugin, tool)"
+            >
+              {{ openingPluginID === plugin.id ? "打开中…" : tool.name }}
+            </AppButton>
+          </template>
+        </ToolCard>
+        <button
+          v-if="!searchQuery.trim()"
+          class="plugin-add-card"
+          type="button"
+          :disabled="inspecting"
+          @click="choosePackage"
+        >
+          <span class="plugin-add-card__plus">＋</span>
+          <span class="plugin-add-card__label">{{ inspecting ? "正在读取…" : "安装插件" }}</span>
+          <span class="plugin-add-card__desc">通过 .lpp 安装；插件以独立子进程运行，仅能调用清单中声明的宿主 API 权限。</span>
+        </button>
+      </div>
+    </template>
+
+    <AppModal
+      :open="!!pendingInstall"
+      bare
+      @close="cancelInstall"
+    >
+      <div v-if="pendingInstall" class="plugin-install-dialog">
+          <ModalCloseButton class="plugin-install__close" :disabled="installing" @click="cancelInstall" />
+          <h2 class="plugin-install__heading">安装插件</h2>
+          <div class="plugin-install__logo" :class="{ 'plugin-install__logo--image': pendingInstall.logo }" aria-hidden="true">
+            <img v-if="pendingInstall.logo" :src="pendingInstall.logo" alt="">
+            <template v-else>{{ pendingInstall.manifest.name.slice(0, 1) }}</template>
+          </div>
+          <h3 class="plugin-install__name">{{ pendingInstall.manifest.name }}</h3>
+          <div class="plugin-install__byline">
+            {{ pendingInstall.manifest.author ? `${pendingInstall.manifest.author} · v${pendingInstall.manifest.version}` : `v${pendingInstall.manifest.version}` }}
+          </div>
+          <p v-if="pendingInstall.manifest.description" class="plugin-install__desc">{{ pendingInstall.manifest.description }}</p>
+          <div class="plugin-install__permission-box">
+            <div class="plugin-install__permission-title">
+              将获得这些权限（{{ (pendingInstall.manifest.permissions || []).length }} 项）
+            </div>
+            <ul class="plugin-install__permissions">
+              <li v-for="scope in pendingInstall.manifest.permissions || []" :key="scope">
+                <svg class="plugin-install__check" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="m3.3 8.4 2.8 2.9 6.6-6.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>{{ permissionLabel(scope) }}</span>
+              </li>
+            </ul>
+          </div>
+          <p class="plugin-install__warning">
+            <SvgIcon name="shield" :size="13" />
+            <span>插件以当前系统用户运行，token 只限制 API 调用，不是安全沙箱。请只安装你信任的插件包。</span>
+          </p>
+          <div class="plugin-install__actions">
+            <AppButton type="button" variant="primary" block :disabled="installing" @click="confirmInstall">
+              {{ installing ? "安装中…" : "同意并安装" }}
+            </AppButton>
+          </div>
+      </div>
+    </AppModal>
+
+    <PluginToolDialog
+      :open="toolDialogOpen"
+      :plugin="activePlugin"
+      :tool="activeTool"
+      @close="toolDialogOpen = false"
+    />
+    <PluginUIDialog
+      :open="customUIDialogOpen"
+      :plugin="activePlugin"
+      :tool="activeTool"
+      @close="closeCustomUI"
+      @ready="openingPluginID = ''"
+    />
+  </div>
+</template>
+
+<style scoped>
+.plugin-manager { min-width: 0; }
+.plugin-manager--embedded { display: contents; }
+.plugin-manager--embedded .plugin-manager__grid { display: contents; }
+.plugin-manager--embedded .plugin-manager__state { grid-column: 1 / -1; }
+.plugin-manager__file { display: none; }
+.plugin-manager__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: 16px; }
+.plugin-card__uninstall {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--danger);
+  opacity: 0.56;
+  cursor: pointer;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+.plugin-card__uninstall svg { width: 13px; height: 13px; }
+.plugin-card__uninstall:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  opacity: 1;
+}
+.plugin-card__uninstall:disabled { cursor: wait; opacity: 0.35; }
+.plugin-card__uninstall:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  outline-offset: 1px;
+  opacity: 1;
+}
+.plugin-add-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 120px;
+  padding: 20px 24px;
+  border: 2px dashed var(--border);
+  border-radius: var(--radius-xl);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  transition: var(--transition);
+  cursor: pointer;
+}
+.plugin-add-card:hover:not(:disabled) {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+.plugin-add-card:disabled { cursor: wait; opacity: 0.7; }
+.plugin-add-card__plus { font-size: 28px; line-height: 1; }
+.plugin-add-card__label { font-weight: 600; }
+.plugin-add-card__desc {
+  max-width: 300px;
+  color: inherit;
+  opacity: 0.72;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.55;
+  text-align: center;
+}
+.plugin-manager__state { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0; padding: 46px 0; color: var(--text-muted); font-size: 13px; }
+.plugin-manager__state--error { color: var(--danger); }
+.plugin-install-dialog {
+  position: relative;
+  width: min(420px, calc(100vw - 40px));
+  padding: 20px 24px;
+  text-align: center;
+}
+.plugin-install__close { position: absolute; top: 7px; right: 7px; }
+.plugin-install__heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.plugin-install__logo {
+  display: grid;
+  place-items: center;
+  width: 55px;
+  height: 55px;
+  margin: 0 auto;
+  border-radius: 15px;
+  background: var(--brand-gradient);
+  box-shadow: 0 8px 18px rgba(76, 116, 223, 0.24);
+  color: #fff;
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1;
+}
+.plugin-install__logo--image {
+  overflow: hidden;
+  background: var(--surface-sunken);
+  box-shadow: none;
+}
+.plugin-install__logo img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.plugin-install__name { margin: 10px 0 0; color: var(--text); font-size: 20px; font-weight: 700; line-height: 1.35; letter-spacing: -0.01em; }
+.plugin-install__byline { margin-top: 2px; color: var(--text-muted); font-size: 11.5px; font-weight: 500; }
+.plugin-install__desc { max-width: 350px; margin: 8px auto 0; color: var(--text-muted); font-size: 12.5px; line-height: 1.65; text-wrap: balance; }
+.plugin-install__permission-box { margin-top: 17px; padding: 15px 16px 14px; border-radius: 12px; background: var(--surface-sunken); text-align: left; }
+.plugin-install__permission-title { margin: 0 0 8px; color: var(--text); font-size: 11.5px; font-weight: 650; line-height: 1.45; }
+.plugin-install__permissions { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.plugin-install__permissions li { display: flex; align-items: flex-start; gap: 8px; color: var(--text-regular); font-size: 12px; line-height: 1.55; }
+.plugin-install__check { flex: none; width: 15px; height: 15px; margin-top: 1px; color: var(--brand); }
+.plugin-install__warning {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 7px;
+  margin: 14px 0 0;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+  text-align: left;
+}
+.plugin-install__warning :deep(.lp-svg-icon) { margin-top: 1px; color: #8291a7; }
+.plugin-install__actions { margin-top: 16px; }
+@media (max-width: 1100px) { .plugin-manager__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) {
+  .plugin-manager__grid { grid-template-columns: minmax(0, 1fr); }
+}
+</style>

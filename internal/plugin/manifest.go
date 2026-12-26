@@ -1,0 +1,249 @@
+package plugin
+
+import (
+	"fmt"
+	"path"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+)
+
+const APIVersion = 1
+
+var (
+	manifestIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+	versionPattern    = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$`)
+)
+
+// 权限标签是插件可申请 scope 的完整白名单。
+var permissionLabels = map[string]string{
+	"accounts.read":          "读取网盘账号列表",
+	"files.read":             "读取网盘文件列表和文件信息",
+	"files.stream":           "读取网盘文件内容（支持 Range）",
+	"files.upload":           "上传文件到网盘",
+	"files.write":            "创建文件夹、重命名、移动和复制网盘文件",
+	"files.delete":           "删除网盘文件或文件夹",
+	"caches.invalidate":      "按宿主失效联动清理元数据缓存和 FUSE 读缓存",
+	"databases.maintenance":  "清理数据库残留并按不透明计划压缩 SQLite 空闲页",
+	"local-resources.read":   "读取受管的本地数据目录和占用事实",
+	"local-resources.delete": "通过宿主复核删除受管的本地文件",
+	"local-upload.read":      "读取从服务器上传的目录映射",
+	"local-upload.write":     "修改从服务器上传的目录映射",
+	"playback.read":          "读取播放解析信息并执行受限的只读 HEAD / Range 请求",
+}
+
+type InputField struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Type        string `json:"type"`
+	Required    bool   `json:"required,omitempty"`
+	Placeholder string `json:"placeholder,omitempty"`
+	Default     string `json:"default,omitempty"`
+	AccountKey  string `json:"account_key,omitempty"`
+	FileFilter  string `json:"file_filter,omitempty"`
+}
+
+type Tool struct {
+	ID             string       `json:"id"`
+	Name           string       `json:"name"`
+	Description    string       `json:"description,omitempty"`
+	TimeoutSeconds int          `json:"timeout_seconds,omitempty"`
+	Inputs         []InputField `json:"inputs,omitempty"`
+	Hidden         bool         `json:"hidden,omitempty"` // 供宿主内部调用，不对用户展示
+}
+
+// VirtualSourceSpec 声明插件向虚拟媒体源驱动发布资源的入口。
+type VirtualSourceSpec struct {
+	Name        string `json:"name"`
+	ListTool    string `json:"list_tool"`
+	ResolveTool string `json:"resolve_tool"`
+}
+
+type Manifest struct {
+	ID            string             `json:"id"`
+	Name          string             `json:"name"`
+	Author        string             `json:"author,omitempty"`
+	Version       string             `json:"version"`
+	Description   string             `json:"description,omitempty"`
+	Style         string             `json:"style,omitempty"`
+	UI            string             `json:"ui,omitempty"`
+	UIBare        bool               `json:"ui_bare,omitempty"`
+	UISize        string             `json:"ui_size,omitempty"`
+	UIHideTitle   bool               `json:"ui_hide_title,omitempty"`
+	APIVersion    int                `json:"api_version"`
+	Permissions   []string           `json:"permissions,omitempty"`
+	Executables   map[string]string  `json:"executables"`
+	Tools         []Tool             `json:"tools"`
+	VirtualSource *VirtualSourceSpec `json:"virtual_source,omitempty"`
+}
+
+func PlatformKey(goos, goarch string) string {
+	return goos + "-" + goarch
+}
+
+func CurrentPlatformKey() string {
+	return PlatformKey(runtime.GOOS, runtime.GOARCH)
+}
+
+func SupportedScopes() []string {
+	out := make([]string, 0, len(permissionLabels))
+	for scope := range permissionLabels {
+		out = append(out, scope)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func PermissionLabel(scope string) string {
+	return permissionLabels[scope]
+}
+
+// ValidateManifest 在安装前收敛 manifest 的可信输入边界。
+func ValidateManifest(manifest Manifest) error {
+	if !manifestIDPattern.MatchString(manifest.ID) {
+		return fmt.Errorf("插件 ID 不合法")
+	}
+	if strings.TrimSpace(manifest.Name) == "" || len([]rune(manifest.Name)) > 80 {
+		return fmt.Errorf("插件名称不能为空且不能超过 80 个字符")
+	}
+	if len([]rune(manifest.Author)) > 80 {
+		return fmt.Errorf("作者名称不能超过 80 个字符")
+	}
+	if !versionPattern.MatchString(manifest.Version) {
+		return fmt.Errorf("插件版本号不合法")
+	}
+	if manifest.Style != "" {
+		cleaned, err := cleanPackagePath(manifest.Style)
+		if err != nil || cleaned != manifest.Style || !strings.HasSuffix(strings.ToLower(manifest.Style), ".css") {
+			return fmt.Errorf("插件样式必须是包内的 .css 文件路径")
+		}
+	}
+	if manifest.UI != "" {
+		cleaned, err := cleanPackagePath(manifest.UI)
+		if err != nil || cleaned != manifest.UI || !strings.HasPrefix(manifest.UI, "ui/") || !strings.HasSuffix(strings.ToLower(manifest.UI), ".html") {
+			return fmt.Errorf("插件 UI 入口必须是 ui/ 目录内的 .html 文件")
+		}
+	}
+	if manifest.UISize != "" {
+		switch manifest.UISize {
+		case "sm", "md", "lg", "xl":
+		default:
+			return fmt.Errorf("ui_size 只能是 sm、md、lg 或 xl")
+		}
+	}
+	if manifest.APIVersion != APIVersion {
+		return fmt.Errorf("插件 API 版本不兼容（需要 %d）", APIVersion)
+	}
+	seenScopes := make(map[string]bool)
+	for _, scope := range manifest.Permissions {
+		if _, ok := permissionLabels[scope]; !ok {
+			return fmt.Errorf("未支持的权限：%s", scope)
+		}
+		if seenScopes[scope] {
+			return fmt.Errorf("权限重复：%s", scope)
+		}
+		seenScopes[scope] = true
+	}
+	if len(manifest.Executables) == 0 {
+		return fmt.Errorf("缺少平台可执行文件声明")
+	}
+	for platform, executable := range manifest.Executables {
+		if !platformKeyPattern.MatchString(platform) {
+			return fmt.Errorf("平台声明不合法：%s", platform)
+		}
+		if _, err := cleanPackagePath(executable); err != nil {
+			return fmt.Errorf("平台 %s 的可执行文件路径不合法", platform)
+		}
+	}
+	if _, ok := manifest.Executables[CurrentPlatformKey()]; !ok {
+		return fmt.Errorf("插件包不包含当前平台（%s）的可执行文件", CurrentPlatformKey())
+	}
+	if len(manifest.Tools) == 0 {
+		return fmt.Errorf("插件至少需要声明一个工具")
+	}
+	seenTools := make(map[string]bool)
+	for i := range manifest.Tools {
+		tool := &manifest.Tools[i]
+		if !manifestIDPattern.MatchString(tool.ID) {
+			return fmt.Errorf("工具 ID 不合法：%s", tool.ID)
+		}
+		if seenTools[tool.ID] {
+			return fmt.Errorf("工具 ID 重复：%s", tool.ID)
+		}
+		seenTools[tool.ID] = true
+		if strings.TrimSpace(tool.Name) == "" {
+			return fmt.Errorf("工具名称不能为空")
+		}
+		if tool.TimeoutSeconds == 0 {
+			tool.TimeoutSeconds = 30
+		}
+		if tool.TimeoutSeconds < 1 || tool.TimeoutSeconds > 120 {
+			return fmt.Errorf("工具 %s 的超时时间必须在 1–120 秒之间", tool.ID)
+		}
+		seenInputs := make(map[string]bool)
+		accountFields := make(map[string]bool)
+		for _, field := range tool.Inputs {
+			if !compactKeyPattern.MatchString(field.Key) || seenInputs[field.Key] {
+				return fmt.Errorf("工具 %s 的输入字段不合法：%s", tool.ID, field.Key)
+			}
+			seenInputs[field.Key] = true
+			if strings.TrimSpace(field.Label) == "" {
+				return fmt.Errorf("工具 %s 的输入字段缺少名称：%s", tool.ID, field.Key)
+			}
+			if field.Type != "account" && field.Type != "file" && field.Type != "text" {
+				return fmt.Errorf("工具 %s 的输入字段类型不支持：%s", tool.ID, field.Type)
+			}
+			if field.FileFilter != "" {
+				if field.Type != "file" {
+					return fmt.Errorf("工具 %s 只有文件输入可以使用 file_filter：%s", tool.ID, field.Key)
+				}
+				if field.FileFilter != "media" {
+					return fmt.Errorf("工具 %s 的 file_filter 不支持：%s", tool.ID, field.FileFilter)
+				}
+			}
+			if field.Type == "account" {
+				accountFields[field.Key] = true
+			}
+		}
+		for _, field := range tool.Inputs {
+			if field.Type == "file" && field.AccountKey != "" && !accountFields[field.AccountKey] {
+				return fmt.Errorf("工具 %s 的文件字段引用了不存在的账号字段：%s", tool.ID, field.AccountKey)
+			}
+		}
+	}
+	if vs := manifest.VirtualSource; vs != nil {
+		name := strings.TrimSpace(vs.Name)
+		if name == "" || name != vs.Name || len([]rune(name)) > 120 || name == "." || name == ".." ||
+			strings.ContainsAny(name, "/\\\x00") {
+			return fmt.Errorf("虚拟源目录名不合法：%s", vs.Name)
+		}
+		if vs.ListTool == "" || vs.ResolveTool == "" {
+			return fmt.Errorf("虚拟源缺少 list_tool 或 resolve_tool")
+		}
+		if vs.ListTool == vs.ResolveTool {
+			return fmt.Errorf("虚拟源 list_tool 与 resolve_tool 不能相同")
+		}
+		for _, toolID := range []string{vs.ListTool, vs.ResolveTool} {
+			if !seenTools[toolID] {
+				return fmt.Errorf("虚拟源引用了不存在的工具：%s", toolID)
+			}
+		}
+	}
+	return nil
+}
+
+var platformKeyPattern = regexp.MustCompile(`^[a-z0-9]+-[a-z0-9]+$`)
+var compactKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+func cleanPackagePath(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.ContainsRune(name, 0) || strings.HasPrefix(name, "/") || strings.Contains(name, "\\") {
+		return "", fmt.Errorf("非法相对路径")
+	}
+	cleaned := path.Clean(name)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || cleaned != name {
+		return "", fmt.Errorf("非法相对路径")
+	}
+	return cleaned, nil
+}

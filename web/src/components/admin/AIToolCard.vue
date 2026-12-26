@@ -253,7 +253,6 @@ function configCompleteFromInstances(items: AIOrganizeInstanceUpdate[]) {
 <template>
   <div v-show="matches('AI 辅助识别')">
     <ToolCard
-      :enabled="aiConfig.enabled"
       name="AI 辅助识别"
       driver="目录整理 · 低置信作品补判"
       logo-src="/logos/AI.png"

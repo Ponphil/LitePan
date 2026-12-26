@@ -313,7 +313,6 @@ async function saveSettings() {
 <template>
   <div v-show="matches('夸克 STRM 接管')">
     <ToolCard
-      :enabled="qtvStatus.enabled"
       name="夸克 STRM 接管"
       driver="夸克网盘 · TV 版 302 直链"
       logo-src="/logos/quark.png"

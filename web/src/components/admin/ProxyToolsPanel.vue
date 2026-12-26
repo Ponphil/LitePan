@@ -18,7 +18,7 @@ import AppModal from "@/components/base/AppModal.vue";
 import ToolCard from "@/components/admin/ToolCard.vue";
 import ProxyWorkspace, { type ProxyField, type ProxyWorkspaceItem } from "@/components/admin/ProxyWorkspace.vue";
 
-const props = withDefaults(defineProps<{ searchQuery?: string; featureFirst?: boolean }>(), { searchQuery: "", featureFirst: false });
+const props = withDefaults(defineProps<{ searchQuery?: string }>(), { searchQuery: "" });
 
 function matches(title: string) {
   return containsQuery(title, props.searchQuery);
@@ -39,6 +39,7 @@ function emptyEmbyDraft(name = "") {
     api_key: "",
     proxy_port: "",
     direct_strm_clients: "",
+    allow_connect_exchange: "false",
   };
 }
 
@@ -90,6 +91,13 @@ const embyFields: ProxyField[] = [
     helpTitle: "STRM 直读客户端说明",
     helpBody: "一般无需填写。播放器无法通过反代播放 STRM 时，可让它自己读取 STRM 中的地址。<br>填写客户端关键字，多个用分号隔开，例如 <code>XXXPlay;YYYPlayer</code>；未匹配的播放器仍由 LitePan 代取地址，填错了反而播不了。<br>外网播放时，请确保 STRM 的 URL 基础地址可从外网访问。",
   },
+  {
+    key: "allow_connect_exchange",
+    label: "允许 Emby Connect 登录",
+    type: "switch",
+    switchLabel: "允许 Emby Connect 登录",
+    switchHint: "默认关闭；只在确实需要通过反代使用 Emby Connect 登录时开启。",
+  },
 ];
 
 function openEmby() {
@@ -110,6 +118,7 @@ function loadEmbyDraft(config: EmbyConfig) {
     api_key: config.api_key,
     proxy_port: String(config.proxy_port || ""),
     direct_strm_clients: config.direct_strm_clients || "",
+    allow_connect_exchange: config.allow_connect_exchange ? "true" : "false",
   });
 }
 
@@ -133,6 +142,7 @@ function updatesFromConfigs(configs: EmbyConfig[]): EmbyConfigUpdate[] {
     api_key: item.api_key,
     proxy_port: String(item.proxy_port || ""),
     direct_strm_clients: item.direct_strm_clients || "",
+    allow_connect_exchange: Boolean(item.allow_connect_exchange),
   }));
 }
 
@@ -164,6 +174,7 @@ async function saveEmby() {
     api_key: embyDraft.api_key,
     proxy_port: embyDraft.proxy_port,
     direct_strm_clients: embyDraft.direct_strm_clients,
+    allow_connect_exchange: embyDraft.allow_connect_exchange === "true",
   };
   const editing = embyConfigs.value.find((item) => item.id === embySelectedID.value);
   if (editing) {
@@ -194,6 +205,7 @@ async function testEmby() {
       api_key: embyDraft.api_key,
       proxy_port: embyDraft.proxy_port,
       direct_strm_clients: embyDraft.direct_strm_clients,
+      allow_connect_exchange: embyDraft.allow_connect_exchange === "true",
     });
     toast.success("Emby/Jellyfin 连接成功");
   } catch (error) {
@@ -476,8 +488,7 @@ onMounted(async () => {
   <div class="proxy-enhancement-cards">
     <ToolCard
       v-show="matches('Emby/Jellyfin 反代')"
-      :enabled="embyEnabled"
-      :feature="featureFirst"
+      feature
       name="Emby/Jellyfin 反代"
       driver="STRM 直连 · 多媒体服务"
       logo-src="/logos/emby.png"
@@ -497,7 +508,6 @@ onMounted(async () => {
 
     <ToolCard
       v-show="matches('飞牛影视反代')"
-      :enabled="fnosEnabled"
       name="飞牛影视反代"
       driver="STRM 直连 · 飞牛路径转换"
       logo-src="/logos/fnmovie.png"

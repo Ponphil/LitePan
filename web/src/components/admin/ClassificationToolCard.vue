@@ -302,7 +302,6 @@ async function saveSettings() {
 <template>
   <div v-show="matches('目录整理分类')">
     <ToolCard
-      :enabled="config.enabled"
       name="目录整理分类"
       driver="移动整理 · 按模板生成分类目录"
       logo-src="/logos/classification.png"

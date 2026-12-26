@@ -163,7 +163,6 @@ async function openWorkspace() {
     selectTask(listened.id);
   } else {
     selectedID.value = "";
-    openTaskPicker();
   }
 }
 
@@ -284,7 +283,6 @@ onMounted(load);
 <template>
   <div v-show="visible">
     <ToolCard
-      :enabled="status.config.enabled"
       name="STRM 删除监控"
       driver="本地 STRM · 网盘源文件"
       logo-src="/logos/strm-delete.png"

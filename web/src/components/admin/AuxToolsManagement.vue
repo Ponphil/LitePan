@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onDeactivated, reactive, ref, watch, watchEffect } from "vue";
 import { useRoute } from "vue-router";
 import AppButton from "@/components/base/AppButton.vue";
-import SectionTabBar from "@/components/admin/SectionTabBar.vue";
+import AppTabBar from "@/components/base/AppTabBar.vue";
 import AdminSettingsDrawer from "@/components/admin/AdminSettingsDrawer.vue";
 import type StrmScrapePanelComponent from "@/components/admin/StrmScrapePanel.vue";
 import { useSectionTabRoute } from "@/composables/useSectionTabRoute";
@@ -107,7 +107,7 @@ async function handleDrawerSave() {
 
 <template>
   <div class="settings">
-    <SectionTabBar :model-value="activeTab" :tabs="tabs" @update:model-value="setActiveTab">
+    <AppTabBar :model-value="activeTab" :tabs="tabs" @update:model-value="setActiveTab">
       <template #actions>
         <template v-if="isScrapeTab">
           <div class="scrape-topbar-actions" :class="{ 'is-detail-open': scrapeDetailOpen }">
@@ -134,7 +134,7 @@ async function handleDrawerSave() {
           搜索工具
         </AppButton>
       </template>
-    </SectionTabBar>
+    </AppTabBar>
 
     <StrmScrapePanel
       v-if="tabsVisited[SCRAPE_TAB]"

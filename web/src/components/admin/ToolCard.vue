@@ -6,7 +6,6 @@ type ToolCardTag = {
 };
 
 withDefaults(defineProps<{
-  enabled: boolean;
   name: string;
   driver: string;
   logoSrc?: string;
@@ -18,7 +17,6 @@ withDefaults(defineProps<{
   statValue?: string | number;
   statLabel?: string;
   compactStat?: boolean;
-  // 重点卡：加宽左侧 logo 栏，不改变右侧内容结构。
   feature?: boolean;
 }>(), {
   logoSrc: "",
@@ -31,22 +29,19 @@ withDefaults(defineProps<{
   compactStat: false,
   feature: false,
 });
-
 </script>
 
 <template>
   <article class="tool-card" :class="{ 'tool-card--feature': feature }">
     <div class="tool-card__rail">
-      <slot name="logo">
-        <img
-          v-if="logoSrc"
-          class="tool-card__logo"
-          :src="logoSrc"
-          :alt="logoAlt || name"
-          :style="{ objectFit: logoFit }"
-        />
-        <div v-else-if="logoText" class="tool-card__logo tool-card__logo--text" aria-hidden="true">{{ logoText }}</div>
-      </slot>
+      <img
+        v-if="logoSrc"
+        class="tool-card__logo"
+        :src="logoSrc"
+        :alt="logoAlt || name"
+        :style="{ objectFit: logoFit }"
+      />
+      <div v-else-if="logoText" class="tool-card__logo tool-card__logo--text" aria-hidden="true">{{ logoText }}</div>
     </div>
 
     <div class="tool-card__main">
@@ -62,6 +57,7 @@ withDefaults(defineProps<{
             >
               {{ tag.label }}
             </span>
+            <slot name="name-after" />
           </h3>
           <p class="tool-card__driver">{{ driver }}</p>
         </div>
@@ -225,10 +221,6 @@ withDefaults(defineProps<{
   gap: 5px;
 }
 
-.tool-card__stat--compact {
-  min-width: 0;
-}
-
 .tool-card__stat--compact .tool-card__num {
   max-width: 120px;
   overflow: hidden;
@@ -259,7 +251,6 @@ withDefaults(defineProps<{
 }
 
 .tool-card--feature {
-  grid-template-columns: 54px minmax(0, 1fr);
   min-height: 154px;
 }
 
@@ -271,10 +262,6 @@ withDefaults(defineProps<{
   width: 42px;
   height: 42px;
   border-radius: var(--radius-md);
-}
-
-.tool-card--feature .tool-card__logo--text {
-  font-size: 16px;
 }
 
 .tool-card--feature .tool-card__main {
