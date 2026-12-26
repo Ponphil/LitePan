@@ -93,7 +93,7 @@ func TestPackagedLiveSource(t *testing.T) {
 		}
 		return info.URL
 	}
-	hls := hlsproxy.New([]byte("local-test"), up.Listener.Addr().String())
+	hls := hlsproxy.New([]byte("local-test"))
 	gw := httptest.NewServer(hls)
 	defer gw.Close()
 	if out, err := exec.CommandContext(ctx, ffmpeg, "-v", "error", "-allowed_extensions", "ALL", "-i", gw.URL+hls.PlaybackURL(resolve()), "-frames:v", "30", "-f", "null", "-").CombinedOutput(); err != nil {

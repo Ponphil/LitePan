@@ -36,14 +36,13 @@ type Service struct {
 	now    func() time.Time
 }
 
-func New(secret []byte, allowedEndpoints ...string) *Service {
+func New(secret []byte) *Service {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil // 由本机校验最终拨号地址，不交由环境代理解析目标。
+	// 沿用 DefaultTransport 的 ProxyFromEnvironment；直连、环境代理或 TUN 由用户网络决定。
 	transport.DisableCompression = true
 	transport.ResponseHeaderTimeout = 20 * time.Second
 	transport.TLSHandshakeTimeout = 15 * time.Second
 	dialer := &net.Dialer{Timeout: 12 * time.Second, KeepAlive: 30 * time.Second}
-	dialer.ControlContext = outboundControl(allowedEndpoints)
 	transport.DialContext = dialer.DialContext
 	transport.DialTLSContext = newRacingTLSContext(dialer, transport.TLSClientConfig, transport.TLSHandshakeTimeout, net.DefaultResolver.LookupIPAddr)
 	transport.ForceAttemptHTTP2 = true

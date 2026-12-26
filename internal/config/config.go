@@ -7,12 +7,11 @@ import (
 )
 
 type Config struct {
-	HLSAllowedEndpoints []string
-	DataDir             string
-	StrmDir             string
-	DBPath              string
-	ListenAddr          string
-	LogLevel            string
+	DataDir    string
+	StrmDir    string
+	DBPath     string
+	ListenAddr string
+	LogLevel   string
 }
 
 func Default() Config {
@@ -34,11 +33,6 @@ func StrmDirForData(dataDir string) string {
 // Load 在默认值基础上应用 LITEPAN_* 环境变量覆盖。
 func Load() Config {
 	c := Default()
-	for _, endpoint := range strings.Split(os.Getenv("LITEPAN_HLS_ALLOWED_ENDPOINTS"), ",") {
-		if endpoint = strings.TrimSpace(endpoint); endpoint != "" {
-			c.HLSAllowedEndpoints = append(c.HLSAllowedEndpoints, endpoint)
-		}
-	}
 	if v := strings.TrimSpace(os.Getenv("LITEPAN_DATA_DIR")); v != "" {
 		c.DataDir = v
 		c.DBPath = filepath.Join(v, "litepan.db")

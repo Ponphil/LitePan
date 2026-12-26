@@ -3,7 +3,6 @@ package hlsproxy
 import (
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
@@ -126,7 +125,7 @@ func getGateway(t *testing.T, svc *Service, path string, hdr http.Header) (int, 
 
 func TestGatewayRewritesAndProxiesHLS(t *testing.T) {
 	up := newHLSTestUpstream(t)
-	svc := New([]byte("secret"), up.server.Listener.Addr().String())
+	svc := New([]byte("secret"))
 	masterPath := svc.PlaybackURL(up.server.URL + "/vod/master.m3u8")
 	code, master := getGateway(t, svc, masterPath, nil)
 	if code != http.StatusOK || !strings.Contains(master, "/api/hls?") {
@@ -169,29 +168,6 @@ func TestGatewayRewritesAndProxiesHLS(t *testing.T) {
 	}
 }
 
-func TestMediaDialPolicy(t *testing.T) {
-	for _, ip := range []string{"127.0.0.1", "::1", "::ffff:192.168.0.1", "100.64.0.1", "169.254.1.1", "fd00::1", "fe80::1", "0.0.0.1", "64:ff9b::1"} {
-		if publicMediaIP(netip.MustParseAddr(ip)) {
-			t.Errorf("错误放行 %s", ip)
-		}
-	}
-	for _, ip := range []string{"93.184.216.34", "2606:4700:4700::1111"} {
-		if !publicMediaIP(netip.MustParseAddr(ip)) {
-			t.Errorf("错误拦截 %s", ip)
-		}
-	}
-	dst := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("未放行的端点收到请求") }))
-	defer dst.Close()
-	src := httptest.NewServer(http.RedirectHandler(dst.URL, http.StatusFound))
-	defer src.Close()
-	svc := New([]byte("secret"), src.Listener.Addr().String())
-	for _, target := range []string{src.URL, dst.URL} {
-		if code, _ := getGateway(t, svc, svc.PlaybackURL(target), nil); code != http.StatusBadGateway {
-			t.Errorf("地址或重定向未被拦截：%d", code)
-		}
-	}
-}
-
 func TestMislabeledRangeSegmentStreamsInFull(t *testing.T) {
 	body := strings.Repeat("x", maxPlaylistBytes+100)
 	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -201,7 +177,7 @@ func TestMislabeledRangeSegmentStreamsInFull(t *testing.T) {
 		_, _ = w.Write([]byte(body))
 	}))
 	defer src.Close()
-	svc := New([]byte("secret"), src.Listener.Addr().String())
+	svc := New([]byte("secret"))
 	code, got := getGateway(t, svc, svc.PlaybackURL(src.URL), http.Header{"Range": {"bytes=0-4194403"}})
 	if code != http.StatusPartialContent || got != body {
 		t.Fatalf("分片状态 %d，长度 %d，期望 %d", code, len(got), len(body))

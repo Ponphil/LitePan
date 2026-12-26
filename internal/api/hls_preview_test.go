@@ -40,7 +40,7 @@ func TestDownloadFileHLSRedirectsToSignedGateway(t *testing.T) {
 	defer upstream.Close()
 	drv := &hlsPreviewDriver{url: upstream.URL + "/index.m3u8"}
 	playbackSvc := playback.NewService(driverexec.New(hlsPreviewProvider{drv}, nil), nil)
-	h := &Handler{playback: playbackSvc, hlsProxy: hlsproxy.New([]byte("test-secret"), upstream.Listener.Addr().String())}
+	h := &Handler{playback: playbackSvc, hlsProxy: hlsproxy.New([]byte("test-secret"))}
 	req := httptest.NewRequest(http.MethodGet, "/api/files/download?account_id=1&file_id=f1&hls=1", nil)
 	rec := httptest.NewRecorder()
 	h.downloadFile(rec, req)

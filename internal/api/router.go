@@ -59,48 +59,47 @@ var webFS embed.FS
 
 // Deps 是 API 层所需依赖（只依赖接口/服务，不感知具体存储实现）。
 type Deps struct {
-	HLSAllowedEndpoints []string
-	AvailableDrivers    driverLister
-	Logs                *logx.Manager
-	AccountSvc          *account.Service
-	AccountProfile      *accountprofile.Service
-	Accounts            domain.AccountRepository
-	Configs             domain.ConfigRepository
-	Settings            *settings.Service
-	Cache               *cache.Service
-	ListHitTracker      *cache.HitTracker
-	Files               *file.Service
-	Favorites           *favorites.Service
-	Uploads             *upload.Manager
-	OfflineDownloads    *offlinedownload.Service
-	CloudShares         *cloudshare.Service
-	Playback            *playback.Service
-	Strm                *strm.Service
-	StrmDelete          *strmdelete.Service
-	CacheRetention      *cacheretention.Service
-	MediaOrganize       *mediaorganize.Service
-	AIOrganize          *aiorganize.Service
-	ClassifyOrganize    *classifyorganize.Service
-	StrmScrape          *strmscrape.Service
-	Automation          *automation.Service
-	Fuse                *fusemount.Service
-	CrossTransfer       *crosstransfer.Service
-	EmbyProxy           *embyproxy.Service
-	FnosProxy           *fnosproxy.Service
-	QuarkTV             *quarktv.Service
-	ApiKeys             *apikey.Service
-	Auth                *auth.Service
-	AuthSched           *auth.Scheduler
-	AdminAuth           *adminauth.Service
-	Notifications       *notification.Service
-	Announcement        *announcement.Service
-	BackupRestore       *backuprestore.Service
-	Plugins             *plugin.Service
-	LocalResources      *localresources.Service
-	Secret              []byte
-	DataDir             string
-	StrmDir             string
-	OnSettingsUpdated   func(map[string]string)
+	AvailableDrivers  driverLister
+	Logs              *logx.Manager
+	AccountSvc        *account.Service
+	AccountProfile    *accountprofile.Service
+	Accounts          domain.AccountRepository
+	Configs           domain.ConfigRepository
+	Settings          *settings.Service
+	Cache             *cache.Service
+	ListHitTracker    *cache.HitTracker
+	Files             *file.Service
+	Favorites         *favorites.Service
+	Uploads           *upload.Manager
+	OfflineDownloads  *offlinedownload.Service
+	CloudShares       *cloudshare.Service
+	Playback          *playback.Service
+	Strm              *strm.Service
+	StrmDelete        *strmdelete.Service
+	CacheRetention    *cacheretention.Service
+	MediaOrganize     *mediaorganize.Service
+	AIOrganize        *aiorganize.Service
+	ClassifyOrganize  *classifyorganize.Service
+	StrmScrape        *strmscrape.Service
+	Automation        *automation.Service
+	Fuse              *fusemount.Service
+	CrossTransfer     *crosstransfer.Service
+	EmbyProxy         *embyproxy.Service
+	FnosProxy         *fnosproxy.Service
+	QuarkTV           *quarktv.Service
+	ApiKeys           *apikey.Service
+	Auth              *auth.Service
+	AuthSched         *auth.Scheduler
+	AdminAuth         *adminauth.Service
+	Notifications     *notification.Service
+	Announcement      *announcement.Service
+	BackupRestore     *backuprestore.Service
+	Plugins           *plugin.Service
+	LocalResources    *localresources.Service
+	Secret            []byte
+	DataDir           string
+	StrmDir           string
+	OnSettingsUpdated func(map[string]string)
 }
 
 // Handler 持有处理请求所需的依赖。
@@ -201,7 +200,7 @@ func NewRouter(d Deps) http.Handler {
 	}
 	h.localResources = d.LocalResources
 	if len(d.Secret) > 0 {
-		h.hlsProxy = hlsproxy.New(d.Secret, d.HLSAllowedEndpoints...)
+		h.hlsProxy = hlsproxy.New(d.Secret)
 	}
 	r := chi.NewRouter()
 	r.Use(chimw.RequestID)
