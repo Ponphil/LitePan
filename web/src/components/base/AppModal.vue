@@ -12,14 +12,18 @@ const props = withDefaults(
     bare?: boolean;
     // nested：叠在另一层弹窗之上（目录选择等）。
     nested?: boolean;
+    // pending：仍在准备内容；保持 DOM 挂载（如 iframe 加载）但暂不显示。
+    pending?: boolean;
     // footerDivider：底部操作区上方是否显示分割线（默认无）。
     footerDivider?: boolean;
     // bodyFlush：内容区贴边（去掉左右内边距），用于内容自带贴边布局的弹窗。
     bodyFlush?: boolean;
     // headPlain：极简头部（白底、无分割线、与内容一体），用于极简风弹窗。
     headPlain?: boolean;
+    // headCloseOnly：不显示标题和头部占位，只保留悬浮在右上角的关闭按钮。
+    headCloseOnly?: boolean;
   }>(),
-  { title: "", size: "md", bare: false, nested: false, footerDivider: false, bodyFlush: false, headPlain: false },
+  { title: "", size: "md", bare: false, nested: false, pending: false, footerDivider: false, bodyFlush: false, headPlain: false, headCloseOnly: false },
 );
 const emit = defineEmits<{ close: [] }>();
 
@@ -30,7 +34,7 @@ useModalDismiss(computed(() => props.open), () => emit("close"));
   <Teleport to="body">
     <Transition name="modal">
       <!-- overlay 滚动：溢出时滚动条在视口右侧，而非弹窗内部 -->
-      <div v-if="open" class="overlay" :class="{ 'overlay--nested': nested }">
+      <div v-if="open" class="overlay" :class="{ 'overlay--nested': nested, 'overlay--pending': pending }" :inert="pending">
         <div class="overlay__center">
           <div
             class="modal"
@@ -41,13 +45,16 @@ useModalDismiss(computed(() => props.open), () => emit("close"));
               <slot />
             </template>
             <template v-else>
-              <header class="modal__head" :class="{ 'modal__head--plain': headPlain }">
+              <header v-if="headCloseOnly" class="modal__head modal__head--close-only">
+                <ModalCloseButton @click="emit('close')" />
+              </header>
+              <header v-else class="modal__head" :class="{ 'modal__head--plain': headPlain }">
                 <slot name="header">
                   <h3 v-if="title" class="modal__title">{{ title }}</h3>
                 </slot>
                 <ModalCloseButton @click="emit('close')" />
               </header>
-              <div class="modal__body" :class="{ 'modal__body--flush': bodyFlush }">
+              <div class="modal__body" :class="{ 'modal__body--flush': bodyFlush, 'modal__body--close-only': headCloseOnly }">
                 <slot />
               </div>
               <footer
@@ -77,6 +84,11 @@ useModalDismiss(computed(() => props.open), () => emit("close"));
   z-index: calc(var(--z-modal) + 40);
 }
 
+.overlay--pending {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .overlay__center {
   min-height: 100%;
   display: flex;
@@ -87,6 +99,7 @@ useModalDismiss(computed(() => props.open), () => emit("close"));
 }
 
 .modal {
+  position: relative;
   width: 100%;
   background: var(--surface);
   border-radius: var(--radius-md);
@@ -152,6 +165,18 @@ useModalDismiss(computed(() => props.open), () => emit("close"));
   border-bottom: 0;
   min-height: var(--modal-head-h-plain);
 }
+.modal__head.modal__head--close-only {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  width: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
 .modal__title {
   margin: 0;
   font-size: 16px;
@@ -167,6 +192,7 @@ useModalDismiss(computed(() => props.open), () => emit("close"));
   border-radius: 0 0 var(--radius-md) var(--radius-md);
   overflow: hidden;
 }
+.modal__body--close-only { border-radius: var(--radius-md); }
 .modal__foot {
   display: flex;
   justify-content: flex-end;

@@ -32,6 +32,7 @@ export interface DriverInfo {
   name: string;
   display_name: string;
   description?: string;
+  setup_hint?: string;
   card_tags?: string[];
   sort_order?: number;
   auth_label?: string;
@@ -43,6 +44,7 @@ export interface DriverInfo {
   qr_devices?: FieldOption[];
   qr_device_field?: string;
   internal_experimental?: boolean;
+  available?: boolean;
   fields: FieldSchema[];
 }
 
@@ -83,6 +85,7 @@ export interface FileItem {
   size: number;
   is_dir: boolean;
   mod_time?: string;
+  id_kind?: "path";
 }
 
 export interface FileListResult {

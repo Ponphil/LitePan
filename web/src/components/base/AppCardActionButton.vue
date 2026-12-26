@@ -3,15 +3,12 @@ import SvgIcon from "@/components/icons/SvgIcon.vue";
 
 withDefaults(
   defineProps<{
-    icon?: string;
     iconClass?: string;
     label: string;
     variant?: "secondary" | "danger";
-    iconOnly?: boolean;
     disabled?: boolean;
-    title?: string;
   }>(),
-  { icon: "", iconClass: "", variant: "secondary", iconOnly: false, disabled: false, title: "" },
+  { iconClass: "", variant: "secondary", disabled: false },
 );
 
 const emit = defineEmits<{ click: [MouseEvent] }>();
@@ -21,15 +18,14 @@ const emit = defineEmits<{ click: [MouseEvent] }>();
   <button
     type="button"
     class="card-action-btn"
-    :class="[`card-action-btn--${variant}`, { 'card-action-btn--icon-only': iconOnly }]"
+    :class="`card-action-btn--${variant}`"
     :disabled="disabled"
-    :title="title || label"
+    :title="label"
     :aria-label="label"
     @click="emit('click', $event)"
   >
     <SvgIcon v-if="iconClass" :name="iconClass" :size="14" />
-    <SvgIcon v-else-if="icon" :name="icon" :size="14" />
-    <span v-if="!iconOnly">{{ label }}</span>
+    <span>{{ label }}</span>
   </button>
 </template>
 
@@ -58,11 +54,6 @@ const emit = defineEmits<{ click: [MouseEvent] }>();
 .card-action-btn--danger {
   background: color-mix(in srgb, var(--danger) 8%, var(--surface));
   color: var(--danger);
-}
-
-.card-action-btn--icon-only {
-  width: 32px;
-  padding: 0;
 }
 
 .card-action-btn:not(:disabled):hover {

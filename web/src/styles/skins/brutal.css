@@ -80,24 +80,12 @@
 }
 
 /* ===== 跨盘秒传：限定 .cross-transfer，不用大偏移阴影，避免布局与边缘露色 ===== */
-:root[data-skin="brutal"] .cross-transfer .flow-card,
 :root[data-skin="brutal"] .cross-transfer .transfer-shell,
 :root[data-skin="brutal"] .cross-transfer .ct-footer,
 :root[data-skin="brutal"] .cross-transfer .footer-island,
 :root[data-skin="brutal"] .cross-transfer .ct-settings-dropdown {
   border: var(--brutal-bw) solid var(--brutal-ink);
   border-radius: 0;
-  box-shadow: none;
-}
-
-:root[data-skin="brutal"] .cross-transfer .flow-card:hover {
-  transform: none;
-  box-shadow: none;
-}
-
-:root[data-skin="brutal"] .cross-transfer .flow-card.active {
-  outline: var(--brutal-bw) solid var(--brand);
-  outline-offset: calc(var(--brutal-bw) * -1);
   box-shadow: none;
 }
 
@@ -248,7 +236,6 @@
 }
 
 /* ===== 通用粗黑边工具：所有带边框的主表面统一加粗 ===== */
-:root[data-skin="brutal"] .card,
 :root[data-skin="brutal"] .modal,
 :root[data-skin="brutal"] .confirm-modal,
 :root[data-skin="brutal"] .menu-panel,
@@ -304,18 +291,11 @@
 }
 
 /* ===== 卡片 / 弹窗：硬阴影（token 已给，确保非 scoped 默认值不盖掉） ===== */
-:root[data-skin="brutal"] .card,
 :root[data-skin="brutal"] .modal,
 :root[data-skin="brutal"] .confirm-modal,
 :root[data-skin="brutal"] .upload-task-panel {
   box-shadow: var(--shadow-pop);
 }
-/* 设置卡片左侧彩条加粗成黑色分隔 */
-:root[data-skin="brutal"] .card {
-  border-left-width: var(--brutal-bw);
-  border-left-color: var(--brutal-ink) !important;
-}
-
 /* 弹窗/面板头部：黄色强调块 + 黑色下边 */
 :root[data-skin="brutal"] .modal__head,
 :root[data-skin="brutal"] .confirm-modal__head,
@@ -463,8 +443,7 @@
 }
 
 /* ===== 上传任务面板：面板内按钮全部直角 ===== */
-:root[data-skin="brutal"] .upload-task-panel .icon-btn,
-:root[data-skin="brutal"] .upload-task-panel .task-chip {
+:root[data-skin="brutal"] .upload-task-panel .icon-btn {
   border-radius: 0;
 }
 

@@ -152,66 +152,6 @@
   margin-top: 16px;
 }
 
-.upload-notice__intro {
-  margin: 0 0 14px;
-  color: var(--text-regular);
-  font-size: 14px;
-  line-height: 1.5;
-}
-.upload-notice__card {
-  padding: 14px 16px;
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-  border: 1px solid var(--border);
-}
-.upload-notice__flow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.2fr) auto minmax(0, 1fr);
-  align-items: center;
-  gap: 10px;
-}
-.upload-notice__node {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 8px;
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--text-regular);
-  font-size: 13px;
-}
-.upload-notice__icon {
-  line-height: 0;
-  display: inline-flex;
-}
-.upload-notice__arrow {
-  color: var(--text-muted);
-  font-size: 20px;
-}
-.upload-notice__tips {
-  margin-top: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  color: var(--text-regular);
-  font-size: 14px;
-  line-height: 1.8;
-}
-.upload-notice__tip {
-  display: flex;
-  align-items: stretch;
-  gap: 10px;
-}
-.upload-notice__tip-bar {
-  flex-shrink: 0;
-  width: 4px;
-  border-radius: var(--radius-pill);
-  background: var(--brand-gradient);
-}
-
 .confirm-modal__foot--multi {
   flex-wrap: wrap;
 }
@@ -259,13 +199,6 @@
     padding-right: 16px;
   }
 
-  .upload-notice__flow {
-    grid-template-columns: 1fr;
-  }
-  .upload-notice__arrow {
-    justify-self: center;
-    transform: rotate(90deg);
-  }
 }
 
 /* 野兽派主题：确认/说明弹窗及其内容块保持直角。 */
@@ -274,10 +207,7 @@
 :root[data-skin="brutal"] .modal-close,
 :root[data-skin="brutal"] .confirm-modal__flat-icon,
 :root[data-skin="brutal"] .confirm-modal__flat-icon::before,
-:root[data-skin="brutal"] .confirm-modal__btn,
-:root[data-skin="brutal"] .upload-notice__card,
-:root[data-skin="brutal"] .upload-notice__node,
-:root[data-skin="brutal"] .upload-notice__tip-bar {
+:root[data-skin="brutal"] .confirm-modal__btn {
   border-radius: 0 !important;
 }
 
@@ -294,9 +224,4 @@
 :root[data-skin="brutal"] .modal-close:hover:not(:disabled) {
   background: color-mix(in srgb, var(--brutal-yellow) 58%, transparent);
   color: var(--brutal-ink);
-}
-
-:root[data-skin="brutal"] .upload-notice__card,
-:root[data-skin="brutal"] .upload-notice__node {
-  border: var(--brutal-bw) solid var(--brutal-ink);
 }
