@@ -33,6 +33,38 @@ func (uploadRootDriver) UploadLocalFile(_ context.Context, req driver.LocalUploa
 
 type uploadRootProvider struct{ drv driver.Driver }
 
+type trashModeDriver struct {
+	uploadRootDriver
+	trash bool
+	calls int
+}
+
+func (d *trashModeDriver) DeletesToTrash() bool { return d.trash }
+func (d *trashModeDriver) DeleteFiles(context.Context, []string) error {
+	d.calls++
+	return domain.Errf(domain.CodeTrashBusy)
+}
+
+func TestRetryTrashRefusesChangedDeleteMode(t *testing.T) {
+	d := &trashModeDriver{trash: true}
+	c := cache.NewService(cache.Options{})
+	t.Cleanup(c.Close)
+	key := cache.DirKey(1, "")
+	c.Set(key, cache.DirList{{ID: "a"}}, time.Hour)
+	s := NewService(driverexec.New(uploadRootProvider{drv: d}, nil), c, nil, nil, nil, nil)
+	ids := []string{"a", "b"}
+	if ae, ok := domain.AsAppError(s.DeleteFiles(t.Context(), 1, ids, "root")); !ok || ae.Code != domain.CodeTrashBusy {
+		t.Fatal("首次调用应保留繁忙标记")
+	}
+	if _, ok := c.Get(key); ok {
+		t.Fatal("批量删除结果不明时，旧目录缓存应失效")
+	}
+	d.trash = false
+	if ae, ok := domain.AsAppError(s.RetryTrashFiles(t.Context(), 1, ids, "root")); !ok || ae.Code != domain.CodeValidation || d.calls != 1 {
+		t.Fatalf("模式变化后不应再次调用驱动，错误=%v 次数=%d", ae, d.calls)
+	}
+}
+
 func (p uploadRootProvider) Get(context.Context, int64) (driver.Driver, error) {
 	return p.drv, nil
 }

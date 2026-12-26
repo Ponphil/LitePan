@@ -4,7 +4,9 @@ import Panzoom, { type PanzoomEventDetail, type PanzoomObject } from "@panzoom/p
 import { filesApi } from "@/api/files";
 import type { FileItem } from "@/api/types";
 import { useBodyScrollLock } from "@/composables/useBodyScrollLock";
+import { usePreviewNotice } from "@/composables/usePreviewNotice";
 import { fileKind } from "@/utils/fileIcon";
+import { downloadPreviewFile } from "@/utils/preview";
 import PreviewHeader from "./PreviewHeader.vue";
 import PreviewSideNavigation from "./PreviewSideNavigation.vue";
 import BusySpinner from "@/components/base/BusySpinner.vue";
@@ -28,9 +30,7 @@ const loadError = ref(false);
 const resolvedImageURL = ref("");
 const scale = ref(1);
 const rotation = ref(0);
-const notice = ref("");
 let panzoom: PanzoomObject | null = null;
-let noticeTimer: number | undefined;
 let imageController: AbortController | null = null;
 let decodedObjectURL = "";
 
@@ -45,20 +45,13 @@ const images = computed(() =>
 const initialIndex = images.value.findIndex((file) => file.id === props.initialFileId);
 const currentIndex = ref(initialIndex >= 0 ? initialIndex : 0);
 const currentFile = computed(() => images.value[currentIndex.value] ?? null);
+const { notice, showNotice } = usePreviewNotice(1400);
 const imageURL = computed(() => {
   const file = currentFile.value;
   return file ? filesApi.previewURL(props.accountId, file.id, file.name) : "";
 });
 const statusText = computed(() => `正在查看第${currentIndex.value + 1}张/共${images.value.length}张`);
 const zoomText = computed(() => `${Math.round(scale.value * 100)}%`);
-
-function showNotice(message: string) {
-  notice.value = message;
-  window.clearTimeout(noticeTimer);
-  noticeTimer = window.setTimeout(() => {
-    notice.value = "";
-  }, 1400);
-}
 
 function applyTransform(element: HTMLElement | SVGElement, values: { x: number; y: number; scale: number }) {
   element.style.transform = `translate(${values.x}px, ${values.y}px) scale(${values.scale}) rotate(${rotation.value}deg)`;
@@ -228,7 +221,7 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 function downloadCurrent() {
-  if (currentFile.value) emit("download", currentFile.value);
+  downloadPreviewFile(currentFile.value, (file) => emit("download", file));
 }
 
 useBodyScrollLock();
@@ -241,7 +234,6 @@ onMounted(() => {
 onUnmounted(() => {
   destroyPanzoom();
   clearDecodedImage();
-  window.clearTimeout(noticeTimer);
   window.removeEventListener("keydown", handleKeydown);
 });
 </script>

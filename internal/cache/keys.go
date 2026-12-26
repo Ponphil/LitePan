@@ -36,6 +36,10 @@ func DirKey(accountID int64, parentID string) string {
 
 // NormalizeDirParentID 把根目录多种占位（""/"0"/"/"/root）统一为 ""，保证同目录只对应一个缓存键。
 func NormalizeDirParentID(parentID string) string {
+	// 绝对路径中的空格属于真实目录名，不能与去空格后的目录共用缓存。
+	if strings.HasPrefix(parentID, "/") && parentID != "/" {
+		return parentID
+	}
 	p := strings.TrimSpace(parentID)
 	if p == "" || p == "0" || p == "/" || strings.EqualFold(p, "root") {
 		return ""

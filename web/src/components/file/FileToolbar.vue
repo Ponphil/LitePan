@@ -30,7 +30,6 @@ const props = defineProps<{
   uploadTaskFailed?: boolean;
   uploadTaskSuccess?: boolean;
   uploadTaskLabel?: string;
-  uploadTaskCount?: number;
   favoritesOpen?: boolean;
   offlineDownloadSupported?: boolean;
   compactHome?: boolean;
@@ -151,9 +150,6 @@ function onCreateSelect(key: string) {
           <span v-else class="transfer-status-icon transfer-status-icon-svg">
             <SvgIcon name="badge-upload" :size="14" />
           </span>
-        </span>
-        <span v-if="compactHome && (uploadTaskCount || 0) > 0" class="transfer-status-badge">
-          {{ Math.min(uploadTaskCount || 0, 99) }}
         </span>
         <span class="transfer-status-text">{{ uploadTaskLabel || "暂无传输任务" }}</span>
       </button>

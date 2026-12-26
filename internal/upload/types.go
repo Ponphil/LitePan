@@ -81,17 +81,18 @@ const (
 
 type taskState struct {
 	Task
-	localPath      string
-	conflictPolicy string
-	resumePriority bool
-	cancel         context.CancelFunc
-	cancelMode     string
-	runDone        chan struct{}
-	resumeData     map[string]any
-	lastEmit       time.Time
-	lastProgress   int
-	lastMessage    string
-	speed          speedsmoother.Tracker
+	localPath          string
+	conflictPolicy     string
+	resumePriority     bool
+	cancel             context.CancelFunc
+	cancelMode         string
+	runDone            chan struct{}
+	resumeData         map[string]any
+	remoteStateCleaned bool
+	lastEmit           time.Time
+	lastProgress       int
+	lastMessage        string
+	speed              speedsmoother.Tracker
 }
 
 func taskSourceType(sourceType string) string {

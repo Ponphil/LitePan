@@ -821,8 +821,10 @@ func (s *Service) handoffBuiltinMagnetResult(ctx context.Context, taskID, baseDi
 }
 
 func (s *Service) completeBuiltinHandoff(ctx context.Context, taskID string) {
+	pending := s.takeUnpersisted(taskID)
 	if s.repo != nil {
 		if err := s.repo.Delete(ctx, taskID); err != nil {
+			s.restoreUnpersisted(pending)
 			s.log.Error("内置离线任务交棒后删除记录失败", "task_id", taskID, "err", err)
 			s.patchBuiltinTask(taskID, func(task *Task) {
 				task.Status = "success"
@@ -857,7 +859,10 @@ func (s *Service) patchBuiltinTask(taskID string, apply func(task *Task)) {
 	task.UpdatedAt = timeutil.UnixFloat(time.Now())
 	copy := *task
 	s.mu.Unlock()
-	s.persist(&copy)
+	if _, err := s.persistTaskUpdate(&copy); err != nil {
+		// persistUpdate/persist 已记录失败；内存状态保留，后续更新继续尝试。
+		return
+	}
 }
 
 func (s *Service) failBuiltinTask(taskID, errText string) {

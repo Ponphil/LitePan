@@ -22,15 +22,6 @@ export interface CrossTransferRouteDirection {
   target_driver: string;
 }
 
-export interface CrossTransferScanFile {
-  source_file_id: string;
-  rel_path: string;
-  rel_dir: string;
-  name: string;
-  size: number;
-  hash: string;
-  eligible: boolean;
-}
 
 export interface CrossTransferScanSource {
   parent_id: string;

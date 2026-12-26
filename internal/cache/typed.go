@@ -52,26 +52,6 @@ func GetOrLoadAs[T any](ctx context.Context, s *Service, key string, ttl time.Du
 	return zero, hit, typeMismatchErr[T](raw)
 }
 
-func CoalesceAs[T any](ctx context.Context, s *Service, key string, fn func(context.Context) (T, error)) (T, error) {
-	var zero T
-	if s == nil {
-		return fn(ctx)
-	}
-	raw, err := s.Coalesce(ctx, key, func(callCtx context.Context) (any, error) {
-		return fn(callCtx)
-	})
-	if err != nil {
-		return zero, err
-	}
-	if typed, ok := raw.(T); ok {
-		return typed, nil
-	}
-	if coerced, ok := coerceFileInfo[T](raw); ok {
-		return coerced, nil
-	}
-	return zero, typeMismatchErr[T](raw)
-}
-
 func typeMismatchErr[T any](raw any) error {
 	var zero T
 	return fmt.Errorf("cache value type mismatch: got %T, want %T", raw, zero)

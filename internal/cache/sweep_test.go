@@ -9,49 +9,62 @@ func TestSweepExpiredRemovesOnlyExpiredEntries(t *testing.T) {
 	s := NewService(Options{})
 	t.Cleanup(s.Close)
 
-	s.Set("expired1", "v1", 10*time.Millisecond)
-	s.Set("expired2", "v2", 10*time.Millisecond)
+	past := time.Now().Add(-time.Minute)
+	s.setEntry("expired1", "v1", past)
+	s.setEntry("expired2", "v2", past)
 	s.Set("alive", "v3", time.Hour)
-	s.Set("forever", "v4", 0) // 零 TTL = 永不过期
-	if len(s.items) != 4 {
-		t.Fatalf("初始条目数 = %d, want 4", len(s.items))
-	}
+	s.Set("forever", "v4", 0)
 
-	time.Sleep(30 * time.Millisecond)
-
-	s.sweepExpired()
-
-	if len(s.items) != 2 {
-		t.Fatalf("清理后条目数 = %d, want 2（只应删掉两个过期项）", len(s.items))
+	n, size := s.ExpiredStats()
+	if n != 2 || size <= 0 || s.Stats().Items != 4 {
+		t.Fatalf("统计不应清除条目：过期 %d，字节 %d，统计 %+v", n, size, s.Stats())
 	}
-	for _, k := range []string{"alive", "forever"} {
-		if _, ok := s.Get(k); !ok {
-			t.Fatalf("%s 不应被清理", k)
-		}
+	if count, bytes := s.SweepExpired(); count != n || bytes != size {
+		t.Fatalf("清理结果 (%d, %d)，期望 (%d, %d)", count, bytes, n, size)
 	}
-	for _, k := range []string{"expired1", "expired2"} {
-		if _, ok := s.Get(k); ok {
-			t.Fatalf("%s 应已被清理", k)
+	if st := s.Stats(); st.Items != 2 || st.Expirations != 2 {
+		t.Fatalf("清理后统计异常：%+v", st)
+	}
+	for _, key := range []string{"alive", "forever"} {
+		if _, ok := s.Get(key); !ok {
+			t.Fatalf("%s 不应被清理", key)
 		}
 	}
 }
 
-func TestSweepExpiredReturnsCountAndBytes(t *testing.T) {
+func TestSweepExpiredClearsExpiredMutationFence(t *testing.T) {
 	s := NewService(Options{})
 	t.Cleanup(s.Close)
 
-	s.Set("keep", "v", 0)
-	s.Set("drop", "0123456789", 10*time.Millisecond)
-	time.Sleep(30 * time.Millisecond)
+	expiredKey := dirCoolKey(7, "old-parent")
+	aliveKey := dirCoolKey(7, "new-parent")
+	s.fence.mu.Lock()
+	s.fence.until = map[string]time.Time{
+		expiredKey: time.Now().Add(-time.Second),
+		aliveKey:   time.Now().Add(time.Minute),
+	}
+	s.fence.mu.Unlock()
 
-	count, bytes := s.SweepExpired()
-	if count != 1 {
-		t.Fatalf("SweepExpired 清理数 = %d, want 1", count)
+	s.SweepExpired()
+
+	s.fence.mu.Lock()
+	defer s.fence.mu.Unlock()
+	if _, ok := s.fence.until[expiredKey]; ok {
+		t.Fatal("过期冷却记录应被清理")
 	}
-	if bytes <= 0 {
-		t.Fatalf("SweepExpired 释放字节 = %d, want > 0", bytes)
+	if _, ok := s.fence.until[aliveKey]; !ok {
+		t.Fatal("未过期冷却记录不应被清理")
 	}
-	if len(s.items) != 1 {
-		t.Fatalf("剩余条目数 = %d, want 1", len(s.items))
+}
+
+func TestMutationFenceNormalizesRootAliases(t *testing.T) {
+	var f mutationFence
+	f.mark(7, "0")
+	if !f.cooling(7, "") {
+		t.Fatal("根目录 0 与空串应共用同一冷却记录")
+	}
+	f.clear(7, "")
+	if f.cooling(7, "0") {
+		t.Fatal("清理空串时应同时清理根目录 0")
 	}
 }

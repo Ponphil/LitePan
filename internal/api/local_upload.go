@@ -97,71 +97,87 @@ func (h *Handler) findLocalUploadMapping(name string) (localUploadMapping, bool)
 	return localUploadMapping{}, false
 }
 
-func (h *Handler) getLocalUploadConfig(w http.ResponseWriter, _ *http.Request) {
-	enabled := false
-	if h.settings != nil {
-		enabled = h.settings.Bool(settings.KeyLocalUploadEnabled)
-	}
-	writeOK(w, map[string]any{
-		"enabled":  enabled,
-		"mappings": h.loadLocalUploadMappings(),
-	})
+type localUploadConfigPayload struct {
+	Enabled  bool                 `json:"enabled"`
+	Mappings []localUploadMapping `json:"mappings"`
 }
 
-func (h *Handler) updateLocalUploadConfig(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Enabled  bool                 `json:"enabled"`
-		Mappings []localUploadMapping `json:"mappings"`
+type localUploadMappingsPayload struct {
+	Mappings []localUploadMapping `json:"mappings"`
+}
+
+const localUploadPluginID = "local-upload"
+
+func (h *Handler) localUploadPluginEnabled() bool {
+	return h.plugins != nil && h.plugins.IsEnabled(localUploadPluginID)
+}
+
+func normalizeLocalUploadMappings(in []localUploadMapping) ([]localUploadMapping, error) {
+	out := make([]localUploadMapping, 0, len(in))
+	seen := make(map[string]struct{}, len(in))
+	for _, m := range in {
+		m.Name = strings.TrimSpace(m.Name)
+		m.Path = strings.TrimSpace(m.Path)
+		if m.Name == "" {
+			return nil, domain.Errorf(domain.CodeValidation, "映射标签名不能为空")
+		}
+		if _, dup := seen[m.Name]; dup {
+			return nil, domain.Errorf(domain.CodeValidation, "映射标签名重复：%s", m.Name)
+		}
+		seen[m.Name] = struct{}{}
+		if m.Path == "" || !strings.HasPrefix(m.Path, "/") {
+			return nil, domain.Errorf(domain.CodeValidation, "映射路径必须是以 / 开头的容器内路径：%s", m.Path)
+		}
+		cleaned := filepath.Clean(m.Path)
+		if cleaned == "/" || cleaned != m.Path {
+			return nil, domain.Errorf(domain.CodeValidation, "映射路径不合法：%s", m.Path)
+		}
+		m.Path = cleaned
+		out = append(out, m)
 	}
+	return out, nil
+}
+
+func (h *Handler) saveLocalUploadMappings(ctx context.Context, in localUploadMappingsPayload) (localUploadMappingsPayload, error) {
+	if h.settings == nil {
+		return localUploadMappingsPayload{}, domain.Errorf(domain.CodeInternal, "设置服务未初始化")
+	}
+	mappings, err := normalizeLocalUploadMappings(in.Mappings)
+	if err != nil {
+		return localUploadMappingsPayload{}, err
+	}
+	raw, err := json.Marshal(mappings)
+	if err != nil {
+		return localUploadMappingsPayload{}, err
+	}
+	if err := h.settings.Update(ctx, map[string]string{
+		settings.KeyLocalUploadMappings: string(raw),
+	}); err != nil {
+		return localUploadMappingsPayload{}, err
+	}
+	return localUploadMappingsPayload{Mappings: mappings}, nil
+}
+
+func (h *Handler) getLocalUploadConfig(w http.ResponseWriter, _ *http.Request) {
+	writeOK(w, localUploadConfigPayload{Enabled: h.localUploadPluginEnabled(), Mappings: h.loadLocalUploadMappings()})
+}
+
+func (h *Handler) openLocalUploadConfig(w http.ResponseWriter, _ *http.Request) {
+	writeOK(w, localUploadMappingsPayload{Mappings: h.loadLocalUploadMappings()})
+}
+
+func (h *Handler) openUpdateLocalUploadConfig(w http.ResponseWriter, r *http.Request) {
+	var in localUploadMappingsPayload
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	if h.settings == nil {
-		writeErr(w, domain.Errorf(domain.CodeInternal, "设置服务未初始化"))
-		return
-	}
-	seen := make(map[string]struct{}, len(in.Mappings))
-	for i := range in.Mappings {
-		m := &in.Mappings[i]
-		m.Name = strings.TrimSpace(m.Name)
-		m.Path = strings.TrimSpace(m.Path)
-		if m.Name == "" {
-			writeErr(w, domain.Errorf(domain.CodeValidation, "映射标签名不能为空"))
-			return
-		}
-		if _, dup := seen[m.Name]; dup {
-			writeErr(w, domain.Errorf(domain.CodeValidation, "映射标签名重复：%s", m.Name))
-			return
-		}
-		seen[m.Name] = struct{}{}
-		if m.Path == "" || !strings.HasPrefix(m.Path, "/") {
-			writeErr(w, domain.Errorf(domain.CodeValidation, "映射路径必须是以 / 开头的容器内路径：%s", m.Path))
-			return
-		}
-		cleaned := filepath.Clean(m.Path)
-		if cleaned == "/" || cleaned != m.Path {
-			writeErr(w, domain.Errorf(domain.CodeValidation, "映射路径不合法：%s", m.Path))
-			return
-		}
-		m.Path = cleaned
-	}
-	raw, err := json.Marshal(in.Mappings)
+	out, err := h.saveLocalUploadMappings(r.Context(), in)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	if err := h.settings.Update(r.Context(), map[string]string{
-		settings.KeyLocalUploadEnabled:  boolString(in.Enabled),
-		settings.KeyLocalUploadMappings: string(raw),
-	}); err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeOK(w, map[string]any{
-		"enabled":  in.Enabled,
-		"mappings": in.Mappings,
-	})
+	writeOK(w, out)
 }
 
 type localUploadEntry struct {
@@ -190,6 +206,11 @@ func (h *Handler) browseLocalUpload(w http.ResponseWriter, r *http.Request) {
 	dir := filepath.Join(m.Path, rel)
 	if !isWithinRoot(dir, m.Path) {
 		writeErr(w, domain.Errorf(domain.CodeValidation, "路径超出映射目录范围"))
+		return
+	}
+	dir, err := resolveLocalUploadBrowseDir(m.Path, dir)
+	if err != nil {
+		writeErr(w, err)
 		return
 	}
 	entries, err := os.ReadDir(dir)
@@ -494,6 +515,21 @@ func buildLocalUploadSources(abs, rel string, isDir bool) ([]localUploadSource, 
 	return sources, nil
 }
 
+func resolveLocalUploadBrowseDir(root, dir string) (string, error) {
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", domain.Errorf(domain.CodeDriverError, "读取目录失败：%v", err)
+	}
+	resolvedDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", domain.Errorf(domain.CodeDriverError, "读取目录失败：%v", err)
+	}
+	if !isWithinRoot(resolvedDir, resolvedRoot) {
+		return "", domain.Errorf(domain.CodeValidation, "路径超出映射目录范围")
+	}
+	return resolvedDir, nil
+}
+
 func resolveLocalUploadSourceUnderRoot(abs, resolvedRoot string) (string, error) {
 	resolvedPath, err := filepath.EvalSymlinks(abs)
 	if err != nil {
@@ -607,11 +643,4 @@ func isWithinRoot(abs, root string) bool {
 		return true
 	}
 	return strings.HasPrefix(abs, root+string(filepath.Separator))
-}
-
-func boolString(b bool) string {
-	if b {
-		return "true"
-	}
-	return "false"
 }

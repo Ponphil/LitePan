@@ -111,10 +111,6 @@
   min-width: 300px;
 }
 
-.file-list .file-time-compact {
-  display: none;
-}
-
 .file-list .size-col {
   width: 120px;
   min-width: 120px;
@@ -191,11 +187,6 @@
   transform: scale(1);
 }
 
-.file-list.view-grid .file-grid-toolbar {
-  position: relative;
-  z-index: 10;
-}
-
 @media (max-width: 768px) {
   .file-list .file-table {
     width: 100%;
@@ -224,14 +215,6 @@
   .file-list .name-col {
     min-width: 0;
     overflow: hidden;
-  }
-
-  .file-list .file-time-full {
-    display: none;
-  }
-
-  .file-list .file-time-compact {
-    display: inline;
   }
 
   .file-list .checkbox-col {

@@ -1,11 +1,4 @@
-/* ============================================================
- * 跨盘传输共用样式（跨盘普传 / 跨盘秒传共用外壳层）
- *
- * 来源：CrossDriveTransfer.vue \3c style> 中可复用段落，抽取时以
- * `.xfer-ui` 前缀限定作用域，避免 .panel/.tree 等通用类名
- * 污染其它页面。秒传页仍保留自身 scoped 样式（零回归），普传页
- * 根节点挂 xfer-ui 后复用以下规则；后续可将秒传页逐步迁移到本文件。
- * ============================================================ */
+/* 普传页样式，限定在 .xfer-ui 内。 */
 
 .xfer-ui {
   color: var(--text);
@@ -238,39 +231,7 @@
   color: #fff;
   box-shadow: 0 4px 10px rgba(22, 163, 74, 0.18);
 }
-.xfer-ui .ct-action-group {
-  display: flex;
-  flex: none;
-  width: 176px;
-  height: 38px;
-  border-radius: 10px;
-  overflow: hidden;
-}
-.xfer-ui .ct-action-group .ct-btn {
-  justify-content: center;
-  flex: 1 1 50%;
-  min-width: 0;
-  height: 38px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 0;
-  font-size: 12px;
-}
-.xfer-ui .ct-action-group .ct-btn:first-child { border-radius: 10px 0 0 10px; }
-.xfer-ui .ct-action-group .ct-btn:last-child { border-radius: 0 10px 10px 0; }
-.xfer-ui .ct-action-probe:not(:disabled):not(.ct-btn-danger) {
-  background: linear-gradient(135deg, var(--primary-color), var(--primary-color-end));
-  color: #fff;
-}
-.xfer-ui .ct-action-transfer:not(:disabled):not(.ct-btn-danger) {
-  background: linear-gradient(135deg, #16a34a, #22c55e);
-  color: #fff;
-}
-.xfer-ui .ct-action-group .ct-btn + .ct-btn { box-shadow: inset 1px 0 0 rgba(255,255,255,.28); }
-.xfer-ui .ct-action-probe:not(:disabled):not(.ct-btn-danger):hover,
-.xfer-ui .ct-action-transfer:not(:disabled):not(.ct-btn-danger):hover { filter: brightness(.96); }
-.xfer-ui .ct-action-single:disabled,
-.xfer-ui .ct-action-group .ct-btn:disabled {
+.xfer-ui .ct-action-single:disabled {
   opacity: 1;
   background: var(--surface-sunken);
   border: 1px solid var(--border);
@@ -278,7 +239,6 @@
   box-shadow: none;
   filter: none;
 }
-.xfer-ui .ct-action-group .ct-btn:disabled + .ct-btn:disabled { border-left-color: var(--border); }
 .xfer-ui .footer-island .ct-settings-trigger { border: none; background: transparent; box-shadow: none; }
 .xfer-ui .ct-settings-menu { position: relative; flex: 0 0 auto; }
 .xfer-ui .ct-settings-trigger {
@@ -335,9 +295,6 @@
   white-space: nowrap;
 }
 .xfer-ui .ct-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.xfer-ui .ct-btn-danger { background: rgba(239, 68, 68, 0.1); border-color: rgba(239, 68, 68, 0.3); color: #dc2626; }
-.xfer-ui .ct-btn-danger:not(:disabled):hover { background: rgba(239, 68, 68, 0.18); }
-
 .xfer-ui .tb-side.mobile-endpoint,
 .xfer-ui .mobile-swap-row { display: none; }
 
@@ -361,8 +318,7 @@
     border-bottom: 1px solid var(--border-color);
     background: var(--surface);
   }
-  .xfer-ui .mobile-swap-row .tb-swap .lp-svg-icon,
-  .xfer-ui .mobile-swap-row .tb-flow .lp-svg-icon {
+  .xfer-ui .mobile-swap-row .tb-swap .lp-svg-icon {
     transform: rotate(90deg);
   }
   .xfer-ui .transfer-shell { flex: none; }

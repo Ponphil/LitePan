@@ -231,3 +231,21 @@ func TestLocalUploadReusesResolvedRootForEveryFile(t *testing.T) {
 		t.Fatal("不存在的文件应返回错误")
 	}
 }
+
+func TestResolveLocalUploadBrowseDirRejectsEscapingSymlink(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "inside"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, "outside-link")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := resolveLocalUploadBrowseDir(root, filepath.Join(root, "inside"))
+	if err != nil || got == "" {
+		t.Fatalf("映射目录内目录应允许浏览: %q %v", got, err)
+	}
+	if _, err := resolveLocalUploadBrowseDir(root, filepath.Join(root, "outside-link")); err == nil {
+		t.Fatal("指向映射目录外的目录链接未被拒绝")
+	}
+}

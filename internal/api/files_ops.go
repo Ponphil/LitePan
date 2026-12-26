@@ -251,13 +251,17 @@ func (h *Handler) createFolder(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	data := map[string]any{
+		"folder_id":   item.ID,
+		"folder_name": item.Name,
+		"parent_id":   req.ParentID,
+	}
+	if kind := apiFileIDKind(item.IDKind); kind != "" {
+		data["id_kind"] = kind
+	}
 	writeJSON(w, http.StatusOK, Resp{
 		Success: true,
 		Message: "文件夹 '" + req.Name + "' 创建成功",
-		Data: map[string]any{
-			"folder_id":   item.ID,
-			"folder_name": item.Name,
-			"parent_id":   req.ParentID,
-		},
+		Data:    data,
 	})
 }

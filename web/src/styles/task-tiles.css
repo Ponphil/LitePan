@@ -280,10 +280,6 @@
   margin-left: 1px;
 }
 
-.task-tile--branch {
-  justify-content: center;
-}
-
 .task-tile__branch {
   display: flex;
   align-items: center;
@@ -373,7 +369,7 @@
   grid-template-columns: 130px minmax(0, 1fr);
   width: 720px;
   max-width: calc(100vw - 40px);
-  min-height: 420px;
+  min-height: var(--task-tile-min-height, 420px);
   max-height: min(88vh, 720px);
   overflow: hidden;
   border-radius: var(--radius-md);

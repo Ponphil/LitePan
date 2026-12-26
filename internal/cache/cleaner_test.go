@@ -110,3 +110,23 @@ func TestInvalidateAccountIncludesWebDAVCaches(t *testing.T) {
 		t.Fatal("another account cache must be preserved")
 	}
 }
+
+func TestCleanerSkipsMutationAlreadyHandledByPublisher(t *testing.T) {
+	c := NewService(Options{MaxItems: 16})
+	t.Cleanup(c.Close)
+	key := DirKey(1, "parent")
+	c.Set(key, "stale", time.Hour)
+	cleaner := NewCleaner(c, nil)
+	cleaner.handle(eventbus.FileMutated{
+		AccountID: 1, Op: "delete", ParentID: "parent", FileID: "file", CacheHandled: true,
+	})
+	if _, ok := c.Get(key); !ok {
+		t.Fatal("已同步处理的事件不应被订阅者重复清理")
+	}
+	cleaner.handle(eventbus.FileMutated{
+		AccountID: 1, Op: "delete", ParentID: "parent", FileID: "file",
+	})
+	if _, ok := c.Get(key); ok {
+		t.Fatal("上传、离线下载等直接事件仍应由订阅者处理")
+	}
+}

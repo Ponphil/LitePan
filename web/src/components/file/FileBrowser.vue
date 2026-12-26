@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch, watchEffect } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { storeToRefs } from "pinia";
 import { useBrowserStore, type Crumb } from "@/stores/browser";
@@ -15,7 +15,6 @@ import { useOfflineDownloads } from "@/composables/useOfflineDownloads";
 import { toast } from "@/composables/useToast";
 import { filesApi } from "@/api/files";
 import type { QuickMediaOrganizeSource } from "@/api/mediaOrganize";
-import { coverExtractApi } from "@/api/coverExtract";
 import type { Account, BrowserFavoriteItem, FileItem, FileNameAlignPreviewResult } from "@/api/types";
 import type { OfflineDownloadTask } from "@/types/offline-download";
 import { getApiErrorMessage } from "@/api/client";
@@ -117,6 +116,10 @@ const backFabStyle = computed(() => ({
 const mobileFavoritesOpen = ref(false);
 const mobileAccountSheetOpen = ref(false);
 
+function syncCompactHome(event: StorageEvent) {
+  if (event.key === COMPACT_HOME_STORAGE_KEY) compactHomeEnabled.value = event.newValue === "1";
+}
+
 function updateMobileLayout(event: MediaQueryListEvent) {
   isMobile.value = event.matches;
   mobileFavoritesOpen.value = false;
@@ -124,22 +127,11 @@ function updateMobileLayout(event: MediaQueryListEvent) {
   backFabSidePickerOpen.value = false;
 }
 
-function openMobileAccountSheet() {
-  if (!floatingAccountSwitchEnabled.value) return;
-  mobileAccountSheetOpen.value = true;
-}
-
-function selectMobileAccount(id: number) {
-  mobileAccountSheetOpen.value = false;
-  void store.selectAccount(id);
-}
-
 let backFabPressTimer: number | null = null;
 let backFabSuppressTimer: number | null = null;
 let backFabPointerId: number | null = null;
 let backFabStartX = 0;
 let backFabStartY = 0;
-let suppressBackFabClick = false;
 let backFabPressActive = false;
 
 function clearBackFabSelection() {
@@ -184,7 +176,6 @@ function clearBackFabPressTimer() {
 }
 
 function clearBackFabClickSuppression() {
-  suppressBackFabClick = false;
   if (backFabSuppressTimer !== null) {
     window.clearTimeout(backFabSuppressTimer);
     backFabSuppressTimer = null;
@@ -192,12 +183,8 @@ function clearBackFabClickSuppression() {
 }
 
 function armBackFabClickSuppression() {
-  suppressBackFabClick = true;
-  if (backFabSuppressTimer !== null) window.clearTimeout(backFabSuppressTimer);
-  backFabSuppressTimer = window.setTimeout(() => {
-    suppressBackFabClick = false;
-    backFabSuppressTimer = null;
-  }, 800);
+  clearBackFabClickSuppression();
+  backFabSuppressTimer = window.setTimeout(clearBackFabClickSuppression, 800);
 }
 
 function startBackFabPress(event: PointerEvent) {
@@ -229,14 +216,10 @@ function finishBackFabPress(event: PointerEvent) {
 }
 
 function handleBackFabClick(event: MouseEvent) {
-  if (suppressBackFabClick) {
+  if (backFabSuppressTimer !== null) {
     event.preventDefault();
     event.stopPropagation();
-    suppressBackFabClick = false;
-    if (backFabSuppressTimer !== null) {
-      window.clearTimeout(backFabSuppressTimer);
-      backFabSuppressTimer = null;
-    }
+    clearBackFabClickSuppression();
     return;
   }
   if (loading.value) return;
@@ -376,26 +359,9 @@ const fileActions = useFileActions({
   renameFileLocally: (fileId, newName) => store.renameFileLocally(fileId, newName),
   addFolderLocally: (folder) => store.addFolderLocally(folder),
   reloadFiles: async (opts) => {
-    await store.loadFiles({ ...opts, silent: true });
+    return store.loadFiles({ ...opts, silent: true });
   },
 });
-
-const coverExtractEnabled = ref(false);
-
-async function sendToCoverExtract(file: FileItem) {
-  if (currentAccountId.value == null) return;
-  try {
-    await coverExtractApi.add({
-      account_id: currentAccountId.value,
-      file_id: file.id,
-      parent_id: currentParentId.value,
-      directory_chain: breadcrumb.value.map((item) => ({ id: item.id, name: item.name })),
-    });
-    toast.success("已加入视频海报生成工具，可在辅助工具中打开");
-  } catch (e) {
-    toast.error(getApiErrorMessage(e, "加入视频海报生成工具失败"));
-  }
-}
 
 const offline = useOfflineDownloads({
   selectedAccountId: currentAccountId,
@@ -1157,6 +1123,7 @@ watch(browseAccessMode, async (mode, prevMode) => {
 
 onMounted(async () => {
   mobileQuery.addEventListener("change", updateMobileLayout);
+  window.addEventListener("storage", syncCompactHome);
   // 守卫进入首页时已拉取过认证状态，有缓存则跳过，避免重复的 /auth/status 往返。
   if (!auth.loaded) await auth.load();
   // 公共系统配置只影响账号切换 UI 与 STRM 提示，不在文件首屏关键路径上，后台并行拉取。
@@ -1182,7 +1149,6 @@ onMounted(async () => {
     void Promise.allSettled([
       uploadApi.fetchUploadTasks(),
       offline.fetchTasks(false, true),
-      coverExtractApi.runtime().then((value) => { coverExtractEnabled.value = value.enabled; }),
     ]);
   }
   browserContextReady.value = true;
@@ -1191,40 +1157,29 @@ onMounted(async () => {
 
 onUnmounted(() => {
   mobileQuery.removeEventListener("change", updateMobileLayout);
+  window.removeEventListener("storage", syncCompactHome);
   clearBackFabPressTimer();
   stopBackFabSelectionGuard();
-  if (backFabSuppressTimer !== null) window.clearTimeout(backFabSuppressTimer);
+  clearBackFabClickSuppression();
   stopDragUnlock();
   clearNameAlignApplyProgress();
   uploadApi.cleanupUploadTasks();
   homeFooterStatus.onOpenTaskPanel(null);
 });
 
-// 简约首页：性能与传输任务状态推送到 footer 单例，由全局 AppFooter 展示。
 const homeFooterStatus = useHomeFooterStatus();
-watch(
-  [
-    () => responseTime.value,
-    () => cacheRate.value,
-    uploadTaskActive,
-    uploadTaskFailed,
-    uploadTaskSuccess,
-    transferTaskCount,
-    transferTaskText,
-  ],
-  () => {
-    homeFooterStatus.update({
-      responseTime: responseTime.value,
-      cacheRate: cacheRate.value,
-      uploadTaskActive: uploadTaskActive.value,
-      uploadTaskFailed: uploadTaskFailed.value,
-      uploadTaskSuccess: uploadTaskSuccess.value,
-      uploadTaskCount: transferTaskCount.value,
-      uploadTaskLabel: transferTaskText.value,
-    });
-  },
-  { immediate: true },
-);
+watchEffect(() => {
+  homeFooterStatus.update({
+    compactHome: effectiveCompactHome.value,
+    responseTime: responseTime.value,
+    cacheRate: cacheRate.value,
+    uploadTaskActive: uploadTaskActive.value,
+    uploadTaskFailed: uploadTaskFailed.value,
+    uploadTaskSuccess: uploadTaskSuccess.value,
+    uploadTaskCount: transferTaskCount.value,
+    uploadTaskLabel: transferTaskText.value,
+  });
+});
 homeFooterStatus.onOpenTaskPanel(openTaskPanel);
 </script>
 
@@ -1264,7 +1219,7 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
         class="browser__account-entry"
         :aria-label="`切换账号，当前 ${selectedAccountName || '未选择'}`"
         aria-haspopup="dialog"
-        @click="openMobileAccountSheet"
+        @click="mobileAccountSheetOpen = true"
       >
         <span
           class="browser__account-entry-logo"
@@ -1287,14 +1242,13 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
       :accounts="accounts"
       :model-value="currentAccountId"
       @close="mobileAccountSheetOpen = false"
-      @update:model-value="selectMobileAccount"
+      @update:model-value="store.selectAccount"
     />
 
     <button
       v-if="isMobile && showBrowserFrame && breadcrumb.length > 1"
       type="button"
       class="browser__mobile-back-fab"
-      :class="{ 'is-left': backFabSide === 'left' }"
       :style="backFabStyle"
       aria-label="返回上一级；长按可切换按钮位置"
       title="返回上一级（长按切换位置）"
@@ -1373,7 +1327,6 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
         :upload-task-failed="uploadTaskFailed"
         :upload-task-success="uploadTaskSuccess"
         :upload-task-label="transferTaskText"
-        :upload-task-count="transferTaskCount"
         :favorites-open="isMobile ? mobileFavoritesOpen : favoritesOpen"
         :offline-download-supported="offline.capability.value?.supported"
         :compact-home="effectiveCompactHome"
@@ -1461,6 +1414,7 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
 
         <div class="browser__main">
           <FileTable
+            :is-mobile="isMobile"
             :key="browserRenderKey"
             :files="files"
             :view="view"
@@ -1482,8 +1436,6 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
             :batch-move-files="fileActions.requestBatchMove"
             :batch-copy-files="fileActions.requestBatchCopy"
             :name-align-file="openNameAlign"
-            :cover-extract-enabled="coverExtractEnabled"
-            :cover-extract-file="sendToCoverExtract"
             :share-supported="Boolean(shareCapability?.supported)"
             :share-manage-supported="Boolean(shareCapability?.supports_manage)"
             :create-share="openCreateShare"

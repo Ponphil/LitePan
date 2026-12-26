@@ -155,28 +155,6 @@ func (h *Handler) listOfflineDownloadTasks(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, Resp{Success: true, Message: "获取离线下载任务成功", Data: tasks})
 }
 
-func (h *Handler) refreshOfflineDownloadTasks(w http.ResponseWriter, r *http.Request) {
-	var accountID int64
-	if raw := strings.TrimSpace(r.URL.Query().Get("account_id")); raw != "" {
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || id <= 0 {
-			writeErr(w, domain.Errorf(domain.CodeValidation, "非法 account_id"))
-			return
-		}
-		accountID = id
-	}
-	if err := h.offlineDownloads.Refresh(r.Context(), accountID, true); err != nil {
-		writeErr(w, err)
-		return
-	}
-	tasks, err := h.offlineDownloads.List(r.Context(), accountID, false)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, Resp{Success: true, Message: "离线下载任务已刷新", Data: tasks})
-}
-
 func (h *Handler) deleteOfflineDownloadTask(w http.ResponseWriter, r *http.Request) {
 	taskID := strings.TrimSpace(chi.URLParam(r, "taskID"))
 	if err := h.offlineDownloads.Delete(r.Context(), taskID); err != nil {

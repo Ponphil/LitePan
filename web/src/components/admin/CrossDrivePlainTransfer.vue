@@ -13,7 +13,7 @@ import SvgIcon from "@/components/icons/SvgIcon.vue";
 
 /**
  * 跨盘普传：不探测指纹、不尝试秒传，直接「源盘下载到服务器临时目录 → 上传落盘」。
- * 服务端一次性枚举源目录并创建持久化 relay 任务（POST /cross-transfer/plain-enqueue），
+ * 服务端一次性枚举源目录并创建持久化 relay 任务（POST /cross-transfer/plain-enqueue/stream），
  * 入队即返回、进度在任务面板查看，关闭页面不影响。
  * 外壳样式与「跨盘秒传」共用 styles/cross-transfer.css（根节点挂 xfer-ui）。
  */
@@ -22,7 +22,6 @@ type Conflict = "skip" | "rename" | "overwrite";
 
 interface SourceSel {
   parentId: string;
-  name: string;
   path: string;
   ancestorIds: string[];
 }
@@ -68,9 +67,6 @@ const pickerMode = ref<"src" | "dst">("src");
 const pickerAccounts = ref<Account[]>([]);
 const pickerInitialAccountId = ref<number | null>(null);
 const pickerInitialPath = ref("");
-const pickerMulti = ref(false);
-const pickerLocationMode = ref<"root" | "preserve">("root");
-
 const settingsOpen = ref(false);
 const settingsMenuRef = ref<HTMLElement | null>(null);
 
@@ -88,8 +84,6 @@ function onDocPointerDown(e: PointerEvent) {
 onMounted(() => document.addEventListener("pointerdown", onDocPointerDown));
 onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown));
 
-const accountsLoaded = ref(false);
-
 const srcAccount = computed(() => accounts.value.find((account) => account.id === src.value?.accId));
 const dstAccount = computed(() => accounts.value.find((account) => account.id === dst.value?.accId));
 const srcPathLabel = computed(() => {
@@ -102,11 +96,9 @@ const srcPathTitle = computed(() =>
 );
 const dstPathLabel = computed(() => dst.value?.path || "选择落盘账号 · 目录");
 
-async function loadAccounts(force = false) {
-  if (accountsLoaded.value && !force) return;
+async function loadAccounts() {
   try {
     accounts.value = await accountsApi.list();
-    accountsLoaded.value = true;
   } catch (e) {
     toast.error(getApiErrorMessage(e, "加载账号列表失败"));
   }
@@ -125,8 +117,6 @@ function openPicker(mode: "src" | "dst") {
   }
   pickerMode.value = mode;
   pickerAccounts.value = list;
-  pickerMulti.value = mode === "src";
-  pickerLocationMode.value = mode === "src" ? "root" : "preserve";
   if (mode === "src") {
     pickerInitialAccountId.value = src.value?.accId ?? list[0]?.id ?? null;
     pickerInitialPath.value = "";
@@ -151,13 +141,11 @@ function onPickerResolve(payload: {
       Array.isArray(payload.selections) && payload.selections.length
         ? payload.selections.map((item) => ({
             parentId: item.id,
-            name: item.name || item.path?.split("/").filter(Boolean).pop() || "根目录",
             path: item.path || "/",
             ancestorIds: [...(item.ancestorIds || [])],
           }))
         : [{
             parentId: payload.parentId,
-            name: payload.path.split("/").filter(Boolean).pop() || "根目录",
             path: payload.path,
             ancestorIds: [],
           }];
@@ -190,7 +178,7 @@ function swapSides() {
     accId: d.accId,
     accName: d.accName,
     accDriverType: d.accDriverType,
-    sources: [{ parentId: d.parentId, name: d.path.split("/").filter(Boolean).pop() || "根目录", path: d.path, ancestorIds: [] }],
+    sources: [{ parentId: d.parentId, path: d.path, ancestorIds: [] }],
   };
   dst.value = { accId: s.accId, accName: s.accName, accDriverType: s.accDriverType, parentId: s.sources[0]?.parentId || "", path: s.sources[0]?.path || "/" };
 }
@@ -504,8 +492,8 @@ async function startTransfer() {
       :accounts="pickerAccounts"
       :account-id="pickerInitialAccountId"
       :initial-path="pickerInitialPath"
-      :multi-select="pickerMulti"
-      :initial-location-mode="pickerLocationMode"
+      :multi-select="pickerMode === 'src'"
+      :initial-location-mode="pickerMode === 'src' ? 'root' : 'preserve'"
       :selection-restore-mode="pickerMode === 'src' ? 'reset' : 'preserve'"
       :title="pickerMode === 'src' ? '选择源目录（可多选）' : '选择落盘目录'"
       :confirm-text="pickerMode === 'src' ? '确认选择' : '选择当前目录'"

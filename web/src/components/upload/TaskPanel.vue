@@ -657,7 +657,7 @@ function buildRelayRow(task: UploadTask): PanelRow {
     badgeName: String(badge.name || "网盘").slice(0, 2),
     badgeColor: badge.color || "#7b8697",
     searchText: [task.file_name, task.source_account_name, task.account_name, task.target_display_path, task.message, task.error].join(" "),
-    state: relayStateOf(task),
+    state: relayStateFilter.value,
   };
 }
 
@@ -672,21 +672,20 @@ function buildRelayNodeRow(node: UploadTaskTreeNode): PanelRow {
   const tasks = node.tasks;
   const representative = tasks[0];
   const badge = getRelayTaskDriverBadge(representative);
-  const failed = tasks.filter((task) => relayStateOf(task) === "failed").length;
+  const state = relayStateFilter.value;
   const totalBytes = tasks.reduce((sum, task) => sum + Math.max(0, Number(task.total_bytes || 0)), 0);
   const downloaded = tasks.reduce((sum, task) => sum + Math.max(0, Number(task.downloaded_bytes || 0)), 0);
   const fallbackProgress = tasks.reduce((sum, task) => sum + clampProgress(task.progress || 0), 0) / Math.max(1, tasks.length);
   const progress = totalBytes > 0 ? clampProgress((downloaded * 100) / totalBytes) : fallbackProgress;
   const speed = tasks.reduce((sum, task) => sum + Math.max(0, Number(task.speed_bytes_per_second || 0)), 0);
-  const state: StateKey = failed === tasks.length ? "failed" : "active";
   return {
     id: node.id,
     kind: "relay",
     raw: representative,
     name: node.name,
     source: representative.source_account_name || "源盘",
-    status: state === "failed" ? `下载失败 ${failed} 个` : `正在下载 ${tasks.length} 个文件`,
-    statusDetail: `${tasks.length} 个文件${failed > 0 ? ` · ${failed} 个失败` : ""}`,
+    status: state === "failed" ? `下载失败 ${tasks.length} 个` : `正在下载 ${tasks.length} 个文件`,
+    statusDetail: `${tasks.length} 个文件${state === "failed" ? ` · ${tasks.length} 个失败` : ""}`,
     statusClass: state === "failed" ? "failed" : "downloading",
     tail: speed > 0 ? `${formatSize(speed)}/s` : "---",
     tailActive: speed > 0,
@@ -751,33 +750,14 @@ const relayRows = computed(() => {
 });
 const offlineRows = computed(() => offlineTasks.value.map(buildOfflineRow));
 
-function stateFilterOf(category: CategoryKey) {
-  if (category === "upload") return uploadStateFilter.value;
-  if (category === "relay") return relayStateFilter.value;
-  return offlineStateFilter.value;
-}
-
-const baseRows = computed(() => {
-  if (taskPanelCategory.value === "upload") return uploadRows.value;
-  if (taskPanelCategory.value === "relay") return relayRows.value;
-  return offlineRows.value;
+const currentRows = computed(() => {
+  const rows = taskPanelCategory.value === "relay"
+    ? [...relayRows.value]
+    : taskPanelCategory.value === "upload"
+      ? uploadRows.value.filter((row) => row.state === uploadStateFilter.value)
+      : offlineRows.value.filter((row) => row.state === offlineStateFilter.value);
+  return rows.sort((a, b) => a.sortOrder - b.sortOrder);
 });
-
-const currentRows = computed(() =>
-  [...baseRows.value]
-    .filter((row) => {
-      const filter = stateFilterOf(taskPanelCategory.value);
-      if (taskPanelCategory.value === "upload") {
-        return row.state === filter;
-      }
-      if (taskPanelCategory.value === "relay" && row.state !== filter) return false;
-      if (taskPanelCategory.value === "offline") {
-        if (offlineStateOf(row.raw) !== filter) return false;
-      }
-      return true;
-    })
-    .sort((a, b) => a.sortOrder - b.sortOrder),
-);
 
 const visibleRows = computed(() => {
   const query = keyword.value.toLowerCase();
@@ -812,26 +792,16 @@ watch(visibleRows, (rows) => {
   requestAnimationFrame(updateTaskListViewport);
 }, { immediate: true });
 
-watch(taskPanelCategory, () => {
-  leaveTaskFolder();
-  requestAnimationFrame(updateTaskListViewport);
-});
+watch([taskPanelCategory, relayStateFilter], leaveTaskFolder);
 
-watch(uploadStateFilter, () => {
+watch([uploadStateFilter, relayStateFilter], () => {
   selectedTaskIds.value = new Set();
   selectionAnchorId.value = "";
-  taskListScrollTop.value = 0;
-  if (taskListRef.value) taskListRef.value.scrollTop = 0;
-  requestAnimationFrame(updateTaskListViewport);
 });
 
-watch(relayStateFilter, () => {
-  leaveTaskFolder();
-  selectedTaskIds.value = new Set();
-  selectionAnchorId.value = "";
+watch([taskPanelCategory, uploadStateFilter, relayStateFilter, offlineStateFilter, keyword, currentBatchId, currentFolderPath], () => {
   taskListScrollTop.value = 0;
   if (taskListRef.value) taskListRef.value.scrollTop = 0;
-  requestAnimationFrame(updateTaskListViewport);
 });
 
 const selectedRows = computed(() => visibleRows.value.filter((row) => selectedTaskIds.value.has(row.id)));
@@ -911,10 +881,7 @@ function countByState(category: CategoryKey, state: StateKey) {
   if (category === "relay") {
     return buildUploadTaskLevel(relayTasks.value.filter((task) => relayStateOf(task) === state)).length;
   }
-  const rows = offlineRows.value;
-  return rows.filter((row) => {
-    return offlineStateOf(row.raw) === state;
-  }).length;
+  return offlineRows.value.filter((row) => row.state === state).length;
 }
 
 const navCategories = computed(() => [
@@ -1042,10 +1009,6 @@ function openTaskFolder(row: PanelRow) {
   selectedTaskIds.value = new Set();
   selectionAnchorId.value = "";
   keyword.value = "";
-  requestAnimationFrame(() => {
-    if (taskListRef.value) taskListRef.value.scrollTop = 0;
-    onTaskListScroll();
-  });
 }
 
 function leaveTaskFolder() {
@@ -1061,10 +1024,6 @@ function goTaskFolder(path: string) {
   currentFolderPath.value = path;
   selectedTaskIds.value = new Set();
   selectionAnchorId.value = "";
-  requestAnimationFrame(() => {
-    if (taskListRef.value) taskListRef.value.scrollTop = 0;
-    onTaskListScroll();
-  });
 }
 
 const taskFolderCrumbs = computed(() => uploadTaskPathParts(currentFolderPath.value));

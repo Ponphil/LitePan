@@ -13,6 +13,7 @@ import { filesApi } from "@/api/files";
 import type { FileItem } from "@/api/types";
 import { useBodyScrollLock } from "@/composables/useBodyScrollLock";
 import { formatSize } from "@/utils/format";
+import { isEditableTarget } from "@/utils/preview";
 import PdfPreviewPage from "./PdfPreviewPage.vue";
 import PreviewHeader from "./PreviewHeader.vue";
 import BusySpinner from "@/components/base/BusySpinner.vue";
@@ -283,10 +284,6 @@ function updateCurrentPage() {
       pageInput.value = String(closestPage);
     }
   });
-}
-
-function isEditableTarget(target: EventTarget | null) {
-  return target instanceof HTMLElement && !!target.closest("input, textarea, [contenteditable='true']");
 }
 
 function handleKeydown(event: KeyboardEvent) {

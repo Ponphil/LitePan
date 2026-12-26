@@ -83,7 +83,7 @@ export function useFileActions(options: {
   renameFileLocally: (fileId: string, newName: string) => void;
   addFolderLocally: (folder: FileItem) => void;
   // 重新拉取当前目录。移动/复制后需强制刷新（写操作缓存失效是异步的）。
-  reloadFiles: (opts?: { forceRefresh?: boolean }) => Promise<void>;
+  reloadFiles: (opts?: { forceRefresh?: boolean }) => Promise<boolean>;
 }) {
   const acting = ref(false);
 
@@ -237,7 +237,35 @@ export function useFileActions(options: {
         new_name: trimmed,
         parent_id: options.getParentId(),
       });
-      options.renameFileLocally(file.id, trimmed);
+      if (file.id_kind === "path") {
+        // 路径型 ID 在改名后会变，重新拉当前目录，避免仍用旧 ID 打开文件。
+        const wasSelected = options.selectedIds.value.includes(String(file.id));
+        let refreshed = false;
+        try {
+          refreshed = await options.reloadFiles({ forceRefresh: true });
+        } catch {
+          refreshed = false;
+        }
+        const renamed = refreshed
+          ? options.files.value.find(
+            (item) => item.name === trimmed && item.is_dir === file.is_dir,
+          )
+          : undefined;
+        if (!renamed) {
+          // 旧路径 ID 已失效，刷新失败或返回结果仍是旧列表时不能继续保留可点击的旧行。
+          options.files.value = options.files.value.filter((item) => String(item.id) !== String(file.id));
+          if (wasSelected) {
+            options.selectedIds.value = options.selectedIds.value.filter((id) => String(id) !== String(file.id));
+          }
+        } else if (wasSelected) {
+            options.selectedIds.value = options.selectedIds.value.map((id) =>
+              String(id) === String(file.id) ? renamed.id : id,
+            );
+        }
+        if (!renamed) toast.warning("重命名成功，但列表刷新失败，请手动刷新");
+      } else {
+        options.renameFileLocally(file.id, trimmed);
+      }
       toast.success("重命名成功");
       return true;
     } catch (e) {
@@ -265,6 +293,7 @@ export function useFileActions(options: {
         name: res.folder_name,
         is_dir: true,
         size: 0,
+        id_kind: res.id_kind,
       });
       toast.success(`文件夹 "${trimmed}" 创建成功`);
       return true;

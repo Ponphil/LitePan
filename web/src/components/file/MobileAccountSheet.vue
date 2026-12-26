@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { nextTick, ref, watch } from "vue";
 import type { Account } from "@/api/types";
 import DriverIcon from "@/components/driver/DriverIcon.vue";
 import { lockPageScroll, unlockPageScroll } from "@/utils/scrollLock";
@@ -17,7 +17,6 @@ const emit = defineEmits<{
 const sheetRef = ref<HTMLElement | null>(null);
 const stripRef = ref<HTMLElement | null>(null);
 let previousFocus: HTMLElement | null = null;
-let locked = false;
 
 function accountLabel(account: Account): string {
   return account.driver_card_name || account.driver_type || account.name || "网盘";
@@ -44,14 +43,15 @@ function select(id: number) {
 
 watch(
   () => props.open,
-  async (open) => {
+  async (open, _, onCleanup) => {
     if (open) {
       previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       window.addEventListener("blur", onWindowBlur);
-      if (!locked) {
-        lockPageScroll();
-        locked = true;
-      }
+      lockPageScroll();
+      onCleanup(() => {
+        window.removeEventListener("blur", onWindowBlur);
+        unlockPageScroll();
+      });
       await nextTick();
       const strip = stripRef.value;
       const active = strip?.querySelector<HTMLElement>(".mobile-account-sheet__account.active");
@@ -65,20 +65,10 @@ watch(
       (active ?? sheetRef.value)?.focus({ preventScroll: true });
       return;
     }
-    window.removeEventListener("blur", onWindowBlur);
-    if (locked) {
-      unlockPageScroll();
-      locked = false;
-    }
     previousFocus?.focus({ preventScroll: true });
     previousFocus = null;
   },
 );
-
-onBeforeUnmount(() => {
-  window.removeEventListener("blur", onWindowBlur);
-  if (locked) unlockPageScroll();
-});
 </script>
 
 <template>

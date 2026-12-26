@@ -1,7 +1,7 @@
 import { computed, onUnmounted, ref, type Ref } from "vue";
 import { offlineDownloadApi } from "@/api/offlineDownload";
 import { getApiErrorMessage } from "@/api/client";
-import { filesApi } from "@/api/files";
+import { resolveTaskBreadcrumb } from "@/composables/upload/uploadTaskFormatters";
 import type { UploadCrumb } from "@/composables/upload/uploadTaskTypes";
 import { showConfirm } from "@/composables/useConfirm";
 import { toast } from "@/composables/useToast";
@@ -142,31 +142,7 @@ export function useOfflineDownloads(deps: Deps) {
       return [rootCrumb];
     }
 
-    const segments = getTargetSegments(task);
-    if (segments.length === 0) {
-      return [rootCrumb, { id: targetParentId, name: "当前目录" }];
-    }
-
-    const breadcrumb: UploadCrumb[] = [rootCrumb];
-    let currentParentId = "";
-
-    for (let index = 0; index < segments.length; index += 1) {
-      const segment = segments[index];
-      const isLast = index === segments.length - 1;
-      try {
-        const res = await filesApi.list(task.account_id, currentParentId);
-        const matched = res.items.find((item) => item.is_dir && item.name === segment);
-        const resolvedId = matched?.id ? String(matched.id) : isLast ? targetParentId : currentParentId;
-        breadcrumb.push({ id: resolvedId, name: segment });
-        currentParentId = resolvedId;
-      } catch {
-        const fallbackId = isLast ? targetParentId : currentParentId;
-        breadcrumb.push({ id: fallbackId, name: segment });
-        currentParentId = fallbackId;
-      }
-    }
-
-    return breadcrumb;
+    return resolveTaskBreadcrumb(task.account_id, targetParentId, getTargetSegments(task));
   }
 
   async function handlePrimaryAction(task: OfflineDownloadTask) {

@@ -23,10 +23,13 @@ type Service struct {
 	memLimit int64 // 字节软上限，<=0 不限
 	curMem   int64
 
-	hits        atomic.Int64
-	misses      atomic.Int64
-	evictions   atomic.Int64
-	expirations atomic.Int64
+	hits         atomic.Int64
+	misses       atomic.Int64
+	evictions    atomic.Int64
+	expirations  atomic.Int64
+	loadEpoch    atomic.Uint64
+	mutationSeq  atomic.Uint64 // 可落盘缓存内容发生变化时递增
+	persistedSeq atomic.Uint64 // 最近一次成功落盘对应的 mutationSeq
 
 	sf    singleflight.Group[any]
 	fence mutationFence
@@ -40,6 +43,7 @@ type Service struct {
 	persistEnabled  bool
 	persistInterval time.Duration
 	persistStop     chan struct{}
+	snapshotMu      sync.Mutex
 }
 
 type entry struct {
@@ -108,26 +112,67 @@ func (s *Service) Get(key string) (any, bool) {
 
 // Set 写入或更新缓存项。ttl<=0 表示不过期。
 func (s *Service) Set(key string, val any, ttl time.Duration) {
-	size := entrySize(key, val)
-	exp := time.Time{}
+	var exp time.Time
 	if ttl > 0 {
 		exp = time.Now().Add(ttl)
 	}
+	s.setEntry(key, val, exp)
+}
 
+func (s *Service) setEntry(key string, val any, exp time.Time) {
+	size := entrySize(key, val)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.setEntryLocked(key, val, size, exp)
+}
+
+func (s *Service) setEntryLocked(key string, val any, size int64, exp time.Time) {
+	snapshotChanged := snapshotValueSupported(val)
 	if el, ok := s.items[key]; ok {
 		en := el.Value.(*entry)
+		snapshotChanged = snapshotChanged || snapshotValueSupported(en.value)
 		s.curMem += size - en.size
 		en.value, en.size, en.expiresAt = val, size, exp
 		s.ll.MoveToFront(el)
+		if snapshotChanged {
+			s.mutationSeq.Add(1)
+		}
 		s.ensureCapacity()
 		return
 	}
 	el := s.ll.PushFront(&entry{key: key, value: val, size: size, expiresAt: exp})
 	s.items[key] = el
 	s.curMem += size
+	if snapshotChanged {
+		s.mutationSeq.Add(1)
+	}
 	s.ensureCapacity()
+}
+
+func (s *Service) setLoadedEntry(key string, val any, ttl time.Duration, epoch uint64) {
+	var exp time.Time
+	if ttl > 0 {
+		exp = time.Now().Add(ttl)
+	}
+	size := entrySize(key, val)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loadEpoch.Load() != epoch {
+		return
+	}
+	s.setEntryLocked(key, val, size, exp)
+}
+
+func (s *Service) Epoch() uint64 {
+	return s.loadEpoch.Load()
+}
+
+func (s *Service) SetAtEpoch(key string, val any, ttl time.Duration, epoch uint64) bool {
+	if s.loadEpoch.Load() != epoch {
+		return false
+	}
+	s.setLoadedEntry(key, val, ttl, epoch)
+	return true
 }
 
 // RemainingTTL 返回键的剩余 TTL；不过期项 ok=true 且返回 0。
@@ -160,8 +205,9 @@ func (s *Service) GetOrLoad(ctx context.Context, key string, ttl time.Duration, 
 		s.hits.Add(1)
 		return v, true, nil
 	}
+	epoch := s.loadEpoch.Load()
 
-	v, err := s.sf.DoCtx(ctx, key, func(callCtx context.Context) (any, error) {
+	v, err := s.sf.DoCtx(ctx, key+"\x00"+strconv.FormatUint(epoch, 10), func(callCtx context.Context) (any, error) {
 		if v, ok := s.lookup(key); ok {
 			return v, nil
 		}
@@ -169,7 +215,7 @@ func (s *Service) GetOrLoad(ctx context.Context, key string, ttl time.Duration, 
 		if err != nil {
 			return nil, err
 		}
-		s.Set(key, val, ttl)
+		s.setLoadedEntry(key, val, ttl, epoch)
 		return val, nil
 	})
 	if err != nil {
@@ -183,6 +229,7 @@ func (s *Service) GetOrLoad(ctx context.Context, key string, ttl time.Duration, 
 func (s *Service) InvalidateKey(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.loadEpoch.Add(1)
 	if el, ok := s.items[key]; ok {
 		s.removeElement(el)
 	}
@@ -192,6 +239,7 @@ func (s *Service) InvalidateKey(key string) {
 func (s *Service) InvalidatePrefix(prefix string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.loadEpoch.Add(1)
 	var rm []*list.Element
 	for k, el := range s.items {
 		if strings.HasPrefix(k, prefix) {
@@ -219,10 +267,12 @@ func (s *Service) InvalidateAccountType(accountID int64, t CacheType) {
 func (s *Service) ClearAll() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.loadEpoch.Add(1)
 	n := len(s.items)
 	s.items = make(map[string]*list.Element)
 	s.ll = list.New()
 	s.curMem = 0
+	s.mutationSeq.Add(1)
 	return n
 }
 
@@ -244,18 +294,12 @@ func (s *Service) AccountStats(accountID int64) (count int, bytes int64) {
 	return count, bytes
 }
 
-// ApplyLimits 运行时更新条数/内存上限（持久化类设置变更无需重启时可调用）。
+// ApplyLimits 更新容量上限并立即淘汰超限条目。
 func (s *Service) ApplyLimits(maxItems int, memLimit int64) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.maxItems = maxItems
 	s.memLimit = memLimit
-	s.mu.Unlock()
-	s.ensureCapacityLocked()
-}
-
-func (s *Service) ensureCapacityLocked() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.ensureCapacity()
 }
 
@@ -349,6 +393,9 @@ func (s *Service) evictOldest() bool {
 // removeElement 调用方需持有 mu。
 func (s *Service) removeElement(el *list.Element) {
 	en := el.Value.(*entry)
+	if snapshotValueSupported(en.value) {
+		s.mutationSeq.Add(1)
+	}
 	s.ll.Remove(el)
 	delete(s.items, en.key)
 	s.curMem -= en.size
@@ -360,7 +407,6 @@ func (s *Service) gcLoop(interval time.Duration) {
 	for {
 		select {
 		case <-t.C:
-			// 兜住单轮崩溃：清理出错只跳过这一轮，不能让整个服务下线。
 			safego.Guard(s.log, "cache.gc", s.sweepExpired)
 		case <-s.stop:
 			return

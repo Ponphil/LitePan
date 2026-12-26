@@ -51,6 +51,7 @@
           class="tb-side tb-src"
           title="更改源盘目录"
           :aria-label="`更改源盘目录，${srcHeaderName}`"
+          :disabled="!!running"
           @click="openPicker('src')"
         >
           <span class="logo-chip s26"><img v-if="srcPan.logo" :src="srcPan.logo" :alt="srcPan.name" @error="hideImg"></span>
@@ -86,6 +87,7 @@
           class="tb-side tb-dst"
           title="更改落盘目录"
           :aria-label="`更改落盘目录，${dstHeaderName}`"
+          :disabled="!!running"
           @click="openPicker('dst')"
         >
           <div class="tb-main">
@@ -109,6 +111,7 @@
           class="tb-side tb-src mobile-endpoint"
           title="更改源盘目录"
           :aria-label="`更改源盘目录，${srcHeaderName}`"
+          :disabled="!!running"
           @click="openPicker('src')"
         >
           <span class="logo-chip s26"><img v-if="srcPan.logo" :src="srcPan.logo" :alt="srcPan.name" @error="hideImg"></span>
@@ -157,6 +160,7 @@
           class="tb-side tb-dst mobile-endpoint"
           title="更改落盘目录"
           :aria-label="`更改落盘目录，${dstHeaderName}`"
+          :disabled="!!running"
           @click="openPicker('dst')"
         >
           <div class="tb-main">
@@ -256,9 +260,8 @@
                         type="button"
                         class="ct-settings-opt"
                         :class="{ active: effectiveConflict === 'skip' }"
-                        :disabled="targetSkipUnsupported"
-                        :title="targetSkipUnsupported ? `${dstName}不支持跳过` : '目标已有同名文件时不再传输'"
-                        @click="targetSkipUnsupported ? null : (conflict = 'skip')"
+                        title="目标已有同名文件时不再传输"
+                        @click="conflict = 'skip'"
                       >跳过</button>
                       <button
                         type="button"
@@ -285,12 +288,6 @@
                     </p>
                     <p v-else-if="effectiveConflict === 'overwrite'" class="ct-settings-fallback-hint">
                       同名文件直接覆盖。
-                    </p>
-                    <p v-else-if="targetOverwriteUnsupported" class="ct-settings-fallback-hint">
-                      {{ dstName }}不支持覆盖，同名文件将自动重命名。
-                    </p>
-                    <p v-else-if="targetRenameUnsupported" class="ct-settings-fallback-hint">
-                      {{ dstName }}不支持自动重命名，同名文件将被覆盖。
                     </p>
                   </div>
                   <div class="ct-settings-block">
@@ -358,7 +355,6 @@
       @resolve="onPickerResolve"
     />
 
-    <!-- 线路矩阵弹层：AppModal bare，头部单行 = 标题 + 筛选 + 搜索（对齐 demo） -->
     <AppModal :open="matrixOpen" bare @close="matrixOpen = false">
       <div class="mx-shell">
         <div class="mx-bar">
@@ -367,13 +363,7 @@
           <button type="button" class="mx-x" title="关闭" aria-label="关闭" @click="matrixOpen = false"><SvgIcon name="xmark" :size="14" /></button>
         </div>
         <div class="mx-scroll">
-          <div v-if="!routes.length" class="mx-empty">
-            <SvgIcon name="filter-circle-xmark" size="1em" />
-            <p>没有匹配的线路</p>
-            <small>当前暂无可用的秒传组合</small>
-          </div>
           <CrossDriveTopologyView
-            v-else
             :routes="routes"
             :selected-id="mxSelected ? mxSelected.route.id : null"
             :selected-dir="selectedView ? { from: selectedView.from.driver, to: selectedView.to.driver } : null"
@@ -392,7 +382,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import {
   ref,
   reactive,
@@ -422,8 +412,168 @@ import {
 import { useConfirm } from "@/composables/useConfirm";
 import { toast } from "@/composables/useToast";
 import SvgIcon from "@/components/icons/SvgIcon.vue";
+import type { CSSProperties } from "vue";
+import type {
+  CrossTransferPanMeta,
+  CrossTransferRoute,
+  CrossTransferRouteDirection,
+} from "@/api/crossTransfer";
+import type { Account } from "@/api/types";
+import type { CrossTransferTreeNode } from "@/types/crossTransfer";
+import type { ToastKind } from "@/composables/useToast";
+import type { FolderSelection } from "@/utils/folderSelection";
 
 const { confirm, showConfirm } = useConfirm();
+
+type PickerMode = "src" | "dst";
+type ConflictPolicy = "skip" | "rename" | "overwrite";
+type FallbackPolicy = "on" | "off";
+type TransferMode = "rapid" | "relay" | "skip" | "error";
+
+interface TransferSourceRoot {
+  parentId: string;
+  path: string;
+  ancestorIds: string[];
+}
+
+interface SourceSelection {
+  accId: number;
+  accName: string;
+  sources: TransferSourceRoot[];
+}
+
+interface DestinationSelection {
+  accId: number;
+  accName: string;
+  parentId: string;
+  path: string;
+}
+
+interface PickerResolvePayload {
+  accountId: number;
+  accountName: string;
+  parentId: string;
+  path: string;
+  dirs?: string[];
+  selections?: FolderSelection[];
+}
+
+interface ProbeFile {
+  source_file_id: string;
+  rel_path: string;
+  rel_dir: string;
+  name: string;
+  size: number;
+  hash: string;
+  eligible: boolean;
+}
+
+interface ScanResult {
+  tree: CrossTransferTreeNode[];
+  total: number;
+  directories: number;
+  shallow_dirs: number;
+  truncated: boolean;
+  truncated_reason?: string;
+  files: ProbeFile[];
+}
+
+interface ScanSummary {
+  text: string;
+  warn: boolean;
+}
+
+interface StreamErrorEvent {
+  event: "error";
+  message: string;
+}
+
+interface ScanStartEvent {
+  event: "start";
+  max_files: number;
+}
+
+interface ScanProgressEvent {
+  event: "progress";
+  directories: number;
+  files: number;
+  current: string;
+}
+
+interface ScanEndEvent {
+  event: "end";
+  directories: number;
+  files: number;
+  truncated: boolean;
+  result: ScanResult;
+}
+
+type ScanStreamEvent = ScanStartEvent | ScanProgressEvent | ScanEndEvent | StreamErrorEvent;
+
+interface ProbeStartEvent {
+  event: "start";
+  total: number;
+}
+
+interface ProbeHashingEvent {
+  event: "hashing";
+  rel_path: string;
+  name: string;
+}
+
+interface ProbeItemEvent {
+  event: "item";
+  rel_path: string;
+  reuse: boolean;
+  hash: string;
+  error: string;
+}
+
+interface ProbeEndEvent {
+  event: "end";
+  ok: number;
+  no: number;
+}
+
+type ProbeStreamEvent = ProbeStartEvent | ProbeHashingEvent | ProbeItemEvent | ProbeEndEvent | StreamErrorEvent;
+
+interface TransferResult {
+  rel_path: string;
+  name: string;
+  success: boolean;
+  mode: TransferMode;
+  file_id: string;
+  error: string;
+}
+
+interface ExecuteItemEvent extends TransferResult {
+  event: "item";
+}
+
+interface ExecuteStartEvent {
+  event: "start";
+  total: number;
+}
+
+interface ExecuteEndEvent {
+  event: "end";
+  done: number;
+  total: number;
+  rapid_done: number;
+  relay_queued: number;
+  results?: TransferResult[];
+}
+
+type ExecuteStreamEvent = ExecuteStartEvent | ExecuteItemEvent | ExecuteEndEvent | StreamErrorEvent;
+
+interface MatrixRoute {
+  id: string;
+  from: Pick<CrossTransferPanMeta, "driver" | "name" | "logo" | "color">;
+  to: Pick<CrossTransferPanMeta, "driver" | "name" | "logo" | "color">;
+  method: string;
+  method_label: string;
+  bidirectional: boolean;
+}
 
 const SOFT_FOLDER_LIMIT = 10
 const router = useRouter()
@@ -432,49 +582,49 @@ const CT_SETTINGS_STORAGE_KEY = 'litepan:cross-transfer:settings'
 const CT_LAST_ROUTE_STORAGE_KEY = 'litepan:cross-transfer:last-route'
 const CT_PROBE_NOTICE_KEY = 'litepan:cross-transfer:probe-notice-dismissed'
 const FOOTER_TIP_INTERVAL_MS = 6000
-const footerScrollTips = [
+const footerScrollTips: { text: string; action?: string }[] = [
   { text: '支持预判的网盘只查询命中；其余网盘通过临时目录试传。点击查看说明。', action: 'probe-notice' },
   { text: '建议每次只选一部影片、一季或少量文件夹，子目录多请分批传输。' },
   { text: '大部分网盘接口不返回sha1或其他哈希值，暂时无法匹配秒传方案。' },
 ]
 
-const routes = ref([])
+const routes = ref<CrossTransferRoute[]>([])
 const routesLoading = ref(true)
 const routesError = ref("")
 const activeId = ref('')
 const swapped = ref(false)
-let pendingRouteSave = Promise.resolve()
+let pendingRouteSave: Promise<void> = Promise.resolve()
 
-const src = ref(null)
-const dst = ref(null)
-const srcTree = ref(null)
-const dstTree = ref(null)
-const probeFiles = ref([])
+const src = ref<SourceSelection | null>(null)
+const dst = ref<DestinationSelection | null>(null)
+const srcTree = ref<CrossTransferTreeNode[] | null>(null)
+const dstTree = ref<CrossTransferTreeNode[] | null>(null)
+const probeFiles = ref<ProbeFile[]>([])
 
-const conflict = ref('skip')
-const fallback = ref('off')
+const conflict = ref<ConflictPolicy>('skip')
+const fallback = ref<FallbackPolicy>('off')
 const settingsOpen = ref(false)
-const settingsMenuRef = ref(null)
-const settingsTriggerRef = ref(null)
-const settingsDropdownRef = ref(null)
-const settingsDropdownStyle = ref({})
+const settingsMenuRef = ref<HTMLDivElement | null>(null)
+const settingsTriggerRef = ref<HTMLButtonElement | null>(null)
+const settingsDropdownRef = ref<HTMLDivElement | null>(null)
+const settingsDropdownStyle = ref<CSSProperties>({})
 const SETTINGS_DROPDOWN_WIDTH = 304
 const footerTipIndex = ref(0)
-let footerTipTimer = null
+let footerTipTimer: ReturnType<typeof setInterval> | null = null
 let uiActive = false
-const running = ref('')
-const abortCtrl = ref(null)
+const running = ref<'' | 'probe' | 'exec'>('')
+const abortCtrl = ref<AbortController | null>(null)
 const barWidth = ref(0)
 const metrics = reactive({ total: 0, ok: 0, no: 0, done: 0 })
-const relayNotice = ref(null)
+const relayNotice = ref<{ relayQueued: number } | null>(null)
 const phaseStatus = ref('')
-const scanSummary = ref(null)
+const scanSummary = ref<ScanSummary | null>(null)
 const scanLimitReason = ref('')
 
 const pickerOpen = ref(false)
-const pickerMode = ref('src')
-const pickerAccounts = ref([])
-const pickerInitialAccountId = ref(null)
+const pickerMode = ref<PickerMode>('src')
+const pickerAccounts = ref<Account[]>([])
+const pickerInitialAccountId = ref<number | null>(null)
 const pickerInitialPath = ref('')
 
 const relayTasksHref = computed(() => (
@@ -485,7 +635,7 @@ const showProgressBar = computed(() => Boolean(running.value))
 const showFooterScrollTips = computed(() => !showProgressBar.value && !relayNotice.value)
 const currentFooterTip = computed(() => footerScrollTips[footerTipIndex.value] || footerScrollTips[0])
 const isScanPhase = computed(() => phaseStatus.value.includes('扫描'))
-const isBaiduMd5Route = computed(() => curRoute.value?.method === 'md5' && srcDriver.value === 'baidu_open')
+const isBaiduMd5Route = computed(() => curRoute.value?.method === 'md5' && srcPan.value.driver === 'baidu_open')
 const sourceRoots = computed(() => Array.isArray(src.value?.sources) ? src.value.sources : [])
 const srcPathLabel = computed(() => {
   if (!src.value) return '选择源盘账号 · 目录'
@@ -497,40 +647,27 @@ const srcPathTitle = computed(() => (
 ))
 const dstPathLabel = computed(() => dst.value?.path || '选择落盘账号 · 目录')
 
-const accounts = ref([])
-const srcTreeRef = ref(null)
+const accounts = ref<Account[]>([])
+const srcTreeRef = ref<HTMLDivElement | null>(null)
 
 const curRoute = computed(() => routes.value.find(r => r.id === activeId.value) || null)
 const hasRoute = computed(() => Boolean(curRoute.value))
 const routeBusy = computed(() => Boolean(running.value))
 const routeBidirectional = computed(() => !!curRoute.value?.bidirectional)
-const srcDriver = computed(() => {
-  if (!curRoute.value) return ''
-  return swapped.value ? curRoute.value.to.driver : curRoute.value.from.driver
-})
-const dstDriver = computed(() => {
-  if (!curRoute.value) return ''
-  return swapped.value ? curRoute.value.from.driver : curRoute.value.to.driver
-})
-const srcPan = computed(() => panOf(srcDriver.value))
-const dstPan = computed(() => panOf(dstDriver.value))
+const EMPTY_PAN: CrossTransferPanMeta = { driver: "", name: "", logo: "", color: "", conflict_policies: [] }
+const srcPan = computed(() => (swapped.value ? curRoute.value?.to : curRoute.value?.from) ?? EMPTY_PAN)
+const dstPan = computed(() => (swapped.value ? curRoute.value?.from : curRoute.value?.to) ?? EMPTY_PAN)
 const srcHeaderName = computed(() => src.value?.accName || srcPan.value.name || '源网盘')
 const dstHeaderName = computed(() => dst.value?.accName || dstPan.value.name || '目标盘')
 
-const dstMeta = computed(() => {
-  if (!curRoute.value) return null
-  return swapped.value ? curRoute.value.from : curRoute.value.to
-})
-const dstName = computed(() => dstMeta.value?.name || '落盘')
+const dstName = computed(() => dstPan.value.name || '落盘')
 const dstConflictPolicies = computed(() => {
-  const p = dstMeta.value?.conflict_policies
+  const p = dstPan.value.conflict_policies
   return Array.isArray(p) && p.length ? p : ['skip', 'rename', 'overwrite']
 })
-const targetSkipUnsupported = computed(() => !dstConflictPolicies.value.includes('skip'))
 const targetOverwriteUnsupported = computed(() => !dstConflictPolicies.value.includes('overwrite'))
 const targetRenameUnsupported = computed(() => !dstConflictPolicies.value.includes('rename'))
 const effectiveConflict = computed(() => {
-  if (conflict.value === 'skip' && targetSkipUnsupported.value) return 'rename'
   if (conflict.value === 'overwrite' && targetOverwriteUnsupported.value) return 'rename'
   if (conflict.value === 'rename' && targetRenameUnsupported.value) return 'overwrite'
   return conflict.value
@@ -539,19 +676,23 @@ const effectiveConflict = computed(() => {
 const canProbe = computed(() => !!src.value && !!dst.value && !running.value)
 const canStart = computed(() => !!src.value && !!dst.value && !!curRoute.value && !running.value)
 
-function panOf(driver) {
-  const r = curRoute.value
-  if (!r) return {}
-  if (r.from.driver === driver) return r.from
-  if (r.to.driver === driver) return r.to
-  return {}
-}
-function accountsFor(driver) {
+function accountsFor(driver: string): Account[] {
   return accounts.value.filter(a => a.driver_type === driver && a.is_active !== false)
 }
 
-const hideImg = (e) => { e.target.style.display = 'none' }
-const notify = (type, msg) => { toast[type](msg) }
+const hideImg = (e: Event) => {
+  if (e.target instanceof HTMLElement) e.target.style.display = 'none'
+}
+const notify = (type: ToastKind, msg: string) => { toast[type](msg) }
+const errorName = (e: unknown): string => (
+  typeof e === "object" && e !== null && "name" in e && typeof e.name === "string" ? e.name : ""
+)
+const errorMessage = (e: unknown): string => (
+  typeof e === "object" && e !== null && "message" in e && typeof e.message === "string"
+    ? (e.message || String(e))
+    : String(e)
+)
+const isAbortError = (e: unknown): boolean => errorName(e) === "AbortError"
 
 function clearRelayNotice() {
   relayNotice.value = null
@@ -570,7 +711,7 @@ function clearSourceSelection() {
   metrics.done = 0
 }
 
-function buildScanSummary(scan) {
+function buildScanSummary(scan: ScanResult | null | undefined): ScanSummary | null {
   const files = scan?.total || 0
   const folders = scan?.shallow_dirs || 0
   if (files <= 0) return null
@@ -587,10 +728,8 @@ function buildScanSummary(scan) {
   return { text, warn }
 }
 
-function ensureCompleteScan(scan = null) {
-  const reason = scan?.truncated
-    ? (scan.truncated_reason || '扫描结果不完整')
-    : scanLimitReason.value
+function ensureCompleteScan(): boolean {
+  const reason = scanLimitReason.value
   if (!reason) return true
   notify('error', `${reason}，已禁止继续试探或传输，请选择更小的源目录`)
   return false
@@ -660,7 +799,7 @@ function stopFooterTipTimer() {
   footerTipTimer = null
 }
 
-async function confirmLargeBatch(scan) {
+async function confirmLargeBatch(scan: ScanResult): Promise<boolean> {
   const files = scan?.total || 0
   const folders = scan?.shallow_dirs || 0
   if (folders <= SOFT_FOLDER_LIMIT) return true
@@ -678,48 +817,17 @@ async function confirmLargeBatch(scan) {
   }
 }
 
-function collectTreeFilePaths(nodes) {
-  const paths = []
-  const walk = (list) => {
-    for (const n of list || []) {
-      if (n.type === 'dir') walk(n.children)
-      else if (n.rel_path) paths.push(n.rel_path)
-    }
-  }
-  walk(nodes)
-  return paths
-}
-
-function orderFilesByTree(fileList) {
-  const fileMap = {}
-  fileList.forEach(f => { fileMap[f.rel_path] = f })
-  const fileSet = new Set(fileList.map(f => f.rel_path))
-  const orderedPaths = collectTreeFilePaths(srcTree.value).filter(p => fileSet.has(p))
-  const seen = new Set(orderedPaths)
-  for (const f of fileList) {
-    if (!seen.has(f.rel_path)) orderedPaths.push(f.rel_path)
-  }
-  return orderedPaths.map(p => fileMap[p]).filter(Boolean)
-}
-
-function createFileRunContext(fileList) {
-  const nodeMap = {}
-  const walk = (nodes) => {
+function createFileRunContext(fileList: ProbeFile[]) {
+  const nodeMap: Record<string, CrossTransferTreeNode> = {}
+  const walk = (nodes: CrossTransferTreeNode[] | null | undefined) => {
     for (const n of nodes || []) {
       if (n.type === 'dir') walk(n.children)
-      else nodeMap[n.rel_path] = n
+      else if (n.rel_path) nodeMap[n.rel_path] = n
     }
   }
   walk(srcTree.value)
-  const fileMap = {}
-  fileList.forEach(f => { fileMap[f.rel_path] = f })
-  const fileSet = new Set(fileList.map(f => f.rel_path))
-  const orderedPaths = collectTreeFilePaths(srcTree.value).filter(p => fileSet.has(p))
-  const seen = new Set(orderedPaths)
-  for (const f of fileList) {
-    if (!seen.has(f.rel_path)) orderedPaths.push(f.rel_path)
-  }
-  const setNodeRun = (relPath, run) => {
+  const orderedPaths = fileList.map(f => f.rel_path)
+  const setNodeRun = (relPath: string, run: boolean) => {
     const node = nodeMap[relPath]
     if (!node) return
     if (run) node.state = 'run'
@@ -728,7 +836,7 @@ function createFileRunContext(fileList) {
   const clearAllRun = () => {
     for (const p of orderedPaths) setNodeRun(p, false)
   }
-  const scrollToFile = (relPath) => {
+  const scrollToFile = (relPath: string) => {
     nextTick(() => {
       const root = srcTreeRef.value
       if (!root || !relPath) return
@@ -736,11 +844,11 @@ function createFileRunContext(fileList) {
       if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
     })
   }
-  return { nodeMap, fileMap, orderedPaths, setNodeRun, clearAllRun, scrollToFile }
+  return { nodeMap, orderedPaths, setNodeRun, clearAllRun, scrollToFile }
 }
 
 const matrixOpen = ref(false)
-const mxSelected = ref(null)
+const mxSelected = ref<{ route: MatrixRoute; reversed: boolean } | null>(null)
 const statusText = computed(() => {
   if (!selectedView.value) return "请选择线路";
   return `已选：${selectedView.value.from.name} → ${selectedView.value.to.name}（${selectedView.value.method_label}）`;
@@ -754,11 +862,11 @@ const selectedView = computed(() => {
     : { from: r.from, to: r.to, method_label: r.method_label }
 })
 function openMatrix() {
-  if (running.value) return
-  mxSelected.value = curRoute.value ? { route: curRoute.value, reversed: swapped.value } : null
+  if (running.value || !curRoute.value) return
+  mxSelected.value = { route: curRoute.value, reversed: swapped.value }
   matrixOpen.value = true
 }
-function onMatrixPatchSelect(route, reversed) {
+function onMatrixPatchSelect(route: MatrixRoute, reversed: boolean) {
   mxSelected.value = { route, reversed: Boolean(reversed) }
 }
 function applyMatrixSelection() {
@@ -786,27 +894,22 @@ function stopRun() {
   try { abortCtrl.value?.abort() } catch {}
 }
 
-async function openPicker(mode) {
-  if (!curRoute.value) {
-    notify("warning", "请先通过「线路选择」选择线路");
-    return;
-  }
-  const driver = mode === "src" ? srcDriver.value : dstDriver.value;
-  const panName = panOf(driver).name || driver;
+function openPicker(mode: PickerMode) {
+  const { driver, name } = mode === "src" ? srcPan.value : dstPan.value;
   const accs = accountsFor(driver);
   if (!accs.length) {
-    notify("warning", `没有可用的${panName}账号，请先到「存储管理」添加`);
+    notify("warning", `没有可用的${name || driver}账号，请先到「存储管理」添加`);
     return;
   }
   const cur = mode === "src" ? src.value : dst.value;
   pickerMode.value = mode;
   pickerAccounts.value = accs;
   pickerInitialAccountId.value = Number(cur?.accId || accs[0]?.id || 0) || null;
-  pickerInitialPath.value = mode === 'src' ? '' : (cur?.path || '');
+  pickerInitialPath.value = mode === 'src' ? '' : (dst.value?.path || '');
   pickerOpen.value = true;
 }
 
-function onPickerResolve(payload) {
+function onPickerResolve(payload: PickerResolvePayload) {
   pickerOpen.value = false;
   const mode = pickerMode.value;
   // 同驱动（自环/同盘）线路不允许源与目标是同一个账号
@@ -823,7 +926,6 @@ function onPickerResolve(payload) {
       ? payload.selections
       : [{
         id: payload.parentId,
-        name: payload.path.split('/').filter(Boolean).pop() || '根目录',
         path: payload.path,
         ancestorIds: [],
       }]
@@ -832,7 +934,6 @@ function onPickerResolve(payload) {
       accName: payload.accountName,
       sources: selected.map(item => ({
         parentId: item.id,
-        name: item.name,
         path: item.path || '/',
         ancestorIds: [...(item.ancestorIds || [])],
       })),
@@ -853,8 +954,10 @@ function onPickerResolve(payload) {
   resetMetrics();
 }
 
-async function scanSource(clearTree = true) {
+async function scanSource(clearTree = true): Promise<ScanResult | null> {
   if (!src.value || !curRoute.value) return null
+  // 重扫失败或取消时，不能让旧清单带着已清除的截断标记进入执行。
+  probeFiles.value = []
   if (clearTree) {
     srcTree.value = null
     resetMetrics()
@@ -862,7 +965,7 @@ async function scanSource(clearTree = true) {
     scanLimitReason.value = ''
   }
   phaseStatus.value = '正在扫描源目录…'
-  let scan = null
+  let scan: ScanResult | null = null
   let streamError = ''
   try {
     for await (const msg of scanCrossTransferSourceStream({
@@ -873,7 +976,7 @@ async function scanSource(clearTree = true) {
         ancestor_ids: item.ancestorIds || [],
       })),
       method: curRoute.value.method,
-    }, abortCtrl.value?.signal)) {
+    }, abortCtrl.value?.signal) as AsyncGenerator<ScanStreamEvent>) {
       if (msg.event === 'progress') {
         const directories = Number(msg.directories || 0)
         const files = Number(msg.files || 0)
@@ -888,7 +991,7 @@ async function scanSource(clearTree = true) {
     if (!scan) throw new Error('扫描未返回结果')
     decorateTree(scan.tree)
     srcTree.value = scan.tree
-    probeFiles.value = orderFilesByTree(scan.files || [])
+    probeFiles.value = scan.files || []
     scanLimitReason.value = scan.truncated ? (scan.truncated_reason || '扫描结果不完整') : ''
     metrics.total = scan.total
     if (clearTree) {
@@ -897,15 +1000,13 @@ async function scanSource(clearTree = true) {
       metrics.done = 0
     }
     scanSummary.value = buildScanSummary(scan)
-    if (scan.truncated) notify('error', `${scanLimitReason.value}，已禁止继续试探或传输`)
-    if (running.value) phaseStatus.value = ''
     return scan
   } catch (e) {
-    if (e?.name === 'AbortError') return null
-    notify('error', '扫描失败: ' + (e?.message || e))
+    if (isAbortError(e)) return null
+    notify('error', '扫描失败: ' + errorMessage(e))
     return null
   } finally {
-    if (!running.value) phaseStatus.value = ''
+    phaseStatus.value = ''
   }
 }
 
@@ -917,12 +1018,7 @@ async function probe() {
   barWidth.value = 8
 
   const scan = await scanSource(true)
-  if (!scan) {
-    running.value = ''
-    barWidth.value = 0
-    return
-  }
-  if (!ensureCompleteScan(scan)) {
+  if (!scan || !ensureCompleteScan()) {
     running.value = ''
     barWidth.value = 0
     return
@@ -934,15 +1030,15 @@ async function probe() {
     return
   }
 
-  const orderedProbeFiles = orderFilesByTree(probeFiles.value)
-  const { nodeMap, fileMap, orderedPaths, setNodeRun, clearAllRun, scrollToFile } = createFileRunContext(orderedProbeFiles)
+  const orderedProbeFiles = probeFiles.value
+  const { nodeMap, orderedPaths, setNodeRun, clearAllRun, scrollToFile } = createFileRunContext(orderedProbeFiles)
   if (orderedPaths.length) {
     setNodeRun(orderedPaths[0], true)
     scrollToFile(orderedPaths[0])
   }
 
   let processed = 0
-  const probeErrors = new Set()
+  const probeErrors = new Set<string>()
   let streamError = ''
   try {
     for await (const msg of probeCrossTransferStream({
@@ -957,7 +1053,7 @@ async function probe() {
         size: f.size,
         hash: f.hash,
       })),
-    }, abortCtrl.value?.signal)) {
+    }, abortCtrl.value?.signal) as AsyncGenerator<ProbeStreamEvent>) {
       if (msg.event === "hashing") {
         const relPath = String(msg.rel_path || "");
         if (relPath) {
@@ -968,8 +1064,9 @@ async function probe() {
         const relPath = String(msg.rel_path || "");
         const node = nodeMap[relPath];
         if (msg.hash) {
-          const f = fileMap[relPath];
-          if (f) f.hash = String(msg.hash);
+          // ProbeStream 按请求顺序逐项返回，同路径的文件不能共用一条哈希记录。
+          const file = orderedProbeFiles[processed];
+          if (file?.rel_path === relPath) file.hash = String(msg.hash);
           if (node) node.hash = String(msg.hash);
         }
         setNodeRun(relPath, false);
@@ -977,8 +1074,6 @@ async function probe() {
           node.reuse = msg.reuse;
           delete node.state;
         }
-        const f = fileMap[relPath];
-        if (f) f.reuse = msg.reuse;
         if (msg.error) probeErrors.add(String(msg.error));
         if (msg.reuse) metrics.ok++;
         else metrics.no++;
@@ -1006,8 +1101,8 @@ async function probe() {
       notify('success', `试探完成，可秒传 ${metrics.ok}/${metrics.total}`)
     }
   } catch (e) {
-    if (e?.name === 'AbortError') notify('warning', '已停止试探')
-    else notify('error', '试探失败: ' + (e.message || e))
+    if (isAbortError(e)) notify('warning', '已停止试探')
+    else notify('error', '试探失败: ' + errorMessage(e))
   } finally {
     abortCtrl.value = null
     clearAllRun()
@@ -1026,12 +1121,7 @@ async function start() {
 
   if (!probeFiles.value.length) {
     const scan = await scanSource(false)
-    if (!scan) {
-      running.value = ''
-      barWidth.value = 0
-      return
-    }
-    if (!ensureCompleteScan(scan)) {
+    if (!scan || !ensureCompleteScan()) {
       running.value = ''
       barWidth.value = 0
       return
@@ -1042,14 +1132,13 @@ async function start() {
       barWidth.value = 0
       return
     }
-  }
-  if (!ensureCompleteScan()) {
+  } else if (!ensureCompleteScan()) {
     running.value = ''
     barWidth.value = 0
     return
   }
 
-  const files = orderFilesByTree(probeFiles.value)
+  const files = probeFiles.value
   if (!files.length) {
     notify('warning', '没有可处理的文件')
     running.value = ''
@@ -1057,23 +1146,23 @@ async function start() {
     return
   }
 
-  const { nodeMap, fileMap, orderedPaths, setNodeRun, clearAllRun, scrollToFile } = createFileRunContext(files)
+  const { nodeMap, orderedPaths, setNodeRun, clearAllRun, scrollToFile } = createFileRunContext(files)
   if (orderedPaths.length) {
     setNodeRun(orderedPaths[0], true)
     scrollToFile(orderedPaths[0])
   }
 
-  const allResults = []
+  const allResults: TransferResult[] = []
   let processed = 0
   barWidth.value = 20
   try {
     for await (const msg of executeCrossTransferStream({
       source_account_id: src.value.accId,
       source_account_name: src.value.accName,
-      source_driver_type: srcDriver.value,
+      source_driver_type: srcPan.value.driver,
       target_account_id: dst.value.accId,
       target_account_name: dst.value.accName,
-      target_driver_type: dstDriver.value,
+      target_driver_type: dstPan.value.driver,
       target_parent_id: dst.value.parentId,
       target_display_path: dst.value.path,
       method: curRoute.value.method,
@@ -1087,7 +1176,7 @@ async function start() {
       })),
       conflict: effectiveConflict.value,
       fallback: fallback.value === 'on',
-    }, abortCtrl.value?.signal)) {
+    }, abortCtrl.value?.signal) as AsyncGenerator<ExecuteStreamEvent>) {
       if (msg.event === 'start') {
         metrics.done = 0
       } else if (msg.event === 'item') {
@@ -1102,7 +1191,6 @@ async function start() {
         })
         setNodeRun(relPath, false)
         const node = nodeMap[relPath]
-        const file = fileMap[relPath]
         if (node) {
           if (msg.mode === 'rapid' && msg.success) {
             node.reuse = true
@@ -1132,7 +1220,6 @@ async function start() {
           }
           delete node.state
         }
-        if (file && msg.mode === 'rapid') file.reuse = Boolean(msg.success)
         if (msg.mode === 'rapid' && msg.success) {
           metrics.done++
           applyTransferResults([msg])
@@ -1168,8 +1255,8 @@ async function start() {
       }
     }
   } catch (e) {
-    if (e?.name === 'AbortError') notify('warning', '已停止传输（已处理的文件保留，未处理的已中止）')
-    else notify('error', '传输失败: ' + (e.message || e))
+    if (isAbortError(e)) notify('warning', '已停止传输（已处理的文件保留，未处理的已中止）')
+    else notify('error', '传输失败: ' + errorMessage(e))
   } finally {
     abortCtrl.value = null
     clearAllRun()
@@ -1179,7 +1266,7 @@ async function start() {
   }
 }
 
-function decorateTree(nodes) {
+function decorateTree(nodes: CrossTransferTreeNode[] | null | undefined) {
   for (const n of nodes || []) {
     if (n.type === 'dir') {
       n.open = true
@@ -1191,12 +1278,12 @@ function decorateTree(nodes) {
     }
   }
 }
-function markRelayQueued(results) {
+function markRelayQueued(results: TransferResult[]) {
   const relayPaths = new Set(results.filter(r => r.mode === 'relay').map(r => r.rel_path))
-  const walk = (nodes) => {
+  const walk = (nodes: CrossTransferTreeNode[] | null | undefined) => {
     for (const n of nodes || []) {
       if (n.type === 'dir') walk(n.children)
-      else if (relayPaths.has(n.rel_path)) {
+      else if (n.rel_path && relayPaths.has(n.rel_path)) {
         n.reuse = false
         n.relay = true
       }
@@ -1205,29 +1292,29 @@ function markRelayQueued(results) {
   walk(srcTree.value)
 }
 
-function applyTransferResults(results) {
+function applyTransferResults(results: TransferResult[]) {
   const okPaths = new Set(results.filter(r => r.success).map(r => r.rel_path))
-  const walk = (nodes) => {
+  const walk = (nodes: CrossTransferTreeNode[] | null | undefined) => {
     for (const n of nodes || []) {
       if (n.type === 'dir') walk(n.children)
-      else if (okPaths.has(n.rel_path)) n.transferred = true
+      else if (n.rel_path && okPaths.has(n.rel_path)) n.transferred = true
     }
   }
   walk(srcTree.value)
 }
-function buildDstTree(results, files) {
+function buildDstTree(results: TransferResult[], files: ProbeFile[]) {
   const fileByPath = Object.fromEntries(files.map(f => [f.rel_path, f]))
-  const tree = []
-  const ensureDir = (segments) => {
+  const tree: CrossTransferTreeNode[] = []
+  const ensureDir = (segments: string[]): CrossTransferTreeNode[] => {
     let list = tree
-    let parent = null
+    let parent: CrossTransferTreeNode | null = null
     for (const seg of segments) {
       let node = list.find(x => x.type === 'dir' && x.name === seg)
       if (!node) { node = { id: 'd_' + seg + '_' + list.length, type: 'dir', name: seg, open: true, children: [] }; list.push(node) }
       parent = node
-      list = node.children
+      list = node.children!
     }
-    return parent ? parent.children : tree
+    return parent ? parent.children! : tree
   }
   results.filter(r => r.success).forEach((r, idx) => {
     const f = fileByPath[r.rel_path] || {}
@@ -1254,7 +1341,7 @@ function reset() {
   resetMetrics()
 }
 
-function normalizeRouteDirection(route) {
+function normalizeRouteDirection(route: CrossTransferRoute): CrossTransferRoute {
   if (!route?.bidirectional || route.from?.driver !== '123_open') return route
   return { ...route, from: route.to, to: route.from }
 }
@@ -1266,7 +1353,7 @@ async function loadRoutes() {
   try {
     routes.value = (await listCrossTransferRoutes()).map(normalizeRouteDirection)
     const direction = (await savedRoute) ?? readCachedRoute()
-    if (!direction || hasRoute.value || matrixOpen.value) return
+    if (!direction) return
 
     const { source_driver: source, target_driver: target } = direction
     const route = routes.value.find(({ from, to, bidirectional }) => (
@@ -1289,17 +1376,20 @@ async function loadRoutes() {
   }
 }
 
-function readCachedRoute() {
+function readCachedRoute(): CrossTransferRouteDirection | null {
   try {
-    const direction = JSON.parse(localStorage.getItem(CT_LAST_ROUTE_STORAGE_KEY) || 'null')
-    if (direction && typeof direction.source_driver === 'string' && typeof direction.target_driver === 'string') {
-      return direction
+    const raw: unknown = JSON.parse(localStorage.getItem(CT_LAST_ROUTE_STORAGE_KEY) || 'null')
+    if (raw && typeof raw === 'object') {
+      const direction = raw as Partial<CrossTransferRouteDirection>
+      if (typeof direction.source_driver === 'string' && typeof direction.target_driver === 'string') {
+        return { source_driver: direction.source_driver, target_driver: direction.target_driver }
+      }
     }
   } catch {}
   return null
 }
 
-function cacheRoute(direction) {
+function cacheRoute(direction: CrossTransferRouteDirection | null) {
   try {
     if (direction) localStorage.setItem(CT_LAST_ROUTE_STORAGE_KEY, JSON.stringify(direction))
     else localStorage.removeItem(CT_LAST_ROUTE_STORAGE_KEY)
@@ -1307,7 +1397,7 @@ function cacheRoute(direction) {
 }
 
 function rememberCurrentRoute() {
-  const direction = { source_driver: srcDriver.value, target_driver: dstDriver.value }
+  const direction = { source_driver: srcPan.value.driver, target_driver: dstPan.value.driver }
   cacheRoute(direction)
   // 按确认顺序提交，避免快速切换时较早的请求覆盖后续选择。
   pendingRouteSave = pendingRouteSave.then(() => saveCrossTransferLastRoute(direction)).catch(() => {})
@@ -1325,7 +1415,9 @@ function loadCtSettings() {
   try {
     const raw = localStorage.getItem(CT_SETTINGS_STORAGE_KEY)
     if (!raw) return
-    const data = JSON.parse(raw)
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return
+    const data = parsed as { conflict?: unknown; fallback?: unknown }
     if (data.conflict === 'skip' || data.conflict === 'rename' || data.conflict === 'overwrite') conflict.value = data.conflict
     if (data.fallback === 'on' || data.fallback === 'off') fallback.value = data.fallback
   } catch {
@@ -1362,17 +1454,18 @@ function updateSettingsDropdownPos() {
   }
 }
 
-function toggleSettingsMenu(e) {
+function toggleSettingsMenu(e?: Event) {
   e?.stopPropagation()
   settingsOpen.value = !settingsOpen.value
   if (settingsOpen.value) nextTick(() => updateSettingsDropdownPos())
 }
 
-function onDocPointerDown(e) {
+function onDocPointerDown(e: Event) {
   if (!settingsOpen.value) return
   const menu = settingsMenuRef.value
   const panel = settingsDropdownRef.value
-  if (menu?.contains(e.target) || panel?.contains(e.target)) return
+  const target = e.target instanceof Node ? e.target : null
+  if (menu?.contains(target) || panel?.contains(target)) return
   settingsOpen.value = false
 }
 
@@ -1381,9 +1474,6 @@ function onSettingsReposition() {
 }
 
 watch([conflict, fallback], saveCtSettings)
-watch(targetSkipUnsupported, (unsupported) => {
-  if (unsupported && conflict.value === 'skip') conflict.value = 'rename'
-})
 watch(targetOverwriteUnsupported, (unsupported) => {
   if (unsupported && conflict.value === 'overwrite') conflict.value = 'rename'
 })
@@ -1463,7 +1553,10 @@ onUnmounted(() => {
   padding: 10px 14px;
   background: color-mix(in srgb, var(--app-bg) 55%, var(--card-bg));
   border-bottom: 1px solid var(--border-color);
-}.tb-side { position: relative; isolation: isolate; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }.tb-side.tb-dst { justify-content: flex-end; text-align: right; }.tb-side:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 3px; border-radius: var(--radius-sm); }.tb-side::before { content: ""; position: absolute; inset: -8px -10px; z-index: 0; border-radius: var(--radius-md); background: transparent; transition: background-color .15s ease; pointer-events: none; }.tb-side > * { position: relative; z-index: 1; }.tb-side:hover::before, .tb-side:focus-visible::before { background: color-mix(in srgb, var(--primary-color) 7%, transparent); }.tb-main { flex: 1; min-width: 0; display: grid; gap: 3px; }.tb-name-row { display: flex; align-items: center; gap: 8px; min-width: 0; }.tb-dst .tb-name-row { justify-content: flex-end; }.tb-name { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 700; line-height: 1.25; }.tb-meta { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--text-secondary); font-size: 11px; line-height: 1.35; }.tb-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.tb-dst .tb-main { text-align: right; }.tb-dst .tb-meta { justify-content: flex-end; }.tb-change { display: inline-flex; align-items: center; gap: 5px; flex: none; margin-left: 8px; color: var(--primary-color); font-size: 11px; line-height: 1; white-space: nowrap; }.tb-change .lp-svg-icon { width: 10px; height: 10px; }.tb-dst .tb-change { margin-left: 0; margin-right: 8px; }.tb-dst .tb-change .lp-svg-icon { transform: rotate(180deg); }.panel-role { flex-shrink: 0; display: inline-flex; align-items: center; padding: 2px 7px; border: 1px solid transparent; border-radius: 6px; font-size: 10.5px; font-weight: 650; line-height: 1.45; letter-spacing: .02em; }.tb-src .panel-role { background: rgba(76,116,223,.09); border-color: rgba(76,116,223,.1); color: #315cc8; }.dst-role { background: rgba(255,140,66,.1); border-color: rgba(194,65,12,.1); color: #b45309; }.tb-mid {
+}.tb-side { position: relative; isolation: isolate; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tb-side:disabled { cursor: not-allowed; }
+.tb-side:disabled .tb-change { color: var(--text-muted); }
+.tb-side.tb-dst { justify-content: flex-end; text-align: right; }.tb-side:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 3px; border-radius: var(--radius-sm); }.tb-side::before { content: ""; position: absolute; inset: -8px -10px; z-index: 0; border-radius: var(--radius-md); background: transparent; transition: background-color .15s ease; pointer-events: none; }.tb-side > * { position: relative; z-index: 1; }.tb-side:enabled:hover::before, .tb-side:focus-visible::before { background: color-mix(in srgb, var(--primary-color) 7%, transparent); }.tb-main { flex: 1; min-width: 0; display: grid; gap: 3px; }.tb-name-row { display: flex; align-items: center; gap: 8px; min-width: 0; }.tb-dst .tb-name-row { justify-content: flex-end; }.tb-name { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 700; line-height: 1.25; }.tb-meta { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--text-secondary); font-size: 11px; line-height: 1.35; }.tb-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.tb-dst .tb-main { text-align: right; }.tb-dst .tb-meta { justify-content: flex-end; }.tb-change { display: inline-flex; align-items: center; gap: 5px; flex: none; margin-left: 8px; color: var(--primary-color); font-size: 11px; line-height: 1; white-space: nowrap; }.tb-change .lp-svg-icon { width: 10px; height: 10px; }.tb-dst .tb-change { margin-left: 0; margin-right: 8px; }.tb-dst .tb-change .lp-svg-icon { transform: rotate(180deg); }.panel-role { flex-shrink: 0; display: inline-flex; align-items: center; padding: 2px 7px; border: 1px solid transparent; border-radius: 6px; font-size: 10.5px; font-weight: 650; line-height: 1.45; letter-spacing: .02em; }.tb-src .panel-role { background: rgba(76,116,223,.09); border-color: rgba(76,116,223,.1); color: #315cc8; }.dst-role { background: rgba(255,140,66,.1); border-color: rgba(194,65,12,.1); color: #b45309; }.tb-mid {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1971,7 +2064,6 @@ onUnmounted(() => {
   font-weight: 600;
   cursor: pointer;
 }
-.mx-btn.ghost:hover { color: #fff; background: rgba(140, 170, 255, 0.12); }
 .mx-btn.go {
   border-color: transparent;
   color: #fff;
@@ -1979,15 +2071,6 @@ onUnmounted(() => {
   box-shadow: 0 8px 24px rgba(76, 116, 223, 0.45);
 }
 .mx-btn.go:disabled { opacity: 0.35; cursor: not-allowed; box-shadow: none; }
-
-.mx-empty {
-  padding: 46px 12px;
-  text-align: center;
-  color: #7f93c4;
-}
-.mx-empty i { font-size: 30px; margin-bottom: 8px; color: #7f93c4; }
-.mx-empty p { font-weight: 600; color: #dbe6ff; }
-.mx-empty small { font-size: 12px; }
 
 @media (max-width: 640px) {
   .mx-shell {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, ref } from "vue";
 import AppButton from "@/components/base/AppButton.vue";
-import SectionTabBar from "@/components/admin/SectionTabBar.vue";
+import AppTabBar from "@/components/base/AppTabBar.vue";
 import { useSectionTabRoute } from "@/composables/useSectionTabRoute";
 import { getAdminPageTabs } from "@/config/adminMenu";
 
@@ -24,26 +24,23 @@ const { activeTab, setActiveTab } = useSectionTabRoute(PLAIN_TAB, [PLAIN_TAB, RA
 
 // 秒传子组件实例：用于调用其矩阵弹层
 const rapidViewRef = ref<{ openMatrix: () => void; hasRoute: boolean; routeBusy: boolean } | null>(null);
-function openRapidMatrix() {
-  rapidViewRef.value?.openMatrix?.();
-}
 </script>
 
 <template>
   <div class="cross-transfer-page">
-    <SectionTabBar :tabs="tabs" :model-value="activeTab" @update:model-value="setActiveTab">
+    <AppTabBar :tabs="tabs" :model-value="activeTab" @update:model-value="setActiveTab">
       <template #actions>
         <AppButton
           v-if="activeTab === RAPID_TAB && rapidViewRef?.hasRoute"
           type="button"
           variant="primary"
-          :disabled="!rapidViewRef || rapidViewRef.routeBusy"
-          @click="openRapidMatrix"
+          :disabled="rapidViewRef.routeBusy"
+          @click="rapidViewRef?.openMatrix()"
         >
-          {{ rapidViewRef?.hasRoute ? "更换线路" : "线路选择" }}
+          更换线路
         </AppButton>
       </template>
-    </SectionTabBar>
+    </AppTabBar>
     <div v-show="activeTab === PLAIN_TAB" class="ctp-pane">
       <CrossDrivePlainTransfer />
     </div>

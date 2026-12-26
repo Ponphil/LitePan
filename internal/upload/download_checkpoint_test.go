@@ -7,14 +7,22 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"litepan/internal/cache"
 	"litepan/internal/core/driverexec"
+	"litepan/internal/domain"
 	"litepan/internal/file"
 	"litepan/internal/playback"
 )
+
+func crossTransferResumeOffset(path string) (int64, error) {
+	checkpoint, err := loadCrossTransferCheckpoint(path)
+	return checkpoint.Offset, err
+}
 
 func TestCrossTransferCheckpointProtectsSparseFile(t *testing.T) {
 	f, err := os.Create(filepath.Join(t.TempDir(), "task.bin"))
@@ -24,11 +32,17 @@ func TestCrossTransferCheckpointProtectsSparseFile(t *testing.T) {
 	defer f.Close()
 	_, _ = f.WriteAt([]byte("abc"), 0)
 	_, _ = f.WriteAt([]byte("tail"), 100)
-	if err := saveCrossTransferCheckpoint(f, 3); err != nil {
+	if err := saveCrossTransferCheckpointVersion(f, 3, crossTransferSourceVersion{}); err != nil {
 		t.Fatal(err)
 	}
 	if offset, err := crossTransferResumeOffset(f.Name()); err != nil || offset != 3 {
 		t.Fatalf("不能把文件长度当连续断点：offset=%d err=%v", offset, err)
+	}
+	if err := os.WriteFile(f.Name()+".download", []byte("3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loadCrossTransferCheckpoint(f.Name()); err != nil || got != (crossTransferCheckpointData{Offset: 3}) {
+		t.Fatalf("旧整数断点应保留偏移且无源版本：%+v，%v", got, err)
 	}
 	for _, invalid := range []string{"invalid", "-1", "999"} {
 		if err := os.WriteFile(f.Name()+".download", []byte(invalid), 0o600); err != nil {
@@ -58,11 +72,12 @@ func TestCrossTransferRestartDoesNotUploadSparseTail(t *testing.T) {
 	}
 	_, _ = f.WriteAt([]byte("abc"), 0)
 	_, _ = f.WriteAt([]byte("f"), 5)
-	if err := saveCrossTransferCheckpoint(f, 3); err != nil {
+	modTime := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)
+	if err := saveCrossTransferCheckpointVersion(f, 3, crossTransferSourceVersionFor(domain.FileItem{Size: 6, ModTime: modTime}, 6)); err != nil {
 		t.Fatal(err)
 	}
 	_ = f.Close()
-	drv := &rangeDownloadDriver{serverURL: server.URL, size: 6}
+	drv := &rangeDownloadDriver{serverURL: server.URL, size: 6, modTime: modTime}
 	exec := driverexec.New(fakeProvider{drv: drv}, nil)
 	m := NewManager(Options{Exec: exec, Files: file.NewService(exec, nil, nil, nil, nil, nil), Playback: playback.NewService(exec, nil), DataDir: t.TempDir()})
 	m.tasks["restart"] = &taskState{Task: Task{TaskID: "restart", AccountID: 1,
@@ -81,6 +96,110 @@ func TestCrossTransferRestartDoesNotUploadSparseTail(t *testing.T) {
 	}
 	if _, err := os.Stat(path + ".download"); !os.IsNotExist(err) {
 		t.Fatalf("下载成功后未清理检查点：%v", err)
+	}
+}
+
+func TestCrossTransferRestartUsesSizeWhenSourceHasNoVersionMetadata(t *testing.T) {
+	var requested string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested = r.Header.Get("Range")
+		http.ServeContent(w, r, "movie.bin", time.Time{}, strings.NewReader("abcdef"))
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "task.bin")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("abc")
+	if err := saveCrossTransferCheckpointVersion(f, 3, crossTransferSourceVersionFor(domain.FileItem{Size: 6}, 6)); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	drv := &rangeDownloadDriver{serverURL: server.URL, size: 6}
+	exec := driverexec.New(fakeProvider{drv: drv}, nil)
+	m := NewManager(Options{Exec: exec, Files: file.NewService(exec, nil, nil, nil, nil, nil), Playback: playback.NewService(exec, nil), DataDir: t.TempDir()})
+	m.tasks["resume"] = &taskState{Task: Task{TaskID: "resume", AccountID: 1,
+		SourceType: SourceTypeCrossTransfer, SourceAccountID: 2, SourceFileID: "source",
+		TargetPath: "target", Status: StatusPending, Phase: PhaseDownloading, TotalBytes: 6,
+	}, localPath: path}
+	if !m.executeCrossTransferDownload(context.Background(), "resume") {
+		t.Fatalf("无版本元数据时应继续断点续传：%v", m.tasks["resume"].Error)
+	}
+	if requested != "bytes=3-5" {
+		t.Fatalf("无版本元数据时应按大小续传，实际 %q", requested)
+	}
+}
+
+func TestCrossTransferSameSizeChangedSourceRestartsDownload(t *testing.T) {
+	oldMod := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)
+	newMod := oldMod.Add(time.Minute)
+	var requested string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested = r.Header.Get("Range")
+		http.ServeContent(w, r, "movie.bin", newMod, strings.NewReader("123456"))
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "task.bin")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("abc")
+	if err := saveCrossTransferCheckpointVersion(f, 3, crossTransferSourceVersionFor(domain.FileItem{Size: 6, ModTime: oldMod}, 6)); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	drv := &rangeDownloadDriver{serverURL: server.URL, size: 6, modTime: newMod}
+	exec := driverexec.New(fakeProvider{drv: drv}, nil)
+	m := NewManager(Options{Exec: exec, Files: file.NewService(exec, nil, nil, nil, nil, nil), Playback: playback.NewService(exec, nil), DataDir: t.TempDir()})
+	m.tasks["resume"] = &taskState{Task: Task{TaskID: "resume", AccountID: 1,
+		SourceType: SourceTypeCrossTransfer, SourceAccountID: 2, SourceFileID: "source",
+		TargetPath: "target", Status: StatusPending, Phase: PhaseDownloading, TotalBytes: 6,
+	}, localPath: path}
+	if !m.executeCrossTransferDownload(context.Background(), "resume") {
+		t.Fatalf("同大小换版后重下失败：%v", m.tasks["resume"].Error)
+	}
+	if requested != "bytes=0-5" {
+		t.Fatalf("源文件版本变化，应丢弃断点从头下载，实际 %q", requested)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "123456" {
+		t.Fatalf("重下内容错误：%q err=%v", data, err)
+	}
+}
+
+func TestCrossTransferChangedSourceRestartsDownload(t *testing.T) {
+	for _, data := range []string{"new", "replacement"} {
+		t.Run(data, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("Range"); got != fmt.Sprintf("bytes=0-%d", len(data)-1) {
+					t.Errorf("源文件已变化，应从头下载，实际 %s", got)
+				}
+				http.ServeContent(w, r, "movie.mp4", time.Time{}, strings.NewReader(data))
+			}))
+			defer srv.Close()
+			path := filepath.Join(t.TempDir(), "part")
+			if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			drv := &rangeDownloadDriver{serverURL: srv.URL, size: 6}
+			exec := driverexec.New(fakeProvider{drv: drv}, nil)
+			c := cache.NewService(cache.Options{})
+			defer c.Close()
+			pb := playback.NewService(exec, c)
+			if _, err := pb.Resolve(t.Context(), 2, "source", "", false, false); err != nil {
+				t.Fatal(err)
+			}
+			drv.size = int64(len(data))
+			m := NewManager(Options{Exec: exec, Playback: pb, DataDir: t.TempDir()})
+			m.tasks["changed"] = &taskState{Task: Task{TaskID: "changed", AccountID: 1, SourceType: SourceTypeCrossTransfer, SourceAccountID: 2, SourceFileID: "source", TargetPath: "target", Status: StatusPending, Phase: PhaseDownloading, TotalBytes: 6}, localPath: path}
+			ok := m.executeCrossTransferDownload(t.Context(), "changed")
+			got, err := os.ReadFile(path)
+			if !ok || err != nil || string(got) != data || m.tasks["changed"].TotalBytes != drv.size {
+				t.Fatalf("下载结果 %q，大小 %d，err=%v", got, m.tasks["changed"].TotalBytes, err)
+			}
+		})
 	}
 }
 

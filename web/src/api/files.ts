@@ -191,7 +191,7 @@ export const filesApi = {
     http.post<FileNameAlignApplyResult>("/files/name-align/apply", payload),
 
   createFolder: (payload: FileCreateFolderPayload) =>
-    http.post<{ folder_id: string; folder_name: string; parent_id: string }>(
+    http.post<{ folder_id: string; folder_name: string; parent_id: string; id_kind?: "path" }>(
       "/files/create-folder",
       payload,
     ),

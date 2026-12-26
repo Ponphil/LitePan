@@ -12,6 +12,7 @@ import (
 )
 
 const snapshotSchemaVersion = 1
+const snapshotDiscardMarkerName = "cache_snapshot.discard"
 
 type snapshotFile struct {
 	SchemaVersion int            `json:"schema_version"`
@@ -24,6 +25,12 @@ type snapshotItem struct {
 	ExpiresAt time.Time       `json:"expires_at,omitempty"`
 	ValueKind string          `json:"value_kind"`
 	Value     json.RawMessage `json:"value"`
+}
+
+type snapshotValue struct {
+	key       string
+	expiresAt time.Time
+	value     any
 }
 
 type fileItemDTO struct {
@@ -41,6 +48,14 @@ func snapshotPath(dir string) string {
 	return filepath.Join(dir, "cache_data.json")
 }
 
+func SnapshotDiscardMarkerPath(dataDir string) string {
+	return filepath.Join(dataDir, snapshotDiscardMarkerName)
+}
+
+func MarkSnapshotDiscard(dataDir string) error {
+	return os.WriteFile(SnapshotDiscardMarkerPath(dataDir), []byte("discard after full restore\n"), 0o600)
+}
+
 // SaveSnapshot 将未过期项原子写入磁盘。
 func (s *Service) SaveSnapshot(dir string) error {
 	if dir == "" {
@@ -50,8 +65,24 @@ func (s *Service) SaveSnapshot(dir string) error {
 		return err
 	}
 
+	s.snapshotMu.Lock()
+	defer s.snapshotMu.Unlock()
+
 	now := time.Now()
-	items := s.exportSnapshotItems(now)
+	values, version := s.exportSnapshotItems(now)
+	items := make([]snapshotItem, 0, len(values))
+	for _, value := range values {
+		kind, raw, err := encodeSnapshotValue(value.value)
+		if err != nil {
+			continue
+		}
+		items = append(items, snapshotItem{
+			Key:       value.key,
+			ExpiresAt: value.expiresAt,
+			ValueKind: kind,
+			Value:     raw,
+		})
+	}
 	payload := snapshotFile{
 		SchemaVersion: snapshotSchemaVersion,
 		SavedAt:       now,
@@ -68,7 +99,12 @@ func (s *Service) SaveSnapshot(dir string) error {
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp, target)
+	if err := os.Rename(tmp, target); err != nil {
+		return err
+	}
+	// 只在文件成功替换后推进版本；写入期间的变更会在下一轮再次落盘。
+	s.persistedSeq.Store(version)
+	return nil
 }
 
 // LoadSnapshot 从磁盘恢复未过期项，返回载入条数。
@@ -102,52 +138,41 @@ func (s *Service) LoadSnapshot(dir string) (int, error) {
 		if err != nil {
 			continue
 		}
-		s.restoreEntry(it.Key, val, it.ExpiresAt)
+		s.setEntry(it.Key, val, it.ExpiresAt)
 		loaded++
 	}
 	return loaded, nil
 }
 
-func (s *Service) exportSnapshotItems(now time.Time) []snapshotItem {
+func (s *Service) exportSnapshotItems(now time.Time) ([]snapshotValue, uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	out := make([]snapshotItem, 0, len(s.items))
+	version := s.mutationSeq.Load()
+	out := make([]snapshotValue, 0, len(s.items))
 	for _, el := range s.items {
 		en := el.Value.(*entry)
 		if !en.expiresAt.IsZero() && now.After(en.expiresAt) {
 			continue
 		}
-		kind, raw, err := encodeSnapshotValue(en.value)
-		if err != nil {
-			continue
-		}
-		out = append(out, snapshotItem{
-			Key:       en.key,
-			ExpiresAt: en.expiresAt,
-			ValueKind: kind,
-			Value:     raw,
-		})
+		out = append(out, snapshotValue{key: en.key, expiresAt: en.expiresAt, value: en.value})
 	}
-	return out
+	return out, version
 }
 
-func (s *Service) restoreEntry(key string, val any, expiresAt time.Time) {
-	size := entrySize(key, val)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if el, ok := s.items[key]; ok {
-		en := el.Value.(*entry)
-		s.curMem += size - en.size
-		en.value, en.size, en.expiresAt = val, size, expiresAt
-		s.ll.MoveToFront(el)
-		s.ensureCapacity()
-		return
+// snapshotDirty 判断可落盘的缓存内容是否在上次成功快照后发生过变化。
+func (s *Service) snapshotDirty() bool {
+	return s.mutationSeq.Load() > s.persistedSeq.Load()
+}
+
+// snapshotValueSupported 与 encodeSnapshotValue 的正式类型保持一致。
+func snapshotValueSupported(v any) bool {
+	switch v.(type) {
+	case []domain.FileItem, *domain.FileItem, domain.FileItem:
+		return true
+	default:
+		return false
 	}
-	el := s.ll.PushFront(&entry{key: key, value: val, size: size, expiresAt: expiresAt})
-	s.items[key] = el
-	s.curMem += size
-	s.ensureCapacity()
 }
 
 func encodeSnapshotValue(v any) (string, json.RawMessage, error) {

@@ -3,6 +3,7 @@ package upload
 import (
 	"context"
 	"testing"
+	"time"
 
 	"litepan/internal/domain"
 )
@@ -101,5 +102,34 @@ func TestEnsureUploadTargetDirCachesFullPathAndPrefix(t *testing.T) {
 	}
 	if len(files.createCalls) != 1 || files.createCalls[0] != "tv/season2" {
 		t.Fatalf("unexpected create calls: %#v", files.createCalls)
+	}
+}
+
+func TestUploadTargetDirCacheSweepsExpiredEntriesOnPut(t *testing.T) {
+	c := newUploadTargetDirCache()
+	start := time.Unix(1000, 0)
+	c.put(1, "root", "old", "old-id", start)
+	c.put(1, "root", "fresh", "fresh-id", start.Add(20*time.Second))
+
+	now := start.Add(31 * time.Second)
+	c.put(1, "root", "new", "new-id", now)
+
+	c.mu.Lock()
+	_, oldStillThere := c.entries[uploadTargetCacheKey{accountID: 1, rootID: "root", relDir: "old"}]
+	c.mu.Unlock()
+	if oldStillThere {
+		t.Fatal("过期上传目录缓存应在写入时被清扫")
+	}
+	for _, tt := range []struct {
+		relDir string
+		want   string
+	}{
+		{relDir: "fresh", want: "fresh-id"},
+		{relDir: "new", want: "new-id"},
+	} {
+		got, ok := c.get(1, "root", tt.relDir, now)
+		if !ok || got != tt.want {
+			t.Fatalf("缓存 %s = %q，ok=%v，期望 %q", tt.relDir, got, ok, tt.want)
+		}
 	}
 }

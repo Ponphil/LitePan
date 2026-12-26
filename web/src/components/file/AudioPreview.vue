@@ -6,8 +6,10 @@ import { setLanguage } from "media-chrome/dist/utils/i18n.js";
 import { filesApi } from "@/api/files";
 import type { FileItem } from "@/api/types";
 import { useBodyScrollLock } from "@/composables/useBodyScrollLock";
+import { usePreviewNotice } from "@/composables/usePreviewNotice";
 import { fileKind } from "@/utils/fileIcon";
 import { fileExtension, formatSize } from "@/utils/format";
+import { downloadPreviewFile, isEditableTarget } from "@/utils/preview";
 import PreviewHeader from "./PreviewHeader.vue";
 import BusySpinner from "@/components/base/BusySpinner.vue";
 import SvgIcon from "@/components/icons/SvgIcon.vue";
@@ -31,8 +33,6 @@ const trackListRef = ref<HTMLElement | null>(null);
 const mediaLoading = ref(true);
 const mediaError = ref(false);
 const mediaPlaying = ref(false);
-const notice = ref("");
-let noticeTimer: number | undefined;
 
 const tracks = computed(() =>
   props.files
@@ -45,6 +45,7 @@ const tracks = computed(() =>
 const initialIndex = tracks.value.findIndex((file) => file.id === props.initialFileId);
 const currentIndex = ref(initialIndex >= 0 ? initialIndex : 0);
 const currentFile = computed(() => tracks.value[currentIndex.value] ?? null);
+const { notice, showNotice } = usePreviewNotice();
 const mediaURL = computed(() => {
   const file = currentFile.value;
   return file ? filesApi.previewURL(props.accountId, file.id, file.name) : "";
@@ -64,14 +65,6 @@ function audioDetails(file: FileItem) {
   const size = file.size > 0 ? formatSize(file.size) : "未知大小";
   return `${extension} · ${size}`;
 }
-function showNotice(message: string) {
-  notice.value = message;
-  window.clearTimeout(noticeTimer);
-  noticeTimer = window.setTimeout(() => {
-    notice.value = "";
-  }, 1500);
-}
-
 async function playCurrent() {
   await nextTick();
   const audio = audioRef.value;
@@ -142,11 +135,6 @@ function toggleMute() {
   showNotice(audio.muted ? "已静音" : "已取消静音");
 }
 
-function isEditableTarget(target: EventTarget | null) {
-  const element = target instanceof HTMLElement ? target : null;
-  return !!element?.closest("input, textarea, select, [contenteditable='true']");
-}
-
 function handleKeydown(event: KeyboardEvent) {
   if (isEditableTarget(event.target)) return;
   const key = event.key.toLowerCase();
@@ -174,7 +162,7 @@ function handleError() {
 }
 
 function downloadCurrent() {
-  if (currentFile.value) emit("download", currentFile.value);
+  downloadPreviewFile(currentFile.value, (file) => emit("download", file));
 }
 
 useBodyScrollLock();
@@ -186,7 +174,6 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  window.clearTimeout(noticeTimer);
   window.removeEventListener("keydown", handleKeydown);
 });
 </script>

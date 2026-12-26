@@ -23,15 +23,8 @@ func (f *mutationFence) mark(accountID int64, parentIDs ...string) {
 	if f.until == nil {
 		f.until = make(map[string]time.Time)
 	}
-	seen := make(map[string]struct{})
 	for _, p := range parentIDs {
-		for _, id := range dirParentAliases(p) {
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			seen[id] = struct{}{}
-			f.until[dirCoolKey(accountID, id)] = until
-		}
+		f.until[dirCoolKey(accountID, p)] = until
 	}
 }
 
@@ -57,14 +50,6 @@ func dirCoolKey(accountID int64, parentID string) string {
 	return strconv.FormatInt(accountID, 10) + ":" + NormalizeDirParentID(parentID)
 }
 
-func dirParentAliases(parentID string) []string {
-	norm := NormalizeDirParentID(parentID)
-	if norm == "" {
-		return []string{"", "0"}
-	}
-	return []string{norm}
-}
-
 func (f *mutationFence) clear(accountID int64, parentIDs ...string) {
 	if len(parentIDs) == 0 {
 		return
@@ -74,15 +59,24 @@ func (f *mutationFence) clear(accountID int64, parentIDs ...string) {
 	if f.until == nil {
 		return
 	}
-	seen := make(map[string]struct{})
 	for _, p := range parentIDs {
-		for _, id := range dirParentAliases(p) {
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			seen[id] = struct{}{}
-			delete(f.until, dirCoolKey(accountID, id))
+		delete(f.until, dirCoolKey(accountID, p))
+	}
+	if len(f.until) == 0 {
+		f.until = nil
+	}
+}
+
+func (f *mutationFence) sweep(now time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for key, until := range f.until {
+		if !now.Before(until) {
+			delete(f.until, key)
 		}
+	}
+	if len(f.until) == 0 {
+		f.until = nil
 	}
 }
 

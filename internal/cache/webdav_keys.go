@@ -21,12 +21,7 @@ type PathMapEntry struct {
 }
 
 func normalizeWebDAVCachePath(webPath string) string {
-	p := strings.TrimSpace(webPath)
-	p = strings.Trim(p, "/")
-	if p == "" {
-		return "/"
-	}
-	return "/" + p
+	return "/" + strings.Trim(webPath, "/")
 }
 
 func webDAVPathHash(webPath string) string {

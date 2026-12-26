@@ -38,12 +38,6 @@ type EnqueuePlainResult struct {
 	FailedMessage string `json:"failed_message,omitempty"`
 }
 
-// EnqueuePlain 递归枚举各源目录（上限同秒传扫描），按源结构在目标目录建镜像目录并创建 relay 上传任务；
-// 入队即返回，任务由 upload.Manager 持久化执行，不依赖浏览器连接。
-func (s *Service) EnqueuePlain(ctx context.Context, in EnqueuePlainInput) (*EnqueuePlainResult, error) {
-	return s.enqueuePlain(ctx, in, nil)
-}
-
 // EnqueuePlainStream 在扫描和入队过程中持续返回真实进度。
 func (s *Service) EnqueuePlainStream(ctx context.Context, in EnqueuePlainInput, emit func(StreamEvent) error) error {
 	// 浏览器离开后写回可能失败，但已开始的持久化任务入队不应中断。

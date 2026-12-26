@@ -38,33 +38,38 @@
   </template>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import BusySpinner from "@/components/base/BusySpinner.vue";
 import SvgIcon from "@/components/icons/SvgIcon.vue";
+import type { CrossTransferTreeNode } from "@/types/crossTransfer";
 
 defineOptions({ name: 'CrossTransferTree' })
 
-defineProps({
-  nodes: { type: Array, default: () => [] },
-  mode: { type: String, default: 'src' },
-  depth: { type: Number, default: 0 }
+withDefaults(defineProps<{
+  nodes?: CrossTransferTreeNode[]
+  mode?: 'src' | 'dst'
+  depth?: number
+}>(), {
+  nodes: () => [],
+  mode: 'src',
+  depth: 0
 })
 
-const toggle = (node) => { node.open = !node.open }
+const toggle = (node: CrossTransferTreeNode) => { node.open = !node.open }
 
-const fmtSize = (b) => {
+const fmtSize = (b: number | null | undefined) => {
   const u = ['B', 'KB', 'MB', 'GB', 'TB']
   let v = Number(b || 0); let i = 0
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++ }
   return (i === 0 ? v.toFixed(0) : v.toFixed(2)) + ' ' + u[i]
 }
 
-const countOk = (node) => {
+const countOk = (node: CrossTransferTreeNode): number => {
   if (node.type === 'file') return node.reuse === true ? 1 : 0
   return (node.children || []).reduce((a, c) => a + countOk(c), 0)
 }
 
-const statusClass = (n) => {
+const statusClass = (n: CrossTransferTreeNode) => {
   if (n.transferred) return 'done'
   if (n.skipped) return 'skipped'
   if (n.relay) return 'run'
@@ -74,7 +79,7 @@ const statusClass = (n) => {
   if (n.reuse === false) return 'no'
   return 'pending'
 }
-const statusIcon = (n) => {
+const statusIcon = (n: CrossTransferTreeNode) => {
   if (n.transferred) return 'check'
   if (n.skipped) return 'forward-step'
   if (n.relay) return 'truck-fast'
@@ -84,7 +89,7 @@ const statusIcon = (n) => {
   if (n.reuse === false) return 'ban'
   return 'clock'
 }
-const statusText = (n) => {
+const statusText = (n: CrossTransferTreeNode) => {
   if (n.transferred) return '已转存'
   if (n.skipped) return '已跳过'
   if (n.relay) return '兜底传输中'

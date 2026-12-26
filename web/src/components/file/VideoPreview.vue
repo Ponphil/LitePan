@@ -6,8 +6,10 @@ import { setLanguage } from "media-chrome/dist/utils/i18n.js";
 import { filesApi } from "@/api/files";
 import type { FileItem } from "@/api/types";
 import { useBodyScrollLock } from "@/composables/useBodyScrollLock";
+import { usePreviewNotice } from "@/composables/usePreviewNotice";
 import { fileKind } from "@/utils/fileIcon";
 import { fileExtension } from "@/utils/format";
+import { downloadPreviewFile, isEditableTarget } from "@/utils/preview";
 import { decodeTextBytes } from "@/utils/textEncoding";
 import PreviewHeader from "./PreviewHeader.vue";
 import BusySpinner from "@/components/base/BusySpinner.vue";
@@ -27,6 +29,9 @@ const emit = defineEmits<{
   download: [file: FileItem];
 }>();
 
+const DEFAULT_MEDIA_ERROR_MESSAGE = "可能是视频封装或编码格式不受当前浏览器支持，可下载后使用本地播放器打开。";
+const NETWORK_MEDIA_ERROR_MESSAGE = "视频加载失败，可能是网络或源站暂时不可用，请稍后重试。";
+
 const videoRef = ref<HTMLVideoElement | null>(null);
 const episodeListRef = ref<HTMLElement | null>(null);
 const subtitleMenuRef = ref<HTMLElement | null>(null);
@@ -34,9 +39,8 @@ const queueVisible = ref(true);
 const subtitleMenuOpen = ref(false);
 const mediaLoading = ref(true);
 const mediaError = ref(false);
+const mediaErrorMessage = ref(DEFAULT_MEDIA_ERROR_MESSAGE);
 const mediaPlaying = ref(false);
-const notice = ref("");
-let noticeTimer: number | undefined;
 let mediaSession = 0;
 let hlsPlayer: { destroy(): void } | null = null;
 let mpegtsPlayer: { destroy(): void; detachMediaElement(): void } | null = null;
@@ -56,9 +60,12 @@ const episodes = computed(() =>
 const initialIndex = episodes.value.findIndex((file) => file.id === props.initialFileId);
 const currentIndex = ref(initialIndex >= 0 ? initialIndex : 0);
 const currentFile = computed(() => episodes.value[currentIndex.value] ?? null);
+const { notice, showNotice } = usePreviewNotice();
 const mediaURL = computed(() => {
   const file = currentFile.value;
-  return file ? filesApi.previewURL(props.accountId, file.id, file.name) : "";
+  if (!file) return "";
+  const url = filesApi.previewURL(props.accountId, file.id, file.name);
+  return fileExtension(file.name) === "m3u8" ? `${url}&hls=1` : url;
 });
 const selectedSubtitleId = ref("");
 
@@ -230,15 +237,43 @@ async function setupMediaSource() {
   const url = mediaURL.value;
   const ext = fileExtension(file.name);
 
-  if (ext === "m3u8" && !video.canPlayType("application/vnd.apple.mpegurl")) {
+  if (ext === "m3u8") {
+    // Chrome 159 的 canPlayType 会返回 "maybe"，但实际原生播放 m3u8 会失败；仅 Apple WebKit 优先原生 HLS。
+    if (navigator.vendor === "Apple Computer, Inc." && video.canPlayType("application/vnd.apple.mpegurl")) {
+      video.src = url;
+      video.load();
+      return;
+    }
     const { default: Hls } = await import("hls.js");
     if (session !== mediaSession || video !== videoRef.value) return;
-    if (!Hls.isSupported()) throw new Error("当前浏览器不支持 HLS 播放");
-    const player = new Hls();
-    player.loadSource(url);
-    player.attachMedia(video);
-    hlsPlayer = player;
-    return;
+    if (Hls.isSupported()) {
+      const playlistLoadPolicy = {
+        default: {
+          maxTimeToFirstByteMs: 30000,
+          maxLoadTimeMs: 30000,
+          timeoutRetry: { maxNumRetry: 2, retryDelayMs: 1000, maxRetryDelayMs: 4000, backoff: "linear" as const },
+          errorRetry: { maxNumRetry: 2, retryDelayMs: 1000, maxRetryDelayMs: 4000, backoff: "linear" as const },
+        },
+      };
+      const player = new Hls({ manifestLoadPolicy: playlistLoadPolicy, playlistLoadPolicy });
+      player.on(Hls.Events.ERROR, (_event, data) => {
+        if (!data.fatal) return;
+        mediaLoading.value = false;
+        mediaPlaying.value = false;
+        mediaError.value = true;
+        mediaErrorMessage.value = data.type === Hls.ErrorTypes.NETWORK_ERROR ? NETWORK_MEDIA_ERROR_MESSAGE : DEFAULT_MEDIA_ERROR_MESSAGE;
+      });
+      player.loadSource(url);
+      player.attachMedia(video);
+      hlsPlayer = player;
+      return;
+    }
+    if (video.canPlayType("application/vnd.apple.mpegurl")) {
+      video.src = url;
+      video.load();
+      return;
+    }
+    throw new Error("当前浏览器不支持 HLS 播放");
   }
 
   if (["flv", "ts", "m2ts"].includes(ext)) {
@@ -274,15 +309,8 @@ function episodeMeta(file: FileItem, index: number) {
   return { code, title: title || stem };
 }
 
-function showNotice(message: string) {
-  notice.value = message;
-  window.clearTimeout(noticeTimer);
-  noticeTimer = window.setTimeout(() => {
-    notice.value = "";
-  }, 1500);
-}
-
 async function playCurrent() {
+  mediaErrorMessage.value = DEFAULT_MEDIA_ERROR_MESSAGE;
   await nextTick();
   try {
     await setupMediaSource();
@@ -301,6 +329,7 @@ async function selectEpisode(index: number) {
   if (index === currentIndex.value) return;
   currentIndex.value = index;
   mediaError.value = false;
+  mediaErrorMessage.value = DEFAULT_MEDIA_ERROR_MESSAGE;
   mediaLoading.value = true;
   mediaPlaying.value = false;
   const file = episodes.value[index];
@@ -366,11 +395,6 @@ function toggleMute() {
   showNotice(video.muted ? "已静音" : "已取消静音");
 }
 
-function isEditableTarget(target: EventTarget | null) {
-  const element = target instanceof HTMLElement ? target : null;
-  return !!element?.closest("input, textarea, select, [contenteditable='true']");
-}
-
 function handleKeydown(event: KeyboardEvent) {
   if (event.key === "Escape" && subtitleMenuOpen.value) {
     event.preventDefault();
@@ -414,8 +438,16 @@ function handleMediaError() {
   mediaPlaying.value = false;
 }
 
+function retryPlayback() {
+  mediaError.value = false;
+  mediaLoading.value = true;
+  mediaPlaying.value = false;
+  mediaErrorMessage.value = DEFAULT_MEDIA_ERROR_MESSAGE;
+  void playCurrent();
+}
+
 function downloadCurrent() {
-  if (currentFile.value) emit("download", currentFile.value);
+  downloadPreviewFile(currentFile.value, (file) => emit("download", file));
 }
 
 useBodyScrollLock();
@@ -429,7 +461,6 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  window.clearTimeout(noticeTimer);
   clearSubtitleTrack();
   destroyMediaAdapters();
   window.removeEventListener("keydown", handleKeydown);
@@ -483,9 +514,10 @@ onUnmounted(() => {
               icon="circle-exclamation"
               tone="warn"
               title="浏览器无法直接播放这个视频"
-              message="可能是视频封装或编码格式不受当前浏览器支持，可下载后使用本地播放器打开。"
+              :message="mediaErrorMessage"
             >
               <template #actions>
+                <button type="button" @click="retryPlayback">重试</button>
                 <button type="button" @click="downloadCurrent">下载视频</button>
               </template>
             </PreviewState>

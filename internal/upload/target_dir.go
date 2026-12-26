@@ -29,8 +29,9 @@ type uploadTargetCacheEntry struct {
 }
 
 type uploadTargetDirCache struct {
-	mu      sync.Mutex
-	entries map[uploadTargetCacheKey]uploadTargetCacheEntry
+	mu        sync.Mutex
+	entries   map[uploadTargetCacheKey]uploadTargetCacheEntry
+	nextSweep time.Time
 }
 
 func newUploadTargetDirCache() *uploadTargetDirCache {
@@ -63,6 +64,14 @@ func (c *uploadTargetDirCache) put(accountID int64, rootID, relDir, folderID str
 	c.mu.Lock()
 	if c.entries == nil {
 		c.entries = make(map[uploadTargetCacheKey]uploadTargetCacheEntry)
+	}
+	if c.nextSweep.IsZero() || !now.Before(c.nextSweep) {
+		for key, entry := range c.entries {
+			if !now.Before(entry.expiresAt) {
+				delete(c.entries, key)
+			}
+		}
+		c.nextSweep = now.Add(uploadTargetCacheTTL)
 	}
 	c.entries[key] = uploadTargetCacheEntry{
 		folderID:  folderID,

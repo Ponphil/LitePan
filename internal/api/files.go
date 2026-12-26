@@ -13,12 +13,21 @@ type fileDTO struct {
 	Size    int64  `json:"size"`
 	IsDir   bool   `json:"is_dir"`
 	ModTime string `json:"mod_time,omitempty"`
+	IDKind  string `json:"id_kind,omitempty"`
 }
 
 func fileToDTO(f domain.FileItem) fileDTO {
 	dto := fileDTO{ID: f.ID, Name: f.Name, Size: f.Size, IsDir: f.IsDir}
 	dto.ModTime = FormatAPITime(f.ModTime)
+	dto.IDKind = apiFileIDKind(f.IDKind)
 	return dto
+}
+
+func apiFileIDKind(kind domain.IDKind) string {
+	if kind == domain.IDPath {
+		return "path"
+	}
+	return ""
 }
 
 func (h *Handler) listFiles(w http.ResponseWriter, r *http.Request) {
@@ -81,16 +90,27 @@ func (h *Handler) downloadFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Errorf(domain.CodeValidation, "缺少 file_id"))
 		return
 	}
+	query := r.URL.Query()
 	req := playback.Request{AccountID: accID, FileID: fileID}
 	intent := playback.Intent{
-		ForceProxy: r.URL.Query().Get("force_proxy") == "1",
-		FileName:   r.URL.Query().Get("file_name"),
-		Inline:     r.URL.Query().Get("inline") == "1",
+		ForceProxy: query.Get("force_proxy") == "1",
+		FileName:   query.Get("file_name"),
+		Inline:     query.Get("inline") == "1",
 	}
-	if r.URL.Query().Get("redirect") == "0" {
+	isHLS := query.Get("hls") == "1" && h.hlsProxy != nil
+	if isHLS || query.Get("redirect") == "0" {
 		res, err := h.playback.Resolve(r.Context(), accID, fileID, r.UserAgent(), false, true)
 		if err != nil {
 			writeErr(w, err)
+			return
+		}
+		if isHLS {
+			if res.Link.URL == "" {
+				writeErr(w, domain.Errorf(domain.CodeDriverError, "HLS 上游地址为空"))
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, h.hlsProxy.PlaybackURL(res.Link.URL), http.StatusFound)
 			return
 		}
 		writeOK(w, map[string]any{"url": res.Link.URL})

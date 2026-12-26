@@ -54,19 +54,25 @@ func fileListPayload(list []domain.FileItem) int64 {
 	if len(list) == 0 {
 		return 2
 	}
-	_, raw, err := encodeSnapshotValue(list)
-	if err != nil {
-		return int64(len(list)) * 128
+	// 目录可能包含上万条文件，不能用一次 DTO 复制 + JSON 编码来估算大小。
+	total := int64(24)
+	for i := range list {
+		total += fileItemPayload(list[i])
 	}
-	return int64(len(raw))
+	return total
 }
 
 func fileItemPayload(f domain.FileItem) int64 {
-	_, raw, err := encodeSnapshotValue(f)
-	if err != nil {
-		return 128
+	// FileItem 的固定字段（含 string/map 头和 time.Time）+ 字符串正文。
+	// 这是容量估算，不是精确堆统计；不再为了估算构造 DTO 并做 JSON 编码。
+	total := int64(104) + int64(len(f.ID)+len(f.Name)+len(f.Thumb))
+	if f.Hash != nil {
+		total += 48
+		for key, value := range f.Hash {
+			total += 32 + int64(len(key)+len(value))
+		}
 	}
-	return int64(len(raw))
+	return total
 }
 
 func pathMapPayload(ent PathMapEntry) int64 {

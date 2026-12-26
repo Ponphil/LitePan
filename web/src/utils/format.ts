@@ -49,6 +49,11 @@ export function formatTime(s?: string): string {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }
 
+export function formatTimeMinute(s?: string): string {
+  const formatted = formatTime(s);
+  return formatted === "-" ? "-" : formatted.slice(0, 16);
+}
+
 export function formatTimeShort(s?: string): string {
   if (!s?.trim()) return "";
   const date = parseAPITime(s);

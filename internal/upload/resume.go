@@ -3,6 +3,7 @@ package upload
 import (
 	"time"
 
+	"litepan/internal/driver/uploadutil"
 	"litepan/pkg/timeutil"
 )
 
@@ -19,7 +20,8 @@ func (m *Manager) applyResumeState(taskID string, state map[string]any) {
 		return
 	}
 	st.resumeData = cloneMap(state)
-	if v, ok := mapInt64(state["uploaded_bytes"]); ok {
+	st.remoteStateCleaned = false
+	if v, ok := uploadutil.MapInt64(state["uploaded_bytes"]); ok {
 		st.UploadedBytes = v
 	}
 	if v, ok := mapInt(state["progress"]); ok {
@@ -90,7 +92,7 @@ func resumedProgress(st *taskState) (progress int, uploaded int64) {
 	if v, ok := mapInt(st.resumeData["progress"]); ok {
 		progress = v
 	}
-	if v, ok := mapInt64(st.resumeData["uploaded_bytes"]); ok {
+	if v, ok := uploadutil.MapInt64(st.resumeData["uploaded_bytes"]); ok {
 		uploaded = v
 	}
 	if progress == 0 && st.Progress > 0 {
@@ -111,19 +113,6 @@ func cloneMap(src map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
-}
-
-func mapInt64(v any) (int64, bool) {
-	switch n := v.(type) {
-	case int64:
-		return n, true
-	case int:
-		return int64(n), true
-	case float64:
-		return int64(n), true
-	default:
-		return 0, false
-	}
 }
 
 func mapInt(v any) (int, bool) {

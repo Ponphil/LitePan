@@ -58,13 +58,21 @@ func (s *Service) persistLoop(stop chan struct{}) {
 				enabled := s.persistEnabled
 				s.persistMu.Unlock()
 				if enabled && dir != "" {
-					_ = s.SaveSnapshot(dir)
+					_ = s.flushSnapshotIfDirty(dir)
 				}
 			})
 		case <-stop:
 			return
 		}
 	}
+}
+
+// flushSnapshotIfDirty 供定时持久化使用；内容没有变化时不重复写整份快照。
+func (s *Service) flushSnapshotIfDirty(dir string) error {
+	if !s.snapshotDirty() {
+		return nil
+	}
+	return s.SaveSnapshot(dir)
 }
 
 func (s *Service) stopPersistence() {

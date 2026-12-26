@@ -349,14 +349,13 @@ export function useDustRemoval() {
         snapshot = await rasterizeElement(options.target);
       } catch (error) {
         console.warn("尘埃消散效果降级：无法栅格化目标元素", error);
-        snapshot = null;
       }
     }
+    if (!snapshot) return (await options.remove()) !== false;
     const positions = capturePositions(options.container, options.target);
 
     const removed = await options.remove();
     if (removed === false) return false;
-    if (!snapshot) return true;
 
     const animation = playDust(snapshot);
     options.target?.classList.add("lp-dust-removal-source");

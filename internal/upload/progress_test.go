@@ -37,7 +37,8 @@ func TestUploadEntryName(t *testing.T) {
 		{"MyFolder/file.txt", "file.txt"},
 		{"MyFolder/sub/file.txt", "file.txt"},
 		{`MyFolder\sub\file.txt`, "file.txt"},
-		{"  spaced/name.txt  ", "name.txt"},
+		{"  spaced/name.txt  ", "name.txt  "},
+		{"file.txt ", "file.txt "},
 	}
 	for _, tc := range tests {
 		if got := uploadEntryName(tc.in); got != tc.want {

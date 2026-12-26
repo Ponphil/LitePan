@@ -1,10 +1,8 @@
 import { reactive, readonly } from "vue";
 
-// 简约首页：FileBrowser 把性能与传输任务状态推送到此单例，
-// 全局 AppFooter 读取并渲染（放在 footer 里），避免跨组件层层传 props。
-// 非简约模式不使用该通道，FileToolbar 直接展示同源数据。
-
+// 首页布局和任务状态由 FileBrowser 统一提供。
 export interface HomeFooterStatus {
+  compactHome: boolean;
   responseTime: string;
   cacheRate: string;
   uploadTaskActive: boolean;
@@ -15,6 +13,7 @@ export interface HomeFooterStatus {
 }
 
 const status = reactive<HomeFooterStatus>({
+  compactHome: false,
   responseTime: "",
   cacheRate: "",
   uploadTaskActive: false,

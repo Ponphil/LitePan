@@ -1,51 +1,123 @@
 package upload
 
 import (
-	"fmt"
+	"encoding/json"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"litepan/internal/domain"
 )
 
 const transferCheckpointInterval = 10 * time.Second
 
+type crossTransferSourceVersion struct {
+	Size    int64  `json:"size,omitempty"`
+	ModTime int64  `json:"mod_time_ns,omitempty"`
+	Hash    string `json:"hash,omitempty"`
+}
+
+type crossTransferCheckpointData struct {
+	Offset  int64                      `json:"offset"`
+	Version crossTransferSourceVersion `json:"version,omitempty"`
+}
+
+func crossTransferSourceVersionFor(file domain.FileItem, size int64) crossTransferSourceVersion {
+	version := crossTransferSourceVersion{Size: size}
+	if !file.ModTime.IsZero() {
+		version.ModTime = file.ModTime.UnixNano()
+	}
+	for _, kind := range []domain.HashType{domain.HashSHA1, domain.HashMD5} {
+		if hash := strings.TrimSpace(file.Hash[kind]); hash != "" {
+			version.Hash = string(kind) + ":" + hash
+			break
+		}
+	}
+	return version
+}
+
+func (v crossTransferSourceVersion) matches(current crossTransferSourceVersion) bool {
+	if v.Size != 0 && current.Size != 0 && v.Size != current.Size {
+		return false
+	}
+	hasVersion := v.ModTime != 0 || v.Hash != ""
+	currentHasVersion := current.ModTime != 0 || current.Hash != ""
+	if !hasVersion && !currentHasVersion {
+		// 无版本元数据的驱动沿用按大小恢复；有元数据时缺失或变化都不再信任断点。
+		return true
+	}
+	if !hasVersion || !currentHasVersion {
+		return false
+	}
+	if v.ModTime != 0 || current.ModTime != 0 {
+		if v.ModTime == 0 || v.ModTime != current.ModTime {
+			return false
+		}
+	}
+	if v.Hash != "" || current.Hash != "" {
+		return v.Hash != "" && v.Hash == current.Hash
+	}
+	return true
+}
+
 // 并发 WriteAt 会产生空洞，恢复时只信任已落盘的连续断点。
-func crossTransferResumeOffset(path string) (int64, error) {
+func loadCrossTransferCheckpoint(path string) (crossTransferCheckpointData, error) {
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) {
-		return 0, nil
+		return crossTransferCheckpointData{}, nil
 	}
 	if err != nil {
-		return 0, err
+		return crossTransferCheckpointData{}, err
 	}
 	data, err := os.ReadFile(path + ".download")
 	if os.IsNotExist(err) {
-		return info.Size(), nil
+		return crossTransferCheckpointData{Offset: info.Size()}, nil
 	}
 	if err != nil {
-		return 0, err
+		return crossTransferCheckpointData{}, err
 	}
-	offset, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
-	if err != nil || offset < 0 || offset > info.Size() {
+	checkpoint, ok := parseCrossTransferCheckpoint(data)
+	if !ok || checkpoint.Offset < 0 || checkpoint.Offset > info.Size() {
 		// 损坏的检查点只能从头重下，不能信任可能带空洞的文件长度。
-		return 0, nil
+		return crossTransferCheckpointData{}, nil
 	}
-	return offset, nil
+	return checkpoint, nil
 }
 
-func saveCrossTransferCheckpoint(file *os.File, offset int64) error {
+func parseCrossTransferCheckpoint(data []byte) (crossTransferCheckpointData, bool) {
+	trimmed := strings.TrimSpace(string(data))
+	if strings.HasPrefix(trimmed, "{") {
+		var checkpoint crossTransferCheckpointData
+		if err := json.Unmarshal(data, &checkpoint); err != nil {
+			return crossTransferCheckpointData{}, false
+		}
+		return checkpoint, true
+	}
+	offset, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil {
+		return crossTransferCheckpointData{}, false
+	}
+	return crossTransferCheckpointData{Offset: offset}, true
+}
+
+func saveCrossTransferCheckpointVersion(file *os.File, offset int64, version crossTransferSourceVersion) error {
 	if err := file.Sync(); err != nil {
 		return err
 	}
+	data, err := json.Marshal(crossTransferCheckpointData{Offset: offset, Version: version})
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
 	path := file.Name() + ".download"
 	tmp, err := os.OpenFile(path+".tmp", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err = fmt.Fprintln(tmp, offset); err == nil {
+	if _, err = tmp.Write(data); err == nil {
 		err = tmp.Sync()
 	}
 	closeErr := tmp.Close()
@@ -66,6 +138,7 @@ type transferCheckpoint struct {
 	mu      sync.Mutex
 	offset  int64
 	savedAt int64
+	version crossTransferSourceVersion
 }
 
 func newTransferCheckpoint(file *os.File, offset int64) *transferCheckpoint {
@@ -119,7 +192,7 @@ func (c *transferCheckpoint) flush() {
 	if offset <= savedAt {
 		return
 	}
-	if err := saveCrossTransferCheckpoint(c.file, offset); err != nil {
+	if err := saveCrossTransferCheckpointVersion(c.file, offset, c.version); err != nil {
 		return
 	}
 	c.mu.Lock()

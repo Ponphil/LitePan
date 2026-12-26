@@ -26,6 +26,9 @@ func (cl *Cleaner) Register(bus *eventbus.Bus) {
 }
 
 func (cl *Cleaner) handle(e eventbus.FileMutated) {
+	if e.CacheHandled {
+		return
+	}
 	ApplyMutation(cl.cache, e)
 }
 

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"litepan/internal/core/driverexec"
 	"litepan/internal/domain"
 	"litepan/internal/driver"
 	"litepan/internal/eventbus"
@@ -48,15 +47,13 @@ func (m *Manager) executeCrossTransferDownload(ctx context.Context, taskID strin
 		m.failTask(taskID, err.Error())
 		return false
 	}
-	existingDownloaded, err := crossTransferResumeOffset(localPath)
+	checkpointData, err := loadCrossTransferCheckpoint(localPath)
 	if err != nil {
 		m.failTask(taskID, err.Error())
 		return false
 	}
-	if totalBytes > 0 && existingDownloaded > totalBytes {
-		existingDownloaded = 0
-	}
-	if totalBytes <= 0 {
+	existingDownloaded := checkpointData.Offset
+	if totalBytes <= 0 || existingDownloaded > totalBytes {
 		existingDownloaded = 0
 	}
 
@@ -85,21 +82,27 @@ func (m *Manager) executeCrossTransferDownload(ctx context.Context, taskID strin
 		return false
 	}
 
-	res, err := m.playback.Resolve(ctx, sourceAccountID, sourceFileID, "", false, false)
+	// 恢复断点时重新取源文件信息，避免用旧直链缓存的大小判断下载已完成。
+	res, err := m.playback.Resolve(ctx, sourceAccountID, sourceFileID, "", existingDownloaded > 0, false)
 	if err != nil {
 		m.finishCrossTransferDownloadError(ctx, taskID, translateError(err.Error()))
 		return false
 	}
-	if res.Link.URL == "" {
+	if res.Link.URL == "" && strings.TrimSpace(res.Link.LocalPath) == "" {
 		m.finishCrossTransferDownloadError(ctx, taskID, "无法解析源盘下载地址")
 		return false
 	}
-	if res.File.Size > 0 {
-		totalBytes = res.File.Size
-	} else if res.Link.Size > 0 {
-		totalBytes = res.Link.Size
+	sourceSize := res.File.Size
+	if sourceSize <= 0 {
+		sourceSize = res.Link.Size
 	}
-	if totalBytes > 0 && existingDownloaded > totalBytes {
+	sourceVersion := crossTransferSourceVersionFor(res.File, sourceSize)
+	sizeChanged := sourceSize > 0 && sourceSize != totalBytes
+	versionChanged := existingDownloaded > 0 && !checkpointData.Version.matches(sourceVersion)
+	if sizeChanged || versionChanged {
+		if sourceSize > 0 {
+			totalBytes = sourceSize
+		}
 		existingDownloaded = 0
 	}
 	if totalBytes > 0 && existingDownloaded == totalBytes {
@@ -118,6 +121,10 @@ func (m *Manager) executeCrossTransferDownload(ctx context.Context, taskID strin
 		}
 	}()
 
+	if sizeChanged || versionChanged {
+		// 先截断旧文件，再持久化新大小，防止中断后沿用旧内容。
+		m.updateDownloadProgress(taskID, 0, totalBytes, "正在从源盘下载", 0)
+	}
 	if resumed {
 		if err := file.Truncate(existingDownloaded); err != nil {
 			m.finishCrossTransferDownloadError(ctx, taskID, err.Error())
@@ -151,7 +158,7 @@ func (m *Manager) executeCrossTransferDownload(ctx context.Context, taskID strin
 	copyFull := func() error {
 		// 整流只在单次下载内安全续读。
 		prefix = 0
-		if err := saveCrossTransferCheckpoint(file, 0); err != nil {
+		if err := saveCrossTransferCheckpointVersion(file, 0, sourceVersion); err != nil {
 			return err
 		}
 		size, err := m.playback.CopyOriginalFull(ctx, progress, sourceAccountID, sourceFileID, res)
@@ -161,8 +168,9 @@ func (m *Manager) executeCrossTransferDownload(ctx context.Context, taskID strin
 		return err
 	}
 	if totalBytes > 0 {
-		if err = saveCrossTransferCheckpoint(file, prefix); err == nil {
+		if err = saveCrossTransferCheckpointVersion(file, prefix, sourceVersion); err == nil {
 			checkpoint := newTransferCheckpoint(file, prefix)
+			checkpoint.version = sourceVersion
 			prefix, err = m.playback.DownloadOriginal(ctx, file, sourceAccountID, sourceFileID, res, existingDownloaded, totalBytes-1, func(n, contiguous int64) error {
 				progress.onWrite(n)
 				checkpoint.update(contiguous)
@@ -173,7 +181,7 @@ func (m *Manager) executeCrossTransferDownload(ctx context.Context, taskID strin
 		// 所有 worker 已退出，再截断乱序尾部；暂停与失败恢复均只使用连续前缀。
 		if truncateErr := file.Truncate(prefix); truncateErr != nil {
 			err = truncateErr
-		} else if checkpointErr := saveCrossTransferCheckpoint(file, prefix); checkpointErr != nil {
+		} else if checkpointErr := saveCrossTransferCheckpointVersion(file, prefix, sourceVersion); checkpointErr != nil {
 			err = checkpointErr
 		}
 	} else {
@@ -517,62 +525,4 @@ func (w *crossTransferProgressWriter) Write(p []byte) (int, error) {
 		w.onWrite(int64(n))
 	}
 	return n, err
-}
-
-func (m *Manager) deleteUploadedFile(ctx context.Context, st *taskState) error {
-	if st.Result == nil {
-		return nil
-	}
-	raw, _ := st.Result["file_id"].(string)
-	if raw == "" {
-		return nil
-	}
-	if err := m.exec.Check(ctx, st.AccountID); err != nil {
-		return err
-	}
-	err := m.exec.Run(ctx, st.AccountID, func(drv driver.Driver) error {
-		deleter, err := driverexec.Require[driver.Deleter](drv)
-		if err != nil {
-			return err
-		}
-		return deleter.DeleteFiles(ctx, []string{raw})
-	})
-	if err != nil {
-		return err
-	}
-	m.publishUploadedFileDeleted(st, raw)
-	return nil
-}
-
-// deleteUploadedFiles 批量删除已上传的网盘文件（一次请求，驱动支持批量删除）。
-func (m *Manager) deleteUploadedFiles(ctx context.Context, accountID int64, fileIDs []string) error {
-	if len(fileIDs) == 0 {
-		return nil
-	}
-	if err := m.exec.Check(ctx, accountID); err != nil {
-		return err
-	}
-	return m.exec.Run(ctx, accountID, func(drv driver.Driver) error {
-		deleter, err := driverexec.Require[driver.Deleter](drv)
-		if err != nil {
-			return err
-		}
-		return deleter.DeleteFiles(ctx, fileIDs)
-	})
-}
-
-func (m *Manager) publishUploadedFileDeleted(st *taskState, fileID string) {
-	if m.bus == nil {
-		return
-	}
-	parentID, _ := st.Result["parent_id"].(string)
-	if parentID == "" {
-		parentID = st.TargetPath
-	}
-	m.bus.Publish(context.Background(), eventbus.FileMutated{
-		AccountID: st.AccountID,
-		Op:        "delete",
-		ParentID:  parentID,
-		FileIDs:   []string{fileID},
-	})
 }

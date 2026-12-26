@@ -12,7 +12,7 @@ import (
 func UpsertDirListItem(list DirList, item domain.FileItem) DirList {
 	out := make(DirList, 0, len(list)+1)
 	for _, cur := range list {
-		if cur.ID == item.ID || (!item.IsDir && !cur.IsDir && strings.EqualFold(cur.Name, item.Name)) {
+		if cur.ID == item.ID {
 			continue
 		}
 		out = append(out, cur)
@@ -48,12 +48,27 @@ func tryUpsertDirOnCreate(c *Service, e eventbus.FileMutated) bool {
 	if !ok {
 		return false
 	}
+	if len(list) == 0 {
+		return false
+	}
+	for _, cur := range list {
+		if cur.ID != e.FileID && strings.EqualFold(cur.Name, e.FileName) {
+			return false
+		}
+	}
+	idKind := list[0].IDKind
+	for _, cur := range list {
+		if cur.IDKind == domain.IDPath {
+			idKind = domain.IDPath
+			break
+		}
+	}
 	item := domain.FileItem{
 		ID:     e.FileID,
 		Name:   e.FileName,
 		Size:   e.FileSize,
 		IsDir:  e.IsDir,
-		IDKind: domain.IDStable,
+		IDKind: idKind,
 	}
 	if !e.ModTime.IsZero() {
 		item.ModTime = e.ModTime

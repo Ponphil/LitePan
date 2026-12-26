@@ -67,6 +67,9 @@ func (h *Handler) applyUploadConcurrencyHotReload(ctx context.Context, value *in
 		if err := h.settings.Update(ctx, changed); err != nil {
 			return err
 		}
+		if h.adminAuth != nil {
+			h.adminAuth.InvalidateConfigCache()
+		}
 	}
 	h.applyTaskRuntimeFromSettings(ctx, changed)
 	return nil

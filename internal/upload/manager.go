@@ -327,8 +327,8 @@ func (m *Manager) newTaskStateLocked(p CreateParams) *taskState {
 	var initialResult map[string]any
 	if strings.TrimSpace(p.BatchRootID) != "" {
 		initialResult = map[string]any{
-			"batch_root_id":        strings.TrimSpace(p.BatchRootID),
-			"batch_root_parent_id": strings.TrimSpace(p.BatchRootParentID),
+			"batch_root_id":        p.BatchRootID,
+			"batch_root_parent_id": p.BatchRootParentID,
 			"batch_root_owned":     p.BatchRootOwned,
 		}
 	}
@@ -337,7 +337,7 @@ func (m *Manager) newTaskStateLocked(p CreateParams) *taskState {
 			TaskID:            id,
 			ClientTaskID:      p.ClientTaskID,
 			BatchID:           strings.TrimSpace(p.BatchID),
-			BatchName:         strings.TrimSpace(p.BatchName),
+			BatchName:         p.BatchName,
 			AccountID:         p.AccountID,
 			AccountName:       p.AccountName,
 			DriverType:        p.DriverType,
@@ -528,9 +528,7 @@ func (m *Manager) RemoveTasksByAccount(ctx context.Context, accountID int64) (in
 	m.mu.Lock()
 	ids := make([]string, 0)
 	for id, st := range m.tasks {
-		usesTarget := st.AccountID == accountID
-		usesSource := isCrossTransferDownload(st) && st.SourceAccountID == accountID
-		if usesTarget || usesSource {
+		if uploadTaskUsesAccount(st, accountID) {
 			ids = append(ids, id)
 		}
 	}
@@ -566,13 +564,11 @@ func (m *Manager) publishOfflineHandoffCompleted(taskID string) {
 	if grouped {
 		groupKey = "group:" + groupID
 		eventTaskID = groupID
-		matched := 0
 		for _, candidate := range m.tasks {
 			candidateGroup, ok := offlineHandoffGroupID(candidate.ClientTaskID)
 			if !ok || candidateGroup != groupID {
 				continue
 			}
-			matched++
 			if !isCompletedUploadStatus(candidate.Status) {
 				m.mu.Unlock()
 				return
@@ -580,10 +576,6 @@ func (m *Manager) publishOfflineHandoffCompleted(taskID string) {
 			if displayPathDepth(candidate.TargetDisplayPath) < displayPathDepth(eventTask.TargetDisplayPath) {
 				eventTask = candidate
 			}
-		}
-		if matched == 0 {
-			m.mu.Unlock()
-			return
 		}
 	}
 	if _, published := m.completedOfflineGroups[groupKey]; published {

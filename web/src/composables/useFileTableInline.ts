@@ -32,8 +32,6 @@ export function useFileTableInline(options: {
   batchMoveFiles: () => void;
   batchCopyFiles: () => void;
   nameAlignFile: (file: FileItem) => void;
-  coverExtractEnabled: Ref<boolean>;
-  coverExtractFile: (file: FileItem) => void;
   shareSupported: Ref<boolean>;
   shareManageSupported: Ref<boolean>;
   createShare: (files: FileItem[]) => void;
@@ -62,8 +60,6 @@ export function useFileTableInline(options: {
     y: 0,
     file: null as FileItem | null,
   });
-
-  const emptyColSpan = computed(() => (options.isAdmin.value ? 4 : 3));
 
   const emptyStateText = computed(() => {
     if (inlineCreatingFolder.value) return "";
@@ -152,9 +148,6 @@ export function useFileTableInline(options: {
       items.push({ action: "organize-directory", label: "整理此目录" });
     } else {
       items.push({ action: "download", label: "下载" });
-    }
-    if (options.coverExtractEnabled.value && !file.is_dir && /\.(mp4|mkv|mov|webm)$/i.test(file.name)) {
-      items.push({ action: "cover-extract", label: "生成视频海报" });
     }
     if (!file.is_dir && options.files.value.filter((item) => !item.is_dir).length >= 3) {
       items.push({ action: "name-align", label: "命名对齐" });
@@ -282,7 +275,6 @@ export function useFileTableInline(options: {
     if (action === "organize-directory" && file.is_dir) options.organizeDirectory(file);
     if (action === "download") options.downloadFile(file);
     if (action === "name-align") options.nameAlignFile(file);
-    if (action === "cover-extract") options.coverExtractFile(file);
     if (action === "share-create") {
       const useSelection = options.selectedIds.value.length > 1 && options.selectedIds.value.includes(fileKey(file));
       options.createShare(useSelection
@@ -341,7 +333,6 @@ export function useFileTableInline(options: {
     createFolderComposing,
     contextMenu,
     contextMenuItems,
-    emptyColSpan,
     emptyStateText,
     showEmptyRow,
     createFolderPendingName,

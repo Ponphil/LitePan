@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"strings"
 
 	"litepan/internal/domain"
 	"litepan/internal/favorites"
@@ -94,24 +93,15 @@ func favoriteStateToDTO(state favorites.AccountState) favoritesStateDTO {
 func favoriteItemsFromDTO(items []favoriteItemDTO) []favorites.Item {
 	out := make([]favorites.Item, 0, len(items))
 	for _, item := range items {
-		id := strings.TrimSpace(item.ID)
-		name := strings.TrimSpace(item.Name)
-		if id == "" || name == "" {
-			continue
-		}
 		next := favorites.Item{
-			ID:     id,
-			Name:   name,
+			ID:     item.ID,
+			Name:   item.Name,
 			Crumbs: make([]favorites.Crumb, 0, len(item.Crumbs)),
 		}
 		for _, crumb := range item.Crumbs {
-			crumbName := strings.TrimSpace(crumb.Name)
-			if crumbName == "" {
-				continue
-			}
 			next.Crumbs = append(next.Crumbs, favorites.Crumb{
-				ID:   strings.TrimSpace(crumb.ID),
-				Name: crumbName,
+				ID:   crumb.ID,
+				Name: crumb.Name,
 			})
 		}
 		out = append(out, next)

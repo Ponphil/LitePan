@@ -224,31 +224,24 @@ export async function buildUploadTaskBreadcrumb(
     return [rootCrumb];
   }
 
-  const directorySegments = getUploadTaskDirectorySegments(task);
-  if (directorySegments.length === 0) {
-    return [rootCrumb, { id: targetPath, name: "当前目录" }];
+  // 上传刚完成时目录缓存可能尚未更新。
+  return resolveTaskBreadcrumb(account.id, targetPath, getUploadTaskDirectorySegments(task), { forceRefresh: true });
+}
+
+export async function resolveTaskBreadcrumb(
+  accountId: number, targetId: string, segments: string[], options?: { forceRefresh: boolean },
+): Promise<UploadCrumb[]> {
+  const root = { id: "", name: "根目录" };
+  const crumbs = [root];
+  let parent = "";
+  for (const name of segments) {
+    const list = await filesApi.list(accountId, parent, options).catch(() => null);
+    const dir = list?.items.find((item) => item.is_dir && item.name === name);
+    if (!dir?.id) break;
+    parent = String(dir.id);
+    crumbs.push({ id: parent, name });
   }
-
-  const breadcrumb: UploadCrumb[] = [rootCrumb];
-  let currentParentId = "";
-
-  for (let index = 0; index < directorySegments.length; index += 1) {
-    const segment = directorySegments[index];
-    const isLast = index === directorySegments.length - 1;
-    try {
-      // 上传刚完成时父目录缓存可能仍是旧数据，直接打开必须按最新目录结构解析。
-      const res = await filesApi.list(account.id, currentParentId, { forceRefresh: true });
-      const matchedFolder = res.items.find((item) => item.is_dir && item.name === segment);
-      const resolvedPath = matchedFolder?.id ? String(matchedFolder.id) : isLast ? targetPath : currentParentId;
-      breadcrumb.push({ id: resolvedPath, name: segment });
-      currentParentId = resolvedPath;
-    } catch {
-      breadcrumb.push({
-        id: isLast ? targetPath : currentParentId,
-        name: segment,
-      });
-    }
-  }
-
-  return breadcrumb;
+  // 同名目录可能已被替换；最终位置以任务记录的 ID 为准。
+  return crumbs.length === segments.length + 1 && parent === targetId
+    ? crumbs : [root, { id: targetId, name: "当前目录" }];
 }
