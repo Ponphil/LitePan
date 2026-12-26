@@ -4,14 +4,17 @@ import (
 	"net/http"
 	"strings"
 
-	"litepan/internal/apikey"
 	"litepan/internal/domain"
+	"litepan/internal/driver"
 )
 
 type openAccountDTO struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	DriverType string `json:"driver_type"`
+	ID              int64  `json:"id"`
+	Name            string `json:"name"`
+	DriverType      string `json:"driver_type"`
+	DriverCardName  string `json:"driver_card_name,omitempty"`
+	DriverCardColor string `json:"driver_card_color,omitempty"`
+	DriverCardLogo  string `json:"driver_card_logo,omitempty"`
 }
 
 func apiKeyAuthHeader(r *http.Request) string {
@@ -24,26 +27,6 @@ func apiKeyAuthHeader(r *http.Request) string {
 	return ""
 }
 
-func (h *Handler) requireReadonlyKey(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		key, err := apikey.ParseBearerHeader(apiKeyAuthHeader(r))
-		if err == nil {
-			err = h.apiKeys.ValidateReadonly(r.Context(), key)
-		} else {
-			err = domain.Errorf(domain.CodeAdminAuthRequired, "缺少或无效的 API Key")
-		}
-		if err != nil {
-			if ae, ok := domain.AsAppError(err); ok && ae.Code == domain.CodeAdminAuthRequired {
-				w.Header().Set("WWW-Authenticate", "Bearer")
-			}
-			writeErr(w, err)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 func (h *Handler) openAccounts(w http.ResponseWriter, r *http.Request) {
 	accounts, err := h.accountSvc.ListActive(r.Context())
 	if err != nil {
@@ -52,7 +35,13 @@ func (h *Handler) openAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]openAccountDTO, 0, len(accounts))
 	for _, a := range accounts {
-		out = append(out, openAccountDTO{ID: a.ID, Name: a.Name, DriverType: a.DriverType})
+		dto := openAccountDTO{ID: a.ID, Name: a.Name, DriverType: a.DriverType}
+		if info, ok := driver.Lookup(a.DriverType); ok {
+			dto.DriverCardName = info.DisplayName
+			dto.DriverCardColor = info.CardColor
+			dto.DriverCardLogo = info.CardLogo
+		}
+		out = append(out, dto)
 	}
 	writeOK(w, out)
 }

@@ -98,9 +98,36 @@ func TestOpenDriveReadAPI(t *testing.T) {
 	get := func(endpoint, key string) *httptest.ResponseRecorder {
 		return call(http.MethodGet, endpoint, "X-API-Key", key, "")
 	}
-	const accounts = "/api/open/accounts"
-	list := fmt.Sprintf("/api/open/files/list?account_id=%d", a.ID)
-	info := fmt.Sprintf("/api/open/files/info?account_id=%d", a.ID)
+	const accounts = "/api/open/v1/accounts"
+	list := fmt.Sprintf("/api/open/v1/files/list?account_id=%d", a.ID)
+	info := fmt.Sprintf("/api/open/v1/files/info?account_id=%d", a.ID)
+
+	t.Run("媒体文件名解析", func(t *testing.T) {
+		parseURL := func(query string) string { return "/api/open/v1/media/parse-name?" + query }
+		var parsed map[string]any
+		decodeOpenData(t, get(parseURL("name="+url.QueryEscape("三体.S01E01.2023.1080p.WEB-DL.H265.mkv")), readonly.Key), &parsed)
+		if parsed["title"] != "三体" || parsed["year"] != float64(2023) || parsed["season"] != float64(1) || parsed["episode"] != float64(1) || parsed["type"] != "episode" {
+			t.Fatalf("媒体文件名解析结果异常：%#v", parsed)
+		}
+		var dirParsed map[string]any
+		res := get(parseURL("kind=dir&name="+url.QueryEscape("三体 第二季")), readonly.Key)
+		decodeOpenData(t, res, &dirParsed)
+		if dirParsed["title"] == "" {
+			t.Fatalf("目录名解析结果为空：%#v", dirParsed)
+		}
+		for _, endpoint := range []string{
+			parseURL(""),
+			parseURL("name=x&kind=bad"),
+			parseURL("name=" + url.QueryEscape("a/b.mkv")),
+		} {
+			if res := get(endpoint, readonly.Key); res.Code != http.StatusBadRequest {
+				t.Fatalf("非法参数 %s 返回 %d：%s", endpoint, res.Code, res.Body.String())
+			}
+		}
+		if res := get(parseURL("name="+url.QueryEscape("三体.S01E01.2023.1080p.mkv")), ""); res.Code != http.StatusUnauthorized {
+			t.Fatalf("无密钥应返回 401，实际 %d", res.Code)
+		}
+	})
 
 	t.Run("密钥权限与有效期", func(t *testing.T) {
 		for _, tt := range []struct {
@@ -122,14 +149,15 @@ func TestOpenDriveReadAPI(t *testing.T) {
 				}
 			})
 		}
-		const webhook = "/api/open/automation/events"
-		for _, tt := range []struct {
-			key    string
-			status int
-		}{{readonly.Key, 403}, {task.Key, 200}} {
-			res := call(http.MethodPost, webhook, "Authorization", "Bearer "+tt.key, `{"event":"testing"}`)
-			if res.Code != tt.status {
-				t.Fatalf("Webhook 响应异常：%d %s", res.Code, res.Body.String())
+		for _, webhook := range []string{"/api/open/automation/events", "/api/open/v1/automation/events"} {
+			for _, tt := range []struct {
+				key    string
+				status int
+			}{{readonly.Key, 403}, {task.Key, 200}} {
+				res := call(http.MethodPost, webhook, "Authorization", "Bearer "+tt.key, `{"event":"testing"}`)
+				if res.Code != tt.status {
+					t.Fatalf("Webhook %s 响应异常：%d %s", webhook, res.Code, res.Body.String())
+				}
 			}
 		}
 		if res := call(http.MethodPost, accounts, "X-API-Key", readonly.Key, ""); res.Code != 405 {
@@ -141,8 +169,11 @@ func TestOpenDriveReadAPI(t *testing.T) {
 		res := call(http.MethodGet, accounts, "Authorization", "bEaReR "+readonly.Key, "")
 		var accountResult []map[string]any
 		decodeOpenData(t, res, &accountResult)
-		if len(accountResult) != 1 || len(accountResult[0]) != 3 || accountResult[0]["id"] != float64(a.ID) ||
-			accountResult[0]["name"] != a.Name || accountResult[0]["driver_type"] != a.DriverType {
+		if len(accountResult) != 1 || accountResult[0]["id"] != float64(a.ID) ||
+			accountResult[0]["name"] != a.Name || accountResult[0]["driver_type"] != a.DriverType ||
+			accountResult[0]["driver_card_name"] != "本机存储" ||
+			accountResult[0]["driver_card_color"] != "#64748b" ||
+			accountResult[0]["driver_card_logo"] != "/logos/local.png" {
 			t.Fatalf("账号响应异常：%#v", accountResult)
 		}
 		var dirs, children struct {
@@ -173,9 +204,9 @@ func TestOpenDriveReadAPI(t *testing.T) {
 			endpoint string
 			status   int
 		}{
-			{"/api/open/files/list", 400},
-			{"/api/open/files/list?account_id=-1", 400},
-			{"/api/open/files/list?account_id=999999", 404},
+			{"/api/open/v1/files/list", 400},
+			{"/api/open/v1/files/list?account_id=-1", 400},
+			{"/api/open/v1/files/list?account_id=999999", 404},
 			{info, 400},
 			{info + "&file_id=" + url.QueryEscape(filepath.Join(root, "不存在.mkv")), 404},
 		} {
@@ -183,6 +214,52 @@ func TestOpenDriveReadAPI(t *testing.T) {
 			if res.Code != tt.status || strings.Contains(res.Body.String(), root) {
 				t.Fatalf("响应异常：%d %s", res.Code, res.Body.String())
 			}
+		}
+	})
+
+	t.Run("旧版只读路径已移除", func(t *testing.T) {
+		for _, endpoint := range []string{
+			"/api/open/accounts",
+			fmt.Sprintf("/api/open/files/list?account_id=%d", a.ID),
+			fmt.Sprintf("/api/open/files/info?account_id=%d&file_id=%s", a.ID, url.QueryEscape(fileID)),
+		} {
+			res := get(endpoint, readonly.Key)
+			if res.Code != http.StatusNotFound {
+				t.Fatalf("旧路径 %s 返回 %d，期望 404", endpoint, res.Code)
+			}
+		}
+	})
+
+	t.Run("v1 能力信息与 scope", func(t *testing.T) {
+		var meta struct {
+			APIVersion    int      `json:"api_version"`
+			GrantedScopes []string `json:"granted_scopes"`
+			Client        struct {
+				Kind string `json:"kind"`
+			} `json:"client"`
+		}
+		decodeOpenData(t, get("/api/open/v1/meta", readonly.Key), &meta)
+		if meta.APIVersion != 1 || meta.Client.Kind != "api_key" {
+			t.Fatalf("v1 meta = %+v", meta)
+		}
+		granted := strings.Join(meta.GrantedScopes, ",")
+		if granted != "accounts.read,files.read" {
+			t.Fatalf("legacy readonly scopes = %q", granted)
+		}
+		if res := get("/api/open/v1/accounts", readonly.Key); res.Code != 200 {
+			t.Fatalf("v1 accounts = %d %s", res.Code, res.Body.String())
+		}
+		if res := get(list, readonly.Key); res.Code != 200 {
+			t.Fatalf("v1 files/list = %d %s", res.Code, res.Body.String())
+		}
+		if res := call(http.MethodGet, "/api/open/v1/meta", "", "", ""); res.Code != 401 {
+			t.Fatalf("v1 meta without key = %d", res.Code)
+		}
+		if res := get("/api/open/v1/meta", task.Key); res.Code != 403 {
+			t.Fatalf("v1 meta with task key = %d", res.Code)
+		}
+		if res := call(http.MethodPost, "/api/open/v1/playback/describe", "X-API-Key", readonly.Key, "{}"); res.Code != 403 {
+			t.Fatalf("v1 playback describe with readonly key = %d", res.Code)
 		}
 	})
 

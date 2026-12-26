@@ -228,35 +228,37 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	return s.repo.Delete(ctx, id)
 }
 
-func (s *Service) validateType(ctx context.Context, raw, keyType string) (*domain.ApiKey, error) {
+func shouldTouchLastUsed(lastUsed, now time.Time) bool {
+	return lastUsed.IsZero() || !lastUsed.UTC().Truncate(time.Minute).Equal(now.UTC().Truncate(time.Minute))
+}
+
+func (s *Service) validateType(ctx context.Context, raw, keyType string) error {
 	if s == nil || s.repo == nil {
-		return nil, domain.Errf(domain.CodeInternal)
-	}
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil, domain.Errorf(domain.CodeAdminAuthRequired, "缺少 API Key")
+		return domain.Errf(domain.CodeInternal)
 	}
 	row, err := s.repo.GetByHash(ctx, Hash(raw))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if row.Status != domain.ApiKeyStatusActive {
-		return nil, domain.Errorf(domain.CodePermissionDenied, "API Key 已禁用")
+		return domain.Errorf(domain.CodePermissionDenied, "API Key 已禁用")
 	}
 	now := time.Now().UTC()
 	if !row.ExpiresAt.IsZero() && !row.ExpiresAt.After(now) {
-		return nil, domain.Errorf(domain.CodePermissionDenied, "API Key 已过期")
+		return domain.Errorf(domain.CodePermissionDenied, "API Key 已过期")
 	}
 	if row.KeyType != keyType {
-		return nil, domain.Errorf(domain.CodePermissionDenied, "API Key 权限不足")
+		return domain.Errorf(domain.CodePermissionDenied, "API Key 权限不足")
 	}
-	_ = s.repo.TouchLastUsed(ctx, row.ID, now)
-	return row, nil
+	if shouldTouchLastUsed(row.LastUsedAt, now) {
+		_ = s.repo.TouchLastUsed(ctx, row.ID, now)
+	}
+	return nil
 }
 
-func (s *Service) ValidateTask(ctx context.Context, raw string) (*domain.ApiKey, error) {
+func (s *Service) ValidateTask(ctx context.Context, raw string) error {
 	if !strings.HasPrefix(strings.TrimSpace(raw), PrefixAPI) {
-		return nil, domain.Errorf(domain.CodePermissionDenied, "API Key 类型不支持")
+		return domain.Errorf(domain.CodePermissionDenied, "API Key 类型不支持")
 	}
 	return s.validateType(ctx, raw, domain.ApiKeyTypeTask)
 }
@@ -265,7 +267,7 @@ func (s *Service) ValidateReadonly(ctx context.Context, raw string) error {
 	if !strings.HasPrefix(strings.TrimSpace(raw), PrefixAPI) {
 		return domain.Errorf(domain.CodeAdminAuthRequired, "缺少或无效的 API Key")
 	}
-	_, err := s.validateType(ctx, raw, domain.ApiKeyTypeReadonly)
+	err := s.validateType(ctx, raw, domain.ApiKeyTypeReadonly)
 	if ae, ok := domain.AsAppError(err); ok && ae.Code == domain.CodeNotFound {
 		return domain.Errorf(domain.CodeAdminAuthRequired, "缺少或无效的 API Key")
 	}
@@ -273,8 +275,9 @@ func (s *Service) ValidateReadonly(ctx context.Context, raw string) error {
 }
 
 type RotateStrmResult struct {
-	StrmKey       StrmKeyView              `json:"strm_key"`
-	ReplaceResult *strm.ReplaceTokenResult `json:"replace_result,omitempty"`
+	StrmKey       StrmKeyView         `json:"strm_key"`
+	KeyRotated    bool                `json:"key_rotated"`
+	ReplaceResult *strm.RewriteResult `json:"replace_result,omitempty"`
 }
 
 func (s *Service) RotateStrmKey(ctx context.Context, applyToExisting bool) (RotateStrmResult, error) {
@@ -282,29 +285,19 @@ func (s *Service) RotateStrmKey(ctx context.Context, applyToExisting bool) (Rota
 	if s.settings == nil {
 		return out, domain.Errf(domain.CodeInternal)
 	}
-	oldToken, err := s.readOrCreateStrmToken(ctx)
-	if err != nil {
-		return out, err
-	}
 	newToken, err := NewRawKey(PrefixStrm)
 	if err != nil {
 		return out, domain.Wrap(domain.CodeInternal, err)
 	}
 	if err := s.settings.Update(ctx, map[string]string{settings.KeyStrmToken: newToken}); err != nil {
-		return out, err
+		return out, domain.Errorf(domain.CodeInternal, "无法保存新密钥，STRM Key 未更换").WithDetails(map[string]any{"key_rotated": false})
 	}
-	if applyToExisting && s.strmDir != "" {
-		rep, err := strm.ReplaceTokenInFiles(s.strmDir, oldToken, newToken, s.secret)
-		if err != nil {
-			return out, err
-		}
+	out.KeyRotated = true
+	out.StrmKey = buildStrmKeyView(newToken)
+	if applyToExisting {
+		rep := strm.ReplaceTokenInFiles(s.strmDir, newToken, s.secret, s.settings.IsRetiredStrmToken)
 		out.ReplaceResult = &rep
 	}
-	strmKey, err := s.buildStrmKeyView(newToken)
-	if err != nil {
-		return out, err
-	}
-	out.StrmKey = strmKey
 	return out, nil
 }
 
@@ -313,7 +306,7 @@ func (s *Service) ensureStrmKey(ctx context.Context) (StrmKeyView, error) {
 	if err != nil {
 		return StrmKeyView{}, err
 	}
-	return s.buildStrmKeyView(token)
+	return buildStrmKeyView(token), nil
 }
 
 func (s *Service) readOrCreateStrmToken(ctx context.Context) (string, error) {
@@ -337,7 +330,7 @@ func (s *Service) readOrCreateStrmToken(ctx context.Context) (string, error) {
 	return raw, nil
 }
 
-func (s *Service) buildStrmKeyView(token string) (StrmKeyView, error) {
+func buildStrmKeyView(token string) StrmKeyView {
 	return StrmKeyView{
 		Name:        "STRM 媒体访问",
 		Key:         token,
@@ -347,7 +340,7 @@ func (s *Service) buildStrmKeyView(token string) (StrmKeyView, error) {
 		System:      true,
 		Deletable:   false,
 		Disableable: false,
-	}, nil
+	}
 }
 
 func toKeyView(row *domain.ApiKey, raw string) KeyView {

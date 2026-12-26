@@ -59,9 +59,6 @@ func PrefixSuffix(raw string) (prefix, suffix string) {
 	if len(raw) <= 12 {
 		return raw, raw
 	}
-	if len(raw) <= 6 {
-		return raw, raw
-	}
 	return raw[:12], raw[len(raw)-6:]
 }
 
