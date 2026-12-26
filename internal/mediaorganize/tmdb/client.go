@@ -208,14 +208,12 @@ func (c *Client) LookupWithAppend(ctx context.Context, tmdbID string, mediaType 
 	if normalized == "" {
 		normalized = mediaTypeMovie
 	}
-	switch normalized {
-	case mediaTypeTV:
-		return c.lookupTV(ctx, id, appendTo)
-	case mediaTypeMovie:
-		return c.lookupMovie(ctx, id, appendTo)
-	default:
+	if normalized != mediaTypeTV && normalized != mediaTypeMovie {
 		return nil, fmt.Errorf("tmdb: unsupported media type %q", mediaType)
 	}
+	q := c.baseQuery()
+	setAppendToResponse(q, appendTo)
+	return c.getWithLimit(ctx, fmt.Sprintf("%s/%s/%d", c.apiBaseURL(), normalized, id), q, appendResponseLimit(appendTo))
 }
 
 func (c *Client) FetchTVSeasons(ctx context.Context, tmdbID string) ([]json.RawMessage, error) {
@@ -284,18 +282,6 @@ func (c *Client) searchTV(ctx context.Context, query string, year *int) ([]json.
 		q.Set("first_air_date_year", strconv.Itoa(*year))
 	}
 	return c.search(ctx, c.apiBaseURL()+"/search/tv", q)
-}
-
-func (c *Client) lookupMovie(ctx context.Context, id int, appendTo []string) (json.RawMessage, error) {
-	q := c.baseQuery()
-	setAppendToResponse(q, appendTo)
-	return c.getWithLimit(ctx, fmt.Sprintf("%s/movie/%d", c.apiBaseURL(), id), q, appendResponseLimit(appendTo))
-}
-
-func (c *Client) lookupTV(ctx context.Context, id int, appendTo []string) (json.RawMessage, error) {
-	q := c.baseQuery()
-	setAppendToResponse(q, appendTo)
-	return c.getWithLimit(ctx, fmt.Sprintf("%s/tv/%d", c.apiBaseURL(), id), q, appendResponseLimit(appendTo))
 }
 
 // baseQuery 返回 TMDB 请求共用的 api_key 与语言参数。

@@ -70,9 +70,9 @@ func parsedFromMap(m map[string]any) ParsedMedia {
 		Edition:       strVal(m["edition"]),
 		Type:          strVal(m["type"]),
 	}
-	out.Year = asFirstInt(m["year"])
-	out.Season = asFirstInt(m["season"])
-	out.Episode = asFirstInt(m["episode"])
+	out.Year = AsFirstInt(m["year"])
+	out.Season = AsFirstInt(m["season"])
+	out.Episode = AsFirstInt(m["episode"])
 	return out
 }
 

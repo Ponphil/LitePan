@@ -25,8 +25,9 @@ type metadataFileService interface {
 }
 
 type metadataDirectory struct {
-	parentID string
-	relDirs  []string
+	ambiguous bool
+	parentID  string
+	relDirs   []string
 }
 
 type localMetadataItem struct {
@@ -96,9 +97,12 @@ func recordMetadataDirectory(dirs map[string]metadataDirectory, parentID string,
 		return
 	}
 	key := dirKey(relDirs)
+	// 不同远端路径（如“电影”和“电影 ”）可能落到同一本地目录，不能猜测回传位置。
+	prev, exists := dirs[key]
 	dirs[key] = metadataDirectory{
-		parentID: strings.TrimSpace(parentID),
-		relDirs:  append([]string{}, relDirs...),
+		ambiguous: prev.ambiguous || (exists && prev.parentID != parentID),
+		parentID:  parentID,
+		relDirs:   append([]string{}, relDirs...),
 	}
 }
 
@@ -269,6 +273,10 @@ func buildMetadataSyncPlan(ctx context.Context, req metadataSyncRequest) (metada
 			case MetadataSyncCloudPrimary:
 				plan.deletes = append(plan.deletes, item)
 			case MetadataSyncBidirectional:
+				if dir.ambiguous {
+					recordMetadataFailure(req.Failures, relPath, "多个远端目录对应同一本地目录，已跳过元数据回传")
+					continue
+				}
 				if !metadataBelongsToStaleSTRM(item.fileName, owners) {
 					plan.uploads = append(plan.uploads, item)
 				} else if metadataSubdir {

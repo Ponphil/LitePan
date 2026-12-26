@@ -151,8 +151,8 @@ func TestStrmInitialScanWaitsForFullSuccess(t *testing.T) {
 		return current
 	}
 	scan(domain.StrmRunModeBranch, nil, "ok", false)
-	if drive.listCalls["lib"] != 0 {
-		t.Fatal("显式分支扫描擅自读取了任务根目录")
+	if drive.listCalls["lib"] != 1 {
+		t.Fatalf("显式分支扫描应只读一次任务根目录用于校验分支身份，实际 %d", drive.listCalls["lib"])
 	}
 	scan(domain.StrmRunModeAuto, context.Canceled, "stopped", false)
 	scan(domain.StrmRunModeAuto, errors.New("模拟远端读取失败"), "failed", false)
@@ -176,8 +176,54 @@ func TestStrmInitialScanWaitsForFullSuccess(t *testing.T) {
 	rootCalls := drive.listCalls["lib"]
 	drive.items["branch"] = append(drive.items["branch"], domain.FileItem{ID: "next", Name: "后续.mkv", Size: 100 << 20})
 	_, runs := runHistoryTestScan(t, svc, task.ID, domain.StrmRunModeAuto, domain.StrmRunScheduled)
-	if len(runs) != 1 || runs[0].Mode != domain.StrmRunModeBranch || drive.listCalls["lib"] != rootCalls {
+	if len(runs) != 1 || runs[0].Mode != domain.StrmRunModeBranch || drive.listCalls["lib"] != rootCalls+1 {
 		t.Fatalf("首扫后未正常切回分支账单：%+v，调用 %+v", runs, drive.listCalls)
+	}
+}
+
+func TestEmptyBranchesNeverFallBackToFullScan(t *testing.T) {
+	ctx := t.Context()
+	svc, db := testService(t)
+	svc.runs, svc.branches, svc.strmDir = db.StrmRuns, db.StrmBranches, t.TempDir()
+	drv := &metadataTestDriver{listCalls: make(map[string]int)}
+	svc.files = file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
+	taskID := mustBranchTestTask(t, db)
+	task, err := svc.GetTask(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.Recursive, task.BranchCheckEnabled = true, true
+	task.OutputFolder, task.Extensions = "任务", "mkv"
+	task.ScanMode = domain.StrmScanModeIncrementalUpdate
+	if err := db.StrmTasks.Update(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	drv.items = map[string][]domain.FileItem{"library": {{ID: "a", Name: "影片.mkv", Size: 100 << 20}}}
+	task, _ = runHistoryTestScan(t, svc, taskID, domain.StrmRunModeFull, domain.StrmRunManual)
+	if !task.InitialScanDone || drv.listCalls["library"] != 1 {
+		t.Fatalf("显式全量扫描失败：%+v", task)
+	}
+	clear(drv.listCalls)
+	clear(drv.items)
+	if _, err := db.StrmBranches.Create(ctx, &domain.StrmBranch{
+		TaskID: taskID, AccountID: task.AccountID, ParentID: "show", Path: "/云影音/旧剧", RelativePath: "旧剧",
+		BranchType: domain.StrmBranchTypeTemporary, Recursive: true, ExpiresAt: time.Now().Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range []pendingScan{
+		{mode: domain.StrmRunModeAuto, source: domain.StrmRunScheduled},
+		{mode: domain.StrmRunModeBranch, source: domain.StrmRunAutomation},
+	} {
+		current, runs := runHistoryTestScan(t, svc, taskID, request.mode, request.source)
+		if len(drv.listCalls) != 0 || current.LastScanStatus != "failed" || len(runs) == 0 ||
+			runs[0].Source != request.source || runs[0].Mode != domain.StrmRunModeBranch ||
+			runs[0].Status != "failed" || !strings.Contains(runs[0].Reason, "没有可用分支") {
+			t.Fatalf("空分支执行 %s，目录读取=%v，账单=%+v", request.mode, drv.listCalls, runs)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(svc.strmDir, "任务", "影片.strm")); err != nil {
+		t.Fatalf("空分支不应清理本地文件：%v", err)
 	}
 }
 
@@ -215,7 +261,8 @@ func TestStrmInitialScanRejectsIncomplete115Inventory(t *testing.T) {
 func runHistoryTestScan(t *testing.T, svc *Service, taskID int64, mode string, source domain.StrmRunSource) (*domain.StrmTask, []domain.StrmRun) {
 	t.Helper()
 	ctx := t.Context()
-	if _, err := svc.RunTaskNow(ctx, taskID, mode, source); err != nil {
+	_, before, err := svc.RunTaskNowWithVersion(ctx, taskID, mode, source)
+	if err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -224,6 +271,9 @@ func runHistoryTestScan(t *testing.T, svc *Service, taskID int64, mode string, s
 			t.Fatal("等待 STRM 执行结束超时")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+	if completed, active, _, _ := svc.TaskRunOutcome(taskID); completed != before+1 || active {
+		t.Fatalf("扫描结束后完成次数应从 %d 加一，实际为 %d，活动状态 %v", before, completed, active)
 	}
 	task, err := svc.GetTask(ctx, taskID)
 	if err != nil {
@@ -260,9 +310,10 @@ func TestStrmRunAuditKeepsActualChangesAfterStop(t *testing.T) {
 	if removed != 1 || !errors.Is(err, context.Canceled) {
 		t.Fatalf("停止后的结果 = %d，%v", removed, err)
 	}
-	audit.finish(ScanResult{RemovedCount: removed, Failures: []ScanFailure{{
+	result := ScanResult{RemovedCount: removed, Failures: []ScanFailure{{
 		Kind: ScanFailureMetadata, Path: "测试.nfo", Reason: `下载 https://example.test/video?token=secret 失败`,
-	}}}, err)
+	}}}
+	audit.finish(scanPatchAfterRun(err, result), result.Failures)
 	runs, err := svc.ListRunHistory(t.Context(), task.ID)
 	if err != nil || len(runs) != 1 || runs[0].Status != "stopped" {
 		t.Fatalf("停止账单 = %+v，%v", runs, err)
@@ -287,7 +338,7 @@ func TestStrmRunRetentionPaginationAndRecovery(t *testing.T) {
 		if i == 0 {
 			oldest = audit.run.ID
 		}
-		audit.finish(ScanResult{Protected: true, ProtectReason: "上游清单不完整"}, nil)
+		audit.finish(scanPatchAfterRun(nil, ScanResult{Protected: true, ProtectReason: "上游清单不完整"}), nil)
 	}
 	runs, err := svc.ListRunHistory(ctx, task.ID)
 	if err != nil || len(runs) != 10 || runs[9].ID == oldest {

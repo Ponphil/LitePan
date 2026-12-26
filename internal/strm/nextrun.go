@@ -17,7 +17,7 @@ func (s *Service) NextRunAt(task *domain.StrmTask, now time.Time) (time.Time, bo
 		return time.Time{}, false
 	}
 
-	interval := s.effectiveScanIntervalMinutes(task)
+	interval := s.effectiveScanIntervalMinutes()
 
 	due := now
 	if !task.LastScan.IsZero() {

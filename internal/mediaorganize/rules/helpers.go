@@ -71,15 +71,9 @@ func AsFirstInt(value any) *int {
 	}
 }
 
-func asFirstInt(value any) *int {
-	return AsFirstInt(value)
-}
-
 func FileExtension(name string) string {
-	if name == "" || !strings.Contains(name, ".") {
-		return ""
-	}
-	return strings.ToLower(name[strings.LastIndex(name, ".")+1:])
+	_, ext := splitStemExt(name)
+	return strings.ToLower(ext)
 }
 
 func ParseExtensionSet(text string) map[string]struct{} {

@@ -82,10 +82,7 @@ func (h *Handler) strmPathPlay(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// logSTRMPlayEntry 在 debug 级别记录 STRM 播放入口请求。
-// 这是「客户端回来取流」的必经入口，且日志打在 token/签名校验之前，
-// 因此能把「压根没来取」和「来了但被鉴权挡掉」分开——排查直读类播放问题时这是关键分界。
-// 只记 token/签名的有无，不记它们的值（凭据不能进日志）。
+// logSTRMPlayEntry 在鉴权前记录取流请求，只记录凭据是否存在。
 func (h *Handler) logSTRMPlayEntry(r *http.Request, route string) {
 	if h.log == nil {
 		return

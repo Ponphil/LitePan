@@ -50,9 +50,13 @@ func TestPauseRunningTaskPersistsBeforeCancel(t *testing.T) {
 				t.Fatal("未取消执行")
 			}
 			// 模拟取消后的收尾，不能把暂停状态覆盖回正常。
-			if err := s.finalizeScanPersist(id, scanPatchAfterRun(context.Canceled, ScanResult{})); err != nil {
+			if _, err := s.finalizeScanPersist(id, scanPatchAfterRun(context.Canceled, ScanResult{})); err != nil {
 				t.Fatal(err)
 			}
+			// 模拟扫描协程真正退出时的 defer 清理；取消信号本身不应提前释放账号锁。
+			s.mu.Lock()
+			s.clearTaskRunState(id, aid)
+			s.mu.Unlock()
 			st, err := db.StrmTasks.Get(ctx, id)
 			if err != nil {
 				t.Fatal(err)
@@ -266,7 +270,7 @@ func TestQueuedTasksUsesGlobalIntervalForLegacyTasks(t *testing.T) {
 	}
 }
 
-func TestQueuedTasksFallsBackToLegacyTaskIntervalWhenGlobalMissing(t *testing.T) {
+func TestQueuedTasksWithoutSettingsUsesDefaultIntervalNotLegacyTaskValue(t *testing.T) {
 	svc, _ := testService(t)
 	svc.settings = nil
 	task := &domain.StrmTask{
@@ -276,8 +280,8 @@ func TestQueuedTasksFallsBackToLegacyTaskIntervalWhenGlobalMissing(t *testing.T)
 		ScanInterval: 10,
 		LastScan:     time.Now().Add(-20 * time.Minute),
 	}
-	if len(svc.queuedTasks([]*domain.StrmTask{task}, time.Now())) != 1 {
-		t.Fatal("全局配置缺失时应回退历史任务级间隔，避免升级后停调度")
+	if len(svc.queuedTasks([]*domain.StrmTask{task}, time.Now())) != 0 {
+		t.Fatal("全局设置缺失时也应使用默认 360 分钟，不应使用旧任务级间隔")
 	}
 }
 
@@ -365,12 +369,12 @@ func TestNextRunAt(t *testing.T) {
 		}
 	})
 
-	t.Run("任务级间隔回退", func(t *testing.T) {
+	t.Run("无全局设置时用默认间隔，不用旧任务级值", func(t *testing.T) {
 		task := base()
 		task.ScanInterval = 60
 		task.LastScan = time.Date(2026, 9, 11, 11, 30, 0, 0, loc)
 		next, _ := svc.NextRunAt(task, now)
-		want := time.Date(2026, 9, 11, 12, 30, 0, 0, loc)
+		want := time.Date(2026, 9, 11, 17, 30, 0, 0, loc)
 		if !next.Equal(want) {
 			t.Fatalf("期望 %v，实际 %v", want, next)
 		}

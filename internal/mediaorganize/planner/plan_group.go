@@ -49,6 +49,7 @@ func (p *Planner) planGroupWithMatch(
 			return err
 		}
 	}
+	p.planTVRootMetaFollower(key, group)
 	return nil
 }
 
@@ -518,7 +519,7 @@ func (p *Planner) resolveGroupFileTarget(
 func (p *Planner) recordNeedsMatch(key groupKey, items []batchEntry, reason string, extra map[string]any) {
 	sourceIDs := make([]string, 0, len(items))
 	for _, item := range items {
-		if sourceID := strings.TrimSpace(item.item.ID); sourceID != "" {
+		if sourceID := item.item.ID; sourceID != "" {
 			sourceIDs = append(sourceIDs, sourceID)
 		}
 	}
@@ -731,6 +732,30 @@ func (p *Planner) planMetaFollowers(entry batchEntry, newBase, dependActionID st
 		"episode_token": rules.ExtractEpisodeToken(entry.item.Name, entry.fileParsed),
 		"new_base":      newBase,
 		"depend_on":     dependActionID,
+		"meta_exts":     metaExts,
+		"action_type":   p.actionType,
+	})
+	p.diagnostics["meta_followers"] = followers
+}
+
+func (p *Planner) planTVRootMetaFollower(key groupKey, group plannedGroup) {
+	if p.actionType != "move" || !group.isTV || key.dirID == "" || group.targetWorkRef == "" || len(p.metaExts) == 0 {
+		return
+	}
+	targetActionID, ok := strings.CutPrefix(group.targetWorkRef, "ref:")
+	if !ok || targetActionID == "" {
+		return
+	}
+	metaExts := make([]string, 0, len(p.metaExts))
+	for ext := range p.metaExts {
+		metaExts = append(metaExts, ext)
+	}
+	followers, _ := p.diagnostics["meta_followers"].([]map[string]any)
+	followers = append(followers, map[string]any{
+		"scope":         "tv_root",
+		"group_uid":     group.uid,
+		"source_dir_id": key.dirID,
+		"depend_on":     targetActionID,
 		"meta_exts":     metaExts,
 		"action_type":   p.actionType,
 	})

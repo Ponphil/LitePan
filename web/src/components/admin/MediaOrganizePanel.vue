@@ -48,12 +48,11 @@ import AppButton from "@/components/base/AppButton.vue";
 import AppInput from "@/components/base/AppInput.vue";
 import AppModal from "@/components/base/AppModal.vue";
 import TaskTileDialog from "@/components/admin/TaskTileDialog.vue";
-import TaskAccountLogo from "@/components/admin/TaskAccountLogo.vue";
+import TaskSourceTile from "@/components/admin/TaskSourceTile.vue";
 import SettingsHelpTooltip from "@/components/admin/SettingsHelpTooltip.vue";
 import BusySpinner from "@/components/base/BusySpinner.vue";
 import AppSelect from "@/components/base/AppSelect.vue";
 import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
-import { useAccountPathLabel } from "@/composables/useAccountPathLabel";
 import { useAdminPageLoading } from "@/composables/useAdminLoadingBar";
 import { useConditionalPolling } from "@/composables/useConditionalPolling";
 import { findDustTarget, useDustRemoval } from "@/composables/useDustRemoval";
@@ -345,9 +344,6 @@ async function applyMatchBinding() {
 }
 
 const activeAccounts = computed(() => accounts.value.filter((a) => a.is_active));
-const selectedSourceAccount = computed(
-  () => accounts.value.find((account) => account.id === form.account_id) ?? null,
-);
 
 const runningCount = computed(() => tasks.value.filter((t) => isTaskActive(t)).length);
 const errorTaskCount = computed(
@@ -422,12 +418,6 @@ watch(
 function accountName(id: number): string {
   return accounts.value.find((a) => a.id === id)?.name ?? `#${id}`;
 }
-
-const { display: sourceDirDisplay, title: sourceDirTitle } = useAccountPathLabel({
-  accountId: computed(() => form.account_id),
-  path: computed(() => form.target_directory),
-  accounts,
-});
 
 const rootDirDisplay = computed(() => (form.target_root || "").trim());
 
@@ -1039,10 +1029,7 @@ watch(logs, async () => {
 });
 
 onMounted(async () => {
-  await Promise.all([
-    accountsStore.loadAccounts(),
-    props.quickSource ? undefined : loadTasks(),
-  ]);
+  if (!props.quickSource) await Promise.all([accountsStore.loadAccounts(), loadTasks()]);
 });
 
 let activatedOnce = false;
@@ -1226,34 +1213,14 @@ defineExpose({
       @close="closeConfigDialog"
     >
       <div class="task-tile-form">
-        <div class="task-tile task-tile--source" @click="!quickSource && (sourcePickerOpen = true)">
-          <span class="task-tile__icon" aria-hidden="true">
-            <TaskAccountLogo v-if="selectedSourceAccount" :account="selectedSourceAccount" />
-            <svg v-else viewBox="0 0 16 16">
-              <path d="M1.8 4.2h4l1.3 1.5h7.1v6.5c0 .6-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.5-1.1-1.1V4.2Z" />
-              <path d="M1.8 4.2V3.1c0-.6.5-1.1 1.1-1.1h3.3l1.3 1.5h5.2c.6 0 1.1.5 1.1 1.1v1.1" />
-            </svg>
-          </span>
-          <span class="task-tile__main">
-            <span class="task-tile__label">整理目录</span>
-            <button
-              type="button"
-              class="task-tile__source"
-              :title="sourceDirTitle || '选择整理目录'"
-              @click.stop="!quickSource && (sourcePickerOpen = true)"
-            >
-              {{ sourceDirDisplay || "选择整理目录" }}
-            </button>
-          </span>
-          <button
-            v-if="!quickSource"
-            type="button"
-            class="task-tile__change"
-            @click="sourcePickerOpen = true"
-          >
-            更改
-          </button>
-        </div>
+        <TaskSourceTile
+          :account-id="form.account_id"
+          :path="form.target_directory"
+          label="整理目录"
+          placeholder="选择整理目录"
+          :readonly="!!quickSource"
+          @pick="sourcePickerOpen = true"
+        />
 
         <label v-if="!quickSource" class="task-tile">
           <span class="task-tile__label">任务名称</span>

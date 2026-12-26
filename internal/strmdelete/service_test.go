@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -270,6 +272,7 @@ type deleteTestFiles struct {
 	calls      map[string]int
 	deleted    [][]string
 	beforeList func(string) error
+	onDelete   func(string, bool) error
 }
 
 func (f *deleteTestFiles) List(ctx context.Context, _ int64, parent string, refresh bool) ([]domain.FileItem, error) {
@@ -288,12 +291,76 @@ func (f *deleteTestFiles) List(ctx context.Context, _ int64, parent string, refr
 	return f.tree[parent], nil
 }
 
-func (f *deleteTestFiles) DeleteFiles(ctx context.Context, _ int64, ids []string, _ string) error {
+func (f *deleteTestFiles) DeleteFiles(ctx context.Context, _ int64, ids []string, parent string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	f.deleted = append(f.deleted, append([]string{}, ids...))
+	if f.onDelete != nil {
+		return f.onDelete(parent, false)
+	}
 	return nil
+}
+
+func (f *deleteTestFiles) RetryTrashFiles(_ context.Context, _ int64, ids []string, parent string) error {
+	f.deleted = append(f.deleted, append([]string{}, ids...))
+	return f.onDelete(parent, true)
+}
+
+func TestBusyDeleteGroup(t *testing.T) {
+	busy := domain.Errf(domain.CodeTrashBusy)
+	for _, tc := range []struct {
+		name               string
+		results            []error
+		change, cancel     bool
+		wantCalls, wantErr string
+		wait               time.Duration
+	}{
+		{"只重试当前组", []error{busy, nil}, false, false, "a b b* c", "", time.Second},
+		{"忙到上限", []error{busy, busy, busy, busy}, false, false, "a b b* b* b*", "已重试 3 次", 7 * time.Second},
+		{"重试后不存在", []error{busy, domain.Errf(domain.CodeNotFound)}, false, false, "a b b*", "后续 1 组未发送", time.Second},
+		{"普通错误即停", []error{errors.New("忙，请稍后重试")}, false, false, "a b", "已重试 0 次", 0},
+		{"等待后复核失败", []error{busy}, true, false, "a b", "本地路径已恢复", time.Second},
+		{"等待时取消", []error{busy}, false, true, "a b", "context canceled", 500 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, files, task := newDeleteTestService(t, 10, StrategyBlock)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var calls []string
+				var n int
+				files.onDelete = func(parent string, retry bool) error {
+					call := parent
+					if retry {
+						call += "*"
+					}
+					calls = append(calls, call)
+					if parent != "b" {
+						return nil
+					}
+					if tc.cancel {
+						time.AfterFunc(500*time.Millisecond, cancel)
+					}
+					n++
+					return tc.results[n-1]
+				}
+				start := time.Now()
+				err := s.deleteTargets(ctx, task, []deleteTarget{{ParentID: "a", RemoteID: "1"}, {ParentID: "b", RemoteID: "2"}, {ParentID: "c", RemoteID: "3"}}, func() error {
+					if tc.change && n > 0 {
+						return errors.New("本地路径已恢复")
+					}
+					return ctx.Err()
+				})
+				if got := strings.Join(calls, " "); got != tc.wantCalls || time.Since(start) != tc.wait {
+					t.Fatalf("调用=%s 等待=%s", got, time.Since(start))
+				}
+				if (err == nil) != (tc.wantErr == "") || err != nil && !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("返回错误=%v，期望 %q", err, tc.wantErr)
+				}
+			})
+		})
+	}
 }
 
 func newDeleteTestService(t *testing.T, threshold int, strategy string) (*Service, *deleteTestFiles, *domain.StrmTask) {
@@ -644,5 +711,73 @@ func TestSubtreeRegistrationFailurePausesEntireWatcher(t *testing.T) {
 	}
 	if !s.paused || len(s.batches) != 0 || len(s.watched) != 0 {
 		t.Fatal("子目录无法监听时仍执行删除")
+	}
+}
+
+func TestStatusPrunesConfigForDeletedTasks(t *testing.T) {
+	var saved string
+	configs := &watchTestConfigRepo{set: func(_ context.Context, key, value string) error {
+		if key == configKey {
+			saved = value
+		}
+		return nil
+	}}
+	tasks := &watchTestTaskRepo{items: []*domain.StrmTask{{ID: 28, Name: "仍存在"}}}
+	service := New(Options{Tasks: tasks, Configs: configs})
+	service.config = Config{Enabled: true, Items: []TaskConfig{
+		{TaskID: 27, Threshold: 100, Strategy: StrategyConfirm},
+		{TaskID: 28, Threshold: 100, Strategy: StrategyConfirm},
+	}}
+	service.batches[27] = &candidateBatch{}
+	service.batches[28] = &candidateBatch{}
+
+	status, err := service.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Config.Items) != 1 || status.Config.Items[0].TaskID != 28 || !status.Config.Enabled {
+		t.Fatalf("应只保留仍存在的任务配置：%+v", status.Config)
+	}
+	if _, ok := service.batches[27]; ok {
+		t.Fatal("失效任务的删除批次应被移除")
+	}
+	if _, ok := service.batches[28]; !ok {
+		t.Fatal("仍存在任务的删除批次不应被移除")
+	}
+	if !strings.Contains(saved, `"task_id":28`) || strings.Contains(saved, `"task_id":27`) {
+		t.Fatalf("清理后的配置应写回存储：%s", saved)
+	}
+}
+
+func TestStatusDisablesConfigWithOnlyDeletedTasks(t *testing.T) {
+	service := New(Options{Tasks: &watchTestTaskRepo{}, Configs: &watchTestConfigRepo{}})
+	service.config = Config{Enabled: true, Items: []TaskConfig{{TaskID: 27, Threshold: 100, Strategy: StrategyConfirm}}}
+	status, err := service.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Config.Enabled || len(status.Config.Items) != 0 {
+		t.Fatalf("只剩失效任务时应清空并停用配置：%+v", status.Config)
+	}
+}
+
+func TestStatusDoesNotPruneMemoryWhenConfigSaveFails(t *testing.T) {
+	configs := &watchTestConfigRepo{set: func(context.Context, string, string) error { return errors.New("disk full") }}
+	tasks := &watchTestTaskRepo{items: []*domain.StrmTask{{ID: 28, Name: "仍存在"}}}
+	service := New(Options{Tasks: tasks, Configs: configs})
+	service.config = Config{Enabled: true, Items: []TaskConfig{
+		{TaskID: 27, Threshold: 100, Strategy: StrategyConfirm},
+		{TaskID: 28, Threshold: 100, Strategy: StrategyConfirm},
+	}}
+	service.batches[27] = &candidateBatch{}
+	status, err := service.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Config.Items) != 2 || len(service.config.Items) != 2 {
+		t.Fatalf("保存失败时不应提交剪枝后的内存配置：status=%+v config=%+v", status.Config, service.config)
+	}
+	if _, ok := service.batches[27]; !ok {
+		t.Fatal("保存失败时不应提前移除删除批次")
 	}
 }

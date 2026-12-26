@@ -2,8 +2,6 @@ package aiorganize
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net/url"
 	"strings"
@@ -113,31 +111,10 @@ func (s *Service) Replace(ctx context.Context, enabled bool, inputs []UpdateRequ
 	if err := s.settings.Update(ctx, map[string]string{
 		settings.KeyAIOrganizeEnabled:   boolString(enabled),
 		settings.KeyAIOrganizeInstances: string(raw),
-		// 多配置一旦保存即以 instances 为唯一数据源；清掉旧单配置密钥，避免空列表时旧配置复活。
-		settings.KeyAIOrganizeAPIKey: "",
 	}); err != nil {
 		return State{}, err
 	}
 	return s.State(), nil
-}
-
-// Update 兼容旧单条接口：按 ID 更新或追加。
-func (s *Service) Update(ctx context.Context, in UpdateRequest) (State, error) {
-	stored := s.State()
-	items := make([]UpdateRequest, 0, len(stored.Items)+1)
-	replaced := false
-	for _, inst := range stored.Items {
-		req := UpdateRequest(inst)
-		if in.ID != "" && inst.ID == in.ID {
-			req = in
-			replaced = true
-		}
-		items = append(items, req)
-	}
-	if !replaced {
-		items = append(items, in)
-	}
-	return s.Replace(ctx, stored.Enabled, items)
 }
 
 // runtimeConfig 返回默认激活的运行时配置（无配置时为空）。
@@ -181,34 +158,20 @@ func (s *Service) storedConfigForTest(id string) (Config, bool) {
 	return Config{}, false
 }
 
-// instancesFromSettings 读取配置列表；空列表时从旧散键构建单条（老库迁移兜底）。
 // 返回前保证恰好一个默认项（脏数据多条默认时收敛为最后一条）。
 func (s *Service) instancesFromSettings() []Instance {
 	if s == nil || s.settings == nil {
 		return nil
 	}
 	raw := strings.TrimSpace(s.settings.String(settings.KeyAIOrganizeInstances))
-	if raw != "" && raw != "[]" {
-		var instances []Instance
-		if err := json.Unmarshal([]byte(raw), &instances); err == nil {
-			return normalizeDefault(instances)
-		}
-	}
-	baseURL := strings.TrimSpace(s.settings.String(settings.KeyAIOrganizeBaseURL))
-	apiKey := strings.TrimSpace(s.settings.String(settings.KeyAIOrganizeAPIKey))
-	model := strings.TrimSpace(s.settings.String(settings.KeyAIOrganizeModel))
-	// 旧单配置只有在确实保存过密钥时才迁移；默认 URL/模型不能凭空构造一条配置。
-	if apiKey == "" {
+	if raw == "" || raw == "[]" {
 		return nil
 	}
-	return []Instance{{
-		ID:      s.legacyInstanceID(),
-		Name:    "默认",
-		BaseURL: baseURL,
-		APIKey:  apiKey,
-		Model:   model,
-		Default: true,
-	}}
+	var instances []Instance
+	if err := json.Unmarshal([]byte(raw), &instances); err != nil {
+		return nil
+	}
+	return normalizeDefault(instances)
 }
 
 // normalizeDefault 保证恰好一个默认项：无默认时取第一条；多条默认时保留最后一条。
@@ -230,17 +193,6 @@ func normalizeDefault(instances []Instance) []Instance {
 		instances[i].Default = i == defaultIdx
 	}
 	return instances
-}
-
-// legacyInstanceID 由旧散键派生稳定 ID，避免迁移条目每次读取生成不同 ID。
-func (s *Service) legacyInstanceID() string {
-	base := strings.Join([]string{
-		s.settings.String(settings.KeyAIOrganizeBaseURL),
-		s.settings.String(settings.KeyAIOrganizeAPIKey),
-		s.settings.String(settings.KeyAIOrganizeModel),
-	}, "|")
-	sum := sha256.Sum256([]byte("ai-organize-legacy|" + base))
-	return hex.EncodeToString(sum[:16])
 }
 
 func (s *Service) instanceFromUpdate(in UpdateRequest, storedByID map[string]Instance) (Instance, error) {

@@ -111,10 +111,10 @@ func buildItemFromInspection(taskID int64, root string, g workGroup, inspected w
 	epLocal, epScraped := 0, 0
 	epTMDB := 0
 	if hasPending {
-		epLocal = pending.EpLocal
 		epTMDB = pending.EpTMDB
-	} else if mediaType == MediaTypeTV && g.flatFile == "" {
-		// 尚无 pending（未刮/已完结）：集数仅作缺失态参考，完结前端不展示分数
+	}
+	if mediaType == MediaTypeTV && g.flatFile == "" {
+		// 上次刮削后可能调整过范围，本地集数以当前扫描结果为准。
 		epLocal, epScraped = countTVEpisodeProgress(g)
 	}
 
@@ -251,9 +251,9 @@ func listLocalRegularSeasonNumbers(g workGroup) []int {
 		return nil
 	}
 	seen := map[int]struct{}{}
-	for _, n := range listLocalSeasonNumbers(g.absDir) {
-		if n > 0 {
-			seen[n] = struct{}{}
+	for _, dir := range g.seasonDirs() {
+		if dir.number > 0 {
+			seen[dir.number] = struct{}{}
 		}
 	}
 	for _, e := range g.entries {

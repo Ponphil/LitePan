@@ -1,6 +1,7 @@
 package strm
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -119,11 +120,15 @@ func DeleteTaskOutput(strmDir, outputFolder string) error {
 }
 
 // removeStrmScrapeIndex 删除 STRM 刮削海报墙索引，路径与 strmscrape.TaskIndexPath 一致。
-func removeStrmScrapeIndex(dataDir string, taskID int64) {
+func removeStrmScrapeIndex(dataDir string, taskID int64) error {
 	base := filepath.Join(strings.TrimSpace(dataDir), "strmscrape", strconv.FormatInt(taskID, 10)+".sqlite")
+	var errs []error
 	for _, p := range []string{base, base + "-wal", base + "-shm"} {
-		_ = os.Remove(p)
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, err)
+		}
 	}
+	return errors.Join(errs...)
 }
 
 func WriteStrmFile(rootDir, relPath, content string) error {

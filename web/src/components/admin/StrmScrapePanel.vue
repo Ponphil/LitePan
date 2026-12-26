@@ -120,9 +120,6 @@ let featuredRequest = 0;
 const detailItem = ref<StrmScrapeItem | null>(null);
 const detail = ref<StrmScrapeWorkDetail | null>(null);
 const detailOpen = ref(false);
-const detailPushedEntry = ref(false);
-const restoreFocusOnRouteClose = ref(false);
-let pendingWorkId = "";
 watch(detailOpen, (open) => emit("detail-change", open));
 const detailView = ref<InstanceType<typeof StrmScrapeWorkDetailView> | null>(null);
 const detailLoading = ref(false);
@@ -199,10 +196,6 @@ const matchTypeOptions = [
   { value: "tv", label: "剧集" },
 ];
 
-const sortMenuOpen = ref(false);
-const namingTipOpen = ref(false);
-const mobileFilterOpen = ref(false);
-const mobileMoreOpen = ref(false);
 const mobileNamingTipOpen = ref(false);
 const searchOpen = ref(false);
 const searchInputEl = ref<HTMLInputElement | null>(null);
@@ -238,7 +231,6 @@ const hasActiveFilters = computed(
 function applySort(key: SortKey) {
   sortKey.value = key;
   saveSortKey(key);
-  sortMenuOpen.value = false;
 }
 
 async function toggleSearch() {
@@ -292,7 +284,7 @@ function selectStatus(value: string | number | boolean) {
   filter.value = String(value) as FilterKey;
 }
 
-async function loadFeatured(taskId: number, preferLatest = false) {
+async function loadFeatured(taskId: number) {
   const seq = ++featuredRequest;
   featuredLoading.value = true;
   if (stats.value.ok === 0) {
@@ -305,12 +297,8 @@ async function loadFeatured(taskId: number, preferLatest = false) {
   try {
     const result = await fetchStrmScrapeFeatured(taskId);
     if (seq !== featuredRequest || selectedTaskId.value !== taskId) return;
-    const previousId = preferLatest ? null : currentFeatured.value?.item.id;
     featured.value = result;
-    // 刮削完成/重建索引时回到最新一项，避免保留旧作品导致看不到“最近入库”变化。
-    featuredIndex.value = preferLatest
-      ? 0
-      : Math.max(0, result.findIndex(({ item }) => item.id === previousId));
+    featuredIndex.value = 0;
     loadedFeaturedTaskId = taskId;
   } catch {
     if (seq !== featuredRequest || selectedTaskId.value !== taskId) return;
@@ -326,49 +314,51 @@ function moveFeatured(step: number) {
   if (count > 1) featuredIndex.value = (featuredIndex.value + step + count) % count;
 }
 
-async function loadWorkDetail(season?: number) {
+function showWorkLocal(item: StrmScrapeItem) {
+  detail.value = null;
+  detailItem.value = item;
+  detailOpen.value = true;
+  void nextTick(() => detailView.value?.focusTitle());
+}
+
+async function loadWorkDetail(season?: number, itemId = detailItem.value?.id) {
   const taskId = selectedTaskId.value;
-  const itemId = detailItem.value?.id;
-  if (!detailOpen.value || !taskId || !itemId) return;
+  if (!taskId || !itemId) return;
   const seq = ++detailRequest;
   detailLoading.value = true;
   detailError.value = "";
   try {
     const result = await fetchStrmScrapeWorkDetail(taskId, itemId, season);
-    if (seq === detailRequest) detail.value = result;
+    if (seq !== detailRequest) return;
+    if (!detailOpen.value || detailItem.value?.id !== itemId) showWorkLocal(result.item);
+    detail.value = result;
   } catch (err) {
-    if (seq === detailRequest) detailError.value = getApiErrorMessage(err, "读取作品资料失败");
+    if (seq !== detailRequest) return;
+    const message = getApiErrorMessage(err, "读取作品资料失败");
+    if (detailOpen.value && detailItem.value?.id === itemId) {
+      detailError.value = message;
+    } else {
+      toast.error(message);
+      clearWorkQuery();
+    }
   } finally {
     if (seq === detailRequest) detailLoading.value = false;
   }
 }
 
-function showWorkLocal(item: StrmScrapeItem) {
-  detail.value = null;
-  detailItem.value = item;
-  detailOpen.value = true;
-  void loadWorkDetail();
-  void nextTick(() => detailView.value?.focusTitle());
-}
-
 function openWork(item: StrmScrapeItem, event: MouseEvent) {
+  if (!selectedTaskId.value) return;
   opener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
   showWorkLocal(item);
-  const taskId = selectedTaskId.value;
-  if (!taskId) return;
-  detailPushedEntry.value = true;
+  void loadWorkDetail();
   void router.push({
-    query: {
-      ...route.query,
-      scrape_task: String(taskId),
-      work: String(item.id),
-    },
+    query: { ...route.query, scrape_task: String(selectedTaskId.value), work: item.id },
   });
 }
 
 function closeWorkLocal(restoreFocus = true) {
-  if (!detailOpen.value) return;
   detailRequest += 1;
+  if (!detailOpen.value) return;
   detailOpen.value = false;
   closeRematch();
   const focusTarget = opener;
@@ -380,75 +370,35 @@ function closeWorkLocal(restoreFocus = true) {
   }
 }
 
-function queryWithoutWork() {
+function clearWorkQuery() {
+  if (!route.query.work) return;
   const query = { ...route.query };
   delete query.work;
-  return query;
+  void router.replace({ query });
 }
 
-async function clearWorkQuery() {
-  if (!route.query.work) return;
-  await router.replace({ query: queryWithoutWork() });
-}
-
-async function requestCloseWork(restoreFocus = true) {
-  if (!detailOpen.value) return;
-  const workId = String(route.query.work ?? "");
-  if (workId && detailPushedEntry.value) {
-    restoreFocusOnRouteClose.value = restoreFocus;
-    detailPushedEntry.value = false;
-    await router.back();
-    return;
+function requestCloseWork() {
+  if (opener && route.query.work) router.back();
+  else {
+    closeWorkLocal();
+    clearWorkQuery();
   }
-  closeWorkLocal(restoreFocus);
-  await clearWorkQuery();
 }
 
 async function applyWorkFromRoute() {
+  if (!booted.value || !props.active) return;
   const workId = String(route.query.work ?? "");
-  if (!workId) {
-    if (detailOpen.value) closeWorkLocal(restoreFocusOnRouteClose.value);
-    restoreFocusOnRouteClose.value = false;
-    detailPushedEntry.value = false;
-    pendingWorkId = "";
-    return;
-  }
+  if (!workId) return closeWorkLocal();
 
-  const routeTaskId = Number(route.query.scrape_task ?? 0);
-  if (routeTaskId && selectedTaskId.value !== routeTaskId) {
-    if (tasks.value.some((task) => Number(task.id) === routeTaskId)) {
-      pendingWorkId = workId;
-      selectedTaskId.value = routeTaskId;
-    } else {
-      pendingWorkId = "";
-      await clearWorkQuery();
-    }
-    return;
+  const taskId = Number(route.query.scrape_task ?? selectedTaskId.value);
+  if (!tasks.value.some((task) => Number(task.id) === taskId)) return clearWorkQuery();
+  if (selectedTaskId.value !== taskId) {
+    selectedTaskId.value = taskId;
+    await nextTick();
+    if (selectedTaskId.value !== taskId || route.query.work !== workId || !props.active) return;
   }
-
-  const item = items.value.find((entry) => String(entry.id) === workId);
-  if (!item) {
-    if (loading.value) {
-      pendingWorkId = workId;
-      return;
-    }
-    if (selectedTaskId.value && !items.value.length) {
-      pendingWorkId = workId;
-      const loaded = await loadItems();
-      if (!loaded) return;
-      pendingWorkId = "";
-      await applyWorkFromRoute();
-      return;
-    }
-    pendingWorkId = "";
-    toast.error("作品不在当前海报墙中，已返回");
-    await clearWorkQuery();
-    return;
-  }
-
-  pendingWorkId = "";
-  if (detailOpen.value && detailItem.value?.id === item.id) return;
-  showWorkLocal(item);
+  // 轮播、筛选和分页的范围不同，恢复详情只按作品 ID 查询。
+  if (!detailOpen.value || detailItem.value?.id !== workId) void loadWorkDetail(undefined, workId);
 }
 
 function clearClosedWork() {
@@ -470,7 +420,6 @@ const rescrapingId = ref("");
 const {
   rootEl: wallRootEl,
   measure: measureWall,
-  resetScroll: resetWallScroll,
   totalHeight: wallTotalHeight,
   offsetY: wallOffsetY,
   visibleItems: wallVisibleItems,
@@ -583,17 +532,11 @@ async function loadItems(opts?: {
     if (seq !== loadItemsSeq || selectedTaskId.value !== taskId) return false;
     applyListResult(data, append);
     if (!append && (loadedFeaturedTaskId !== taskId || opts?.refreshIndex || opts?.reloadFeatured)) {
-      void loadFeatured(taskId, Boolean(opts?.refreshIndex || opts?.reloadFeatured));
+      void loadFeatured(taskId);
     }
     await nextTick();
-    if (!append) {
-      resetWallScroll();
-    }
     measureWall();
     setupLoadMoreObserver();
-    if (!append && (pendingWorkId || route.query.work)) {
-      void applyWorkFromRoute();
-    }
     return true;
   } catch (e) {
     if (seq !== loadItemsSeq || selectedTaskId.value !== taskId) return false;
@@ -1014,7 +957,6 @@ watch(selectedTaskId, () => {
   featured.value = [];
   featuredIndex.value = 0;
   closeWorkLocal(false);
-  if (!route.query.work) pendingWorkId = "";
   void loadScope();
   if (!booted.value) return;
   filter.value = "all";
@@ -1039,21 +981,16 @@ watch([loadMoreSentinelEl, hasMore], () => {
 watch(() => props.active, (active) => {
   if (!active) {
     closeWorkLocal(false);
-    void clearWorkQuery();
+    clearWorkQuery();
   }
 });
 
 onDeactivated(() => {
   closeWorkLocal(false);
-  void clearWorkQuery();
+  clearWorkQuery();
 });
 
-watch(
-  () => [String(route.query.scrape_task ?? ""), String(route.query.work ?? "")] as const,
-  () => {
-    void applyWorkFromRoute();
-  },
-);
+watch([booted, () => props.active, () => route.query.scrape_task, () => route.query.work], applyWorkFromRoute);
 
 onMounted(async () => {
   window.addEventListener("keydown", onPosterPreviewKeydown, true);
@@ -1066,7 +1003,6 @@ onMounted(async () => {
     } else {
       clearItemList();
     }
-    await applyWorkFromRoute();
     booted.value = true;
     progressPolling.sync();
   } finally {
@@ -1165,7 +1101,7 @@ defineExpose({
           </div>
           <div class="scrape-panel__head-actions">
             <span v-if="totalMatched > 0" class="scrape-toolbar__count" :title="`已加载 ${loadedCount} / ${totalMatched} 项`">{{ totalMatched }} 部</span>
-            <AppDropdown v-model:open="mobileFilterOpen" trigger="click" align="right" :min-width="250">
+            <AppDropdown trigger="click" align="right" :min-width="250">
               <template #trigger="{ open, toggle }">
                 <button
                   type="button"
@@ -1225,7 +1161,7 @@ defineExpose({
               :aria-expanded="searchOpen"
               @click="toggleSearch"
             ><SvgIcon name="magnifying-glass" :size="16" /></button>
-            <AppDropdown v-model:open="sortMenuOpen" trigger="click" align="right" class="scrape-desktop-only">
+            <AppDropdown trigger="click" align="right" class="scrape-desktop-only">
               <template #trigger="{ open, toggle }">
                 <button type="button" class="scrape-icon-btn" :aria-expanded="open" aria-label="排序" :title="currentSortLabel" @click.stop="toggle">
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" width="16" height="16" aria-hidden="true">
@@ -1233,10 +1169,10 @@ defineExpose({
                   </svg>
                 </button>
               </template>
-              <template #panel>
+              <template #panel="{ close }">
                 <div class="scrape-sort-menu">
                   <button v-for="opt in sortOptions" :key="opt.value" type="button" class="scrape-sort-menu__item"
-                    :class="{ 'scrape-sort-menu__item--active': sortKey === opt.value }" @click="applySort(opt.value)"
+                    :class="{ 'scrape-sort-menu__item--active': sortKey === opt.value }" @click="applySort(opt.value); close()"
                   >{{ opt.label }}</button>
                 </div>
               </template>
@@ -1247,7 +1183,7 @@ defineExpose({
             <button type="button" class="scrape-icon-btn scrape-desktop-only" aria-label="STRM 刮削设置" title="STRM 刮削设置" @click="emit('open-settings')">
               <SvgIcon name="hand-settings" :size="16" />
             </button>
-            <AppDropdown v-model:open="namingTipOpen" trigger="click" align="right" :min-width="340" class="scrape-desktop-only">
+            <AppDropdown trigger="click" align="right" :min-width="340" class="scrape-desktop-only">
               <template #trigger="{ open, toggle }">
                 <button
                   type="button"
@@ -1264,7 +1200,7 @@ defineExpose({
                 <ScrapeNamingTips />
               </template>
             </AppDropdown>
-            <AppDropdown v-model:open="mobileMoreOpen" trigger="click" align="right" :min-width="210">
+            <AppDropdown trigger="click" align="right" :min-width="210">
               <template #trigger="{ open, toggle }">
                 <button
                   type="button"

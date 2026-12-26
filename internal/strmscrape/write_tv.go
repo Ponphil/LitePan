@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"litepan/internal/mediaorganize/rules"
 	"litepan/internal/mediaorganize/tmdb"
+	"litepan/internal/startupwait"
 )
 
 type tmdbSeasonDetail struct {
@@ -36,8 +36,13 @@ type tmdbImageDownloader interface {
 	DownloadImage(ctx context.Context, imagePath, size string) ([]byte, error)
 }
 
+type scrapeOutput struct {
+	*Service
+	writes scrapeWrites
+}
+
 // writeOptionalArtwork 将图片下载故障降为警告，但保留取消和本地写入错误。
-func (s *Service) writeOptionalArtwork(ctx context.Context, client tmdbImageDownloader, imagePath, size, outputPath, label string) (bool, error) {
+func (s scrapeOutput) writeOptionalArtwork(ctx context.Context, client tmdbImageDownloader, imagePath, size, outputPath, label string) (bool, error) {
 	imagePath = strings.TrimSpace(imagePath)
 	if imagePath == "" {
 		return false, nil
@@ -47,7 +52,7 @@ func (s *Service) writeOptionalArtwork(ctx context.Context, client tmdbImageDown
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return false, ctxErr
 		}
-		if s != nil && s.log != nil {
+		if s.Service != nil && s.log != nil {
 			s.log.Warn("STRM 刮削可选图片下载失败，已跳过",
 				"artwork", label,
 				"output", outputPath,
@@ -56,7 +61,7 @@ func (s *Service) writeOptionalArtwork(ctx context.Context, client tmdbImageDown
 		}
 		return false, nil
 	}
-	if err := writeImageFile(outputPath, data); err != nil {
+	if err := s.writes.write(outputPath, data); err != nil {
 		return false, fmt.Errorf("写入%s：%w", label, err)
 	}
 	return true, nil
@@ -92,7 +97,7 @@ func (d *tvSeasonData) seasonDetail(ctx context.Context, season int) (*tmdbSeaso
 		return detail, nil
 	}
 	detail, err := fetchSeasonDetail(ctx, d.client, d.tmdbID, season)
-	if err == nil && detail != nil {
+	if err == nil {
 		if d.details == nil {
 			d.details = make(map[int]*tmdbSeasonDetail)
 		}
@@ -101,12 +106,12 @@ func (d *tvSeasonData) seasonDetail(ctx context.Context, season int) (*tmdbSeaso
 	return detail, err
 }
 
-func (s *Service) writeTVExtras(ctx context.Context, data *tvSeasonData, g workGroup, title string, overwrite bool) error {
+func (s scrapeOutput) writeTVExtras(ctx context.Context, data *tvSeasonData, g workGroup, title string, overwrite bool) error {
 	interval := time.Duration(s.GetSettings().TmdbRequestIntervalMS) * time.Millisecond
 	if interval < 200*time.Millisecond {
 		interval = 300 * time.Millisecond
 	}
-	seasonDirs := listLocalSeasonDirs(g.absDir)
+	seasonDirs := g.seasonDirs()
 	if err := s.writeSeasonPosters(ctx, data, g, overwrite, seasonDirs); err != nil {
 		return err
 	}
@@ -129,14 +134,13 @@ func (s *Service) writeTVExtras(ctx context.Context, data *tvSeasonData, g workG
 			p.Message = fmt.Sprintf("正在刮削：%s · 第 %d 季", show, season)
 		})
 		if i > 0 {
-			time.Sleep(interval)
+			if !startupwait.Delay(ctx, interval) {
+				return ctx.Err()
+			}
 		}
 		detail, err := data.seasonDetail(ctx, season)
 		if err != nil {
 			return fmt.Errorf("获取第 %d 季详情：%w", season, err)
-		}
-		if detail == nil {
-			return fmt.Errorf("获取第 %d 季详情：返回为空", season)
 		}
 		if dir := seasonPaths[season]; dir != "" {
 			if err := s.writeSeasonMetadata(ctx, data.client, dir, season, detail, overwrite); err != nil {
@@ -158,13 +162,13 @@ func indexLocalTVFiles(g workGroup, seasonDirs []seasonDir) (map[int]string, map
 	episodeFiles := map[[2]int]string{}
 	for _, entry := range g.entries {
 		season, episode := parseStrmSeasonEpisode(entry.absPath)
-		if season == nil {
+		if season == nil || seasonDirConflictsFilename(entry.absPath, *season) {
 			continue
 		}
 		if _, ok := seasonPaths[*season]; !ok {
 			seasonPaths[*season] = ""
 		}
-		if episode == nil || seasonDirConflictsFilename(entry.absPath, *season) {
+		if episode == nil {
 			continue
 		}
 		key := [2]int{*season, *episode}
@@ -175,10 +179,10 @@ func indexLocalTVFiles(g workGroup, seasonDirs []seasonDir) (map[int]string, map
 	return seasonPaths, episodeFiles
 }
 
-func (s *Service) writeSeasonMetadata(ctx context.Context, client *tmdb.Client, seasonDir string, season int, detail *tmdbSeasonDetail, overwrite bool) error {
+func (s scrapeOutput) writeSeasonMetadata(ctx context.Context, client *tmdb.Client, seasonDir string, season int, detail *tmdbSeasonDetail, overwrite bool) error {
 	seasonNFO := filepath.Join(seasonDir, "season.nfo")
 	if overwrite || !fileExists(seasonNFO) {
-		if err := writeSeasonNFO(seasonNFO, season, detail.Name, detail.Overview, detail.AirDate); err != nil {
+		if err := s.writes.writeSeasonNFO(seasonNFO, season, detail.Name, detail.Overview, detail.AirDate); err != nil {
 			return fmt.Errorf("写入第 %d 季 NFO：%w", season, err)
 		}
 	}
@@ -191,7 +195,7 @@ func (s *Service) writeSeasonMetadata(ctx context.Context, client *tmdb.Client, 
 	return nil
 }
 
-func (s *Service) writeSeasonEpisodes(
+func (s scrapeOutput) writeSeasonEpisodes(
 	ctx context.Context,
 	client *tmdb.Client,
 	title string,
@@ -202,6 +206,9 @@ func (s *Service) writeSeasonEpisodes(
 	interval time.Duration,
 ) error {
 	for _, ep := range episodes {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		strmPath, ok := episodeFiles[[2]int{season, ep.EpisodeNumber}]
 		if !ok {
 			continue
@@ -217,7 +224,7 @@ func (s *Service) writeSeasonEpisodes(
 			if episodeTitle == "" {
 				episodeTitle = fmt.Sprintf("第 %d 集", ep.EpisodeNumber)
 			}
-			if err := writeEpisodeNFO(epNFO, episodeTitle, title, ep.Overview, ep.AirDate, tmdbEpID, season, ep.EpisodeNumber); err != nil {
+			if err := s.writes.writeEpisodeNFO(epNFO, episodeTitle, title, ep.Overview, ep.AirDate, tmdbEpID, season, ep.EpisodeNumber); err != nil {
 				return fmt.Errorf("写入 S%02dE%02d NFO：%w", season, ep.EpisodeNumber, err)
 			}
 		}
@@ -226,13 +233,15 @@ func (s *Service) writeSeasonEpisodes(
 			if _, err := s.writeOptionalArtwork(ctx, client, ep.StillPath, "w500", thumb, fmt.Sprintf("S%02dE%02d 缩略图", season, ep.EpisodeNumber)); err != nil {
 				return err
 			}
-			time.Sleep(interval)
+			if !startupwait.Delay(ctx, interval) {
+				return ctx.Err()
+			}
 		}
 	}
 	return nil
 }
 
-func (s *Service) writeSeasonPosters(ctx context.Context, data *tvSeasonData, g workGroup, overwrite bool, seasonDirs []seasonDir) error {
+func (s scrapeOutput) writeSeasonPosters(ctx context.Context, data *tvSeasonData, g workGroup, overwrite bool, seasonDirs []seasonDir) error {
 	showDir := g.absDir
 	seasons := seasonNumbersFromDirs(seasonDirs)
 	if len(seasons) == 0 {
@@ -279,21 +288,24 @@ type seasonDir struct {
 	absPath string
 }
 
-func listLocalSeasonDirs(showDir string) []seasonDir {
-	entries, err := os.ReadDir(showDir)
-	if err != nil {
+// seasonDirs 只取当前作品的 STRM 实际关联的直属季目录，避免重新枚举时越过排除范围。
+func (g workGroup) seasonDirs() []seasonDir {
+	if g.flatFile != "" {
 		return nil
 	}
 	var out []seasonDir
-	for _, d := range entries {
-		if !d.IsDir() {
+	seen := map[string]bool{}
+	prefix := g.relKey + "/"
+	for _, entry := range g.entries {
+		rel, underWork := strings.CutPrefix(filepath.ToSlash(entry.relPath), prefix)
+		name, _, nested := strings.Cut(rel, "/")
+		if !underWork || !nested || seen[name] {
 			continue
 		}
-		n := rules.ParseSeasonDirNumber(d.Name())
-		if n == nil {
-			continue
+		seen[name] = true
+		if n := rules.ParseSeasonDirNumber(name); n != nil {
+			out = append(out, seasonDir{number: *n, absPath: filepath.Join(g.absDir, name)})
 		}
-		out = append(out, seasonDir{number: *n, absPath: filepath.Join(showDir, d.Name())})
 	}
 	return out
 }

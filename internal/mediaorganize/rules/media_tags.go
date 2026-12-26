@@ -20,6 +20,7 @@ var (
 	channelLayoutRe       = regexp.MustCompile(`(?:^|[^0-9])([157]\.[01]|2\.0|2\.1|6\.1|1\.0)(?:$|[^0-9])`)
 	frameRateTokenRe      = regexp.MustCompile(`(?i)(?:^|[^0-9])(\d{2,3}(?:\.\d+)?)\s*fps(?:$|[^0-9])`)
 	bracketInnerRe        = regexp.MustCompile(`\[([^\]]+)\]|【([^】]+)】`)
+	channelNumberRe       = regexp.MustCompile(`^(\d\.\d)$`)
 )
 
 var validChannelLayouts = map[string]struct{}{
@@ -270,7 +271,7 @@ func classifyScreenSizeToken(token string) (string, int) {
 }
 
 func classifyChannelToken(token string) string {
-	if m := regexp.MustCompile(`^(\d\.\d)$`).FindStringSubmatch(strings.TrimSpace(token)); len(m) >= 2 {
+	if m := channelNumberRe.FindStringSubmatch(strings.TrimSpace(token)); len(m) >= 2 {
 		if _, ok := validChannelLayouts[m[1]]; ok {
 			return m[1]
 		}
@@ -295,7 +296,7 @@ func classifyVideoCodecToken(token string) string {
 
 func classifyAudioCodecToken(token string) (string, int) {
 	norm := strings.ToLower(strings.TrimSpace(token))
-	norm = regexp.MustCompile(`[\s._-]+`).ReplaceAllString(norm, " ")
+	norm = spaceCollapseRe.ReplaceAllString(norm, " ")
 	switch {
 	case strings.Contains(norm, "dts-x"), norm == "dts:x":
 		return "DTS:X", 75

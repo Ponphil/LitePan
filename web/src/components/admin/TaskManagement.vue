@@ -41,7 +41,7 @@ import {
 import AppButton from "@/components/base/AppButton.vue";
 import AppModal from "@/components/base/AppModal.vue";
 import TaskTileDialog from "@/components/admin/TaskTileDialog.vue";
-import TaskAccountLogo from "@/components/admin/TaskAccountLogo.vue";
+import TaskSourceTile from "@/components/admin/TaskSourceTile.vue";
 import SettingsHelpTooltip from "@/components/admin/SettingsHelpTooltip.vue";
 import BusySpinner from "@/components/base/BusySpinner.vue";
 import AppSelect from "@/components/base/AppSelect.vue";
@@ -62,7 +62,7 @@ import type { AdminRunStatusVariant } from "@/components/admin/adminRunStatus";
 import AdminTableActionBtn from "@/components/admin/AdminTableActionBtn.vue";
 import AdminRowActions from "@/components/admin/AdminRowActions.vue";
 import StrmRunHistoryDialog from "@/components/admin/StrmRunHistoryDialog.vue";
-import SectionTabBar from "@/components/admin/SectionTabBar.vue";
+import AppTabBar from "@/components/base/AppTabBar.vue";
 import BandMenuButton from "@/components/admin/band/BandMenuButton.vue";
 import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
   // 重面板仅在对应 Tab 或抽屉首次打开时加载。
@@ -75,9 +75,8 @@ const MediaOrganizePanel = defineAsyncComponent(() => import("@/components/admin
 const MediaOrganizeSettings = defineAsyncComponent(() => import("@/components/admin/MediaOrganizeSettings.vue"));
 import CacheSignalBand from "@/components/admin/CacheSignalBand.vue";
 import AdminSettingsDrawer from "@/components/admin/AdminSettingsDrawer.vue";
-import { useAccountPathLabel } from "@/composables/useAccountPathLabel";
 import { useAdminPageLoading } from "@/composables/useAdminLoadingBar";
-import { isStrmTaskEnabled, isStrmTaskScanning, useStrmScanPlan } from "@/composables/useStrmScanPlan";
+import { isStrmTaskEnabled, isStrmTaskScanning } from "@/composables/useStrmScanPlan";
 import { useBandVisible } from "@/composables/useBandVisible";
 import { collapseBand, expandBand } from "@/utils/bandTransition";
 import { useConditionalPolling } from "@/composables/useConditionalPolling";
@@ -136,13 +135,11 @@ const tasks = ref<StrmTask[]>([]);
 const historyOpen = ref(false);
 const historyTasks = computed(() => tasks.value.flatMap((task) => {
   if (!task.id) return [];
-  const scanning = isStrmTaskScanning(task);
   return [{
     value: task.id,
     label: task.name,
     lastScan: task.last_scan,
-    lastSummary: scanning ? "" : lastScanSummary(task),
-    scanning,
+    scanning: isStrmTaskScanning(task),
   }];
 }));
 const refreshing = ref(false);
@@ -284,9 +281,6 @@ const form = reactive(emptyForm());
 const groupDirId = useId();
 
 const activeAccounts = computed(() => accounts.value.filter((a) => a.is_active));
-const selectedSourceAccount = computed(
-  () => accounts.value.find((account) => account.id === form.account_id) ?? null,
-);
 
 // 信息面板（仪表带）显示/隐藏：按页签持久化；隐藏后可从 tab 栏的 ☰ 菜单叫回来。
 const { hidden: bandHidden, hide: hideBand, show: showBand } = useBandVisible(activeTab);
@@ -312,11 +306,6 @@ async function handleShowBand() {
 
 const strmSettingsSummary = ref<StrmSettings | null>(null);
 const strmSettingsSummaryLoading = ref(false);
-const {
-  scanSuccessRate: strmScanSuccessRate,
-  planItems: strmPlanItems,
-  nextRunAt: strmNextRunAt,
-} = useStrmScanPlan(tasks);
 
 // 目录整理页仪表带的统计与产出，由 MediaOrganizePanel 上报。
 const organizeTaskStats = ref({
@@ -484,13 +473,6 @@ const strmScheduleLockedReason = computed(() => {
   return "该 STRM 任务当前正被自动联动接管，不能直接改回全天或时间段；如需恢复定时，请先从相关自动联动中移除后再调整。";
 });
 
-const { display: sourceDirDisplay, title: sourceDirTitle } = useAccountPathLabel({
-  accountId: computed(() => form.account_id),
-  path: computed(() => form.path),
-  accounts,
-  showLeafOnly: true,
-});
-
 function formatFileCount(count: number): string {
   if (!count) return "0";
   return count.toLocaleString();
@@ -591,8 +573,7 @@ function lastScanSummary(task: StrmTask): string {
   if (created > 0) parts.push(`新增 ${created}`);
   if (updated > 0) parts.push(`改写 ${updated}`);
   if (deleted > 0) parts.push(`删除 ${deleted}`);
-  if (!parts.length) parts.push("无变更");
-  return parts.join(" · ");
+  return parts.join(" · ") || "本地无变更";
 }
 
 function lastScanTitle(task: StrmTask): string {
@@ -982,7 +963,7 @@ function closeBranchDialog() {
 
 async function onBranchFolderPicked(payload: { accountId: number; parentId: string; path: string; dirs?: string[] }) {
   if (!branchTask.value?.id) return;
-  const taskPath = (branchTask.value.path || "/").replace(/\/+$/, "") || "/";
+  const taskPath = (branchTask.value.path || "").replace(/\/+$/, "");
   const picked = (payload.path || "/").replace(/\/+$/, "") || "/";
   if (picked !== taskPath && !picked.startsWith(`${taskPath}/`)) {
     toast.error("分支目录必须在任务源目录下");
@@ -1093,7 +1074,7 @@ watch(activeTab, (tab) => {
 
 <template>
   <div class="settings strm-page">
-    <SectionTabBar class="task-tabs" :model-value="activeTab" :tabs="tabs" @update:model-value="setActiveTab">
+    <AppTabBar class="task-tabs" :model-value="activeTab" :tabs="tabs" @update:model-value="setActiveTab">
       <template #actions>
         <BandMenuButton
           v-if="activeTab !== AUTOMATION_TAB"
@@ -1130,7 +1111,7 @@ watch(activeTab, (tab) => {
           新增联动
         </AppButton>
       </template>
-    </SectionTabBar>
+    </AppTabBar>
 
     <div v-if="tabsVisited[CACHE_TAB]" v-show="activeTab === CACHE_TAB">
       <div class="cache-task-panel">
@@ -1151,9 +1132,6 @@ watch(activeTab, (tab) => {
       <StrmSignalBand
         v-if="!bandHidden"
         :tasks="tasks"
-        :scan-success-rate="strmScanSuccessRate"
-        :plan-items="strmPlanItems"
-        :next-run-at="strmNextRunAt"
         :settings="strmSettingsSummary"
         :settings-loading="strmSettingsSummaryLoading"
         @open-settings="openSettingsDrawer('strm')"
@@ -1344,27 +1322,7 @@ watch(activeTab, (tab) => {
         class="task-tile-form"
         :class="{ 'strm-form--repair-active': strmRepairPhase !== 'idle' }"
       >
-        <div class="task-tile task-tile--source" @click="pickerOpen = true">
-          <span class="task-tile__icon" aria-hidden="true">
-            <TaskAccountLogo v-if="selectedSourceAccount" :account="selectedSourceAccount" />
-            <svg v-else viewBox="0 0 16 16">
-              <path d="M1.8 4.2h4l1.3 1.5h7.1v6.5c0 .6-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.5-1.1-1.1V4.2Z" />
-              <path d="M1.8 4.2V3.1c0-.6.5-1.1 1.1-1.1h3.3l1.3 1.5h5.2c.6 0 1.1.5 1.1 1.1v1.1" />
-            </svg>
-          </span>
-          <span class="task-tile__main">
-            <span class="task-tile__label">数据来源</span>
-            <button
-              type="button"
-              class="task-tile__source"
-              :title="sourceDirTitle || '选择账号及目录'"
-              @click="pickerOpen = true"
-            >
-              {{ sourceDirDisplay || "选择账号及目录" }}
-            </button>
-          </span>
-          <button type="button" class="task-tile__change" @click="pickerOpen = true">更改</button>
-        </div>
+        <TaskSourceTile :account-id="form.account_id" :path="form.path" show-leaf-only @pick="pickerOpen = true" />
 
         <label class="task-tile">
           <span class="task-tile__label">任务名称</span>
@@ -1393,7 +1351,7 @@ watch(activeTab, (tab) => {
           />
         </div>
 
-        <div class="task-tile task-tile--clickable">
+        <div class="task-tile">
           <span class="task-tile__label">执行计划</span>
           <TimeWindowField
             :display="timeWindowDisplay"
@@ -1444,7 +1402,7 @@ watch(activeTab, (tab) => {
             <AppSelect v-model="form.sync_metadata" :options="metadataSyncOptions" variant="cards" aria-label="同步元数据" />
           </div>
 
-          <div class="task-tile task-tile--branch">
+          <div class="task-tile">
             <span class="task-tile__label">分支检查</span>
             <div class="task-tile__branch">
               <button

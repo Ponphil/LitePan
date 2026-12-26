@@ -140,13 +140,13 @@ func bindingFindManualMatchGroup(plan *Plan, groupUID, mediaKind string) planner
 		}
 		group = bindingFillManualMatchGroup(group, md)
 		if group.DirID == "" && fmt.Sprint(md["kind_label"]) == "dir_rename" {
-			group.DirID = strings.TrimSpace(action.SourceID)
+			group.DirID = action.SourceID
 		}
 		if group.DirName == "" && fmt.Sprint(md["kind_label"]) == "dir_rename" {
 			group.DirName = strings.TrimSpace(action.SourceName)
 		}
 		if group.DirID == "" {
-			group.DirID = strings.TrimSpace(action.SourceParentID)
+			group.DirID = action.SourceParentID
 		}
 		if group.Title == "" {
 			group.Title = strings.TrimSpace(fmt.Sprint(md["title"]))
@@ -157,7 +157,7 @@ func bindingFindManualMatchGroup(plan *Plan, groupUID, mediaKind string) planner
 		if !bindingIsWorkDir(md) {
 			continue
 		}
-		sourceDirID := strings.TrimSpace(fmt.Sprint(md["source_dir_id"]))
+		sourceDirID := stringFromAny(md["source_dir_id"])
 		if sourceDirID == "" || group.DirID != "" && group.DirID != sourceDirID {
 			continue
 		}
@@ -179,7 +179,7 @@ func bindingFillManualMatchGroup(group planner.ManualMatchGroup, entry map[strin
 		group.MediaKind = strings.TrimSpace(fmt.Sprint(entry["media_kind"]))
 	}
 	if group.DirID == "" {
-		group.DirID = strings.TrimSpace(fmt.Sprint(entry["dir_id"]))
+		group.DirID = stringFromAny(entry["dir_id"])
 	}
 	if group.DirName == "" {
 		group.DirName = strings.TrimSpace(fmt.Sprint(entry["dir_name"]))
@@ -204,7 +204,7 @@ func bindingStringSlice(value any) []string {
 	}
 	result := make([]string, 0, len(raw))
 	for _, item := range raw {
-		if text := strings.TrimSpace(fmt.Sprint(item)); text != "" {
+		if text := stringFromAny(item); text != "" {
 			result = append(result, text)
 		}
 	}
@@ -272,6 +272,7 @@ func bindingReplacePlanGroup(plan *Plan, groupUID string, rebuilt *Plan) *Plan {
 		normalized.Diagnostics["meta_followers"],
 		affectedSourceIDs,
 		removedActionIDs,
+		groupUID,
 	)
 	return plan
 }
@@ -367,12 +368,12 @@ func bindingCollectPlanSourceIDs(plan *Plan, out map[string]struct{}) {
 		return
 	}
 	for i := range plan.Actions {
-		if sourceID := strings.TrimSpace(plan.Actions[i].SourceID); sourceID != "" {
+		if sourceID := plan.Actions[i].SourceID; sourceID != "" {
 			out[sourceID] = struct{}{}
 		}
 	}
 	for _, entry := range plan.Skipped {
-		if sourceID := strings.TrimSpace(fmt.Sprint(entry["file_id"])); sourceID != "" {
+		if sourceID := stringFromAny(entry["file_id"]); sourceID != "" {
 			out[sourceID] = struct{}{}
 		}
 	}
@@ -406,7 +407,7 @@ func collectBindingActionIndexes(plan *Plan, groupUID string) ([]int, string) {
 		if md == nil || !bindingIsWorkDir(md) {
 			continue
 		}
-		sourceDirID := strings.TrimSpace(fmt.Sprint(md["source_dir_id"]))
+		sourceDirID := stringFromAny(md["source_dir_id"])
 		if sourceDirID == "" {
 			continue
 		}
@@ -424,7 +425,7 @@ func bindingCollectSourceDirID(sourceDirIDs map[string]struct{}, action *moplan.
 		return
 	}
 	if action.Metadata != nil {
-		if sourceDirID := strings.TrimSpace(fmt.Sprint(action.Metadata["source_dir_id"])); sourceDirID != "" {
+		if sourceDirID := stringFromAny(action.Metadata["source_dir_id"]); sourceDirID != "" {
 			sourceDirIDs[sourceDirID] = struct{}{}
 		}
 	}
@@ -595,7 +596,7 @@ func bindingMergeSkipped(existing, imported []map[string]any, removedSourceIDs m
 		if entry == nil {
 			continue
 		}
-		fileID := strings.TrimSpace(fmt.Sprint(entry["file_id"]))
+		fileID := stringFromAny(entry["file_id"])
 		if _, removed := removedSourceIDs[fileID]; removed {
 			continue
 		}
@@ -617,11 +618,14 @@ func bindingMergeGroupEntries(existingRaw, importedRaw any, groupUID string) []m
 	return out
 }
 
-func bindingMergeMetaFollowers(existingRaw, importedRaw any, removedSourceIDs, removedActionIDs map[string]struct{}) []map[string]any {
+func bindingMergeMetaFollowers(existingRaw, importedRaw any, removedSourceIDs, removedActionIDs map[string]struct{}, groupUID string) []map[string]any {
 	out := make([]map[string]any, 0)
 	for _, entry := range bindingMapSlice(existingRaw) {
-		fileID := strings.TrimSpace(fmt.Sprint(entry["file_id"]))
+		fileID := stringFromAny(entry["file_id"])
 		if _, removed := removedSourceIDs[fileID]; removed {
+			continue
+		}
+		if groupUID != "" && strings.TrimSpace(fmt.Sprint(entry["group_uid"])) == groupUID {
 			continue
 		}
 		dependOn := strings.TrimSpace(fmt.Sprint(entry["depend_on"]))

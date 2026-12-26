@@ -68,6 +68,7 @@ type deleteTarget struct {
 type fileOperations interface {
 	List(context.Context, int64, string, bool) ([]domain.FileItem, error)
 	DeleteFiles(context.Context, int64, []string, string) error
+	RetryTrashFiles(context.Context, int64, []string, string) error
 }
 
 type Status struct {
@@ -644,13 +645,63 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	options := make([]TaskOption, 0, len(tasks))
+	valid := make(map[int64]struct{}, len(tasks))
 	for _, task := range tasks {
 		options = append(options, TaskOption{ID: task.ID, Name: task.Name, LocalDir: strm.TaskRelDir(task.GroupDir, task.OutputFolder)})
+		valid[task.ID] = struct{}{}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	cfg := s.config
+	items := make([]TaskConfig, 0, len(cfg.Items))
+	for _, item := range cfg.Items {
+		if _, ok := valid[item.TaskID]; ok {
+			items = append(items, item)
+		}
+	}
+	changed := len(items) != len(cfg.Items)
+	if changed {
+		candidate := cfg
+		candidate.Items = items
+		if candidate.Enabled && len(items) == 0 {
+			candidate.Enabled = false
+		}
+		persisted := true
+		if s.configs != nil {
+			raw, marshalErr := json.Marshal(candidate)
+			if marshalErr != nil {
+				persisted = false
+			} else if err := s.configs.Set(ctx, configKey, string(raw)); err != nil {
+				persisted = false
+				if s.log != nil {
+					s.log.Warn("清理失效 STRM 删除监控配置失败", "err", err)
+				}
+			}
+		}
+		if persisted {
+			cfg = candidate
+			s.config = cfg
+			s.revision++
+			for taskID, batch := range s.batches {
+				if _, ok := valid[taskID]; !ok {
+					if batch.timer != nil {
+						batch.timer.Stop()
+					}
+					delete(s.batches, taskID)
+				}
+			}
+		} else {
+			changed = false
+		}
+	}
 	pending := append([]Pending{}, s.pending...)
-	return Status{Config: s.config, Tasks: options, Pending: pending}, nil
+	s.mu.Unlock()
+	if changed {
+		select {
+		case s.refresh <- struct{}{}:
+		default:
+		}
+	}
+	return Status{Config: cfg, Tasks: options, Pending: pending}, nil
 }
 
 func (s *Service) UpdateConfig(ctx context.Context, cfg Config) (Status, error) {
@@ -662,10 +713,11 @@ func (s *Service) UpdateConfig(ctx context.Context, cfg Config) (Status, error) 
 	if err != nil {
 		return Status{}, err
 	}
+	s.mu.Lock()
 	if err := s.configs.Set(ctx, configKey, string(raw)); err != nil {
+		s.mu.Unlock()
 		return Status{}, err
 	}
-	s.mu.Lock()
 	s.config = norm
 	s.revision++
 	selected := make(map[int64]struct{}, len(norm.Items))

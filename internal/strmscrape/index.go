@@ -16,7 +16,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const indexSchemaVersion = "2"
+// 旧索引按作品根过滤，升级后需按排除目录重建作品和集数。
+const indexSchemaVersion = "3"
 
 // TaskIndexPath 返回任务刮削索引库路径：data/strmscrape/{task_id}.sqlite
 func TaskIndexPath(dataDir string, taskID int64) string {
@@ -75,6 +76,12 @@ CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS scrape_artifacts (
+  work_key TEXT NOT NULL,
+  path TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  PRIMARY KEY(work_key, path)
+);
 CREATE TABLE IF NOT EXISTS items (
   id TEXT PRIMARY KEY,
   rel_dir TEXT NOT NULL DEFAULT '',
@@ -129,7 +136,6 @@ func itemPosterRel(root string, g workGroup, mediaType string) string {
 }
 
 func posterURLFromRel(taskID int64, rel string) string {
-	rel = strings.TrimSpace(rel)
 	if rel == "" {
 		return ""
 	}
@@ -175,11 +181,10 @@ func (s *Service) rebuildIndexLocked(ctx context.Context, strmTaskID int64) erro
 	if !st.IsDir() {
 		return domain.Errorf(domain.CodeValidation, "STRM 输出目录无效：%s", root)
 	}
-	works, err := scanWorks(root)
+	works, err := s.GetScope(strmTaskID).scanWorks(root)
 	if err != nil {
 		return err
 	}
-	works = filterWorksByScope(works, s.GetScope(strmTaskID).ExcludedDirs)
 	items := make([]Item, 0, len(works))
 	rels := make([]string, 0, len(works))
 	for _, g := range works {
@@ -475,9 +480,10 @@ func (s *Service) ensureIndexLocked(ctx context.Context, strmTaskID int64, root 
 	}
 	defer db.Close()
 	if ver, ok := readIndexMeta(db, "schema"); !ok || ver != indexSchemaVersion {
-		// 任务索引是可重建缓存，不做列迁移；先关闭并删除旧库，兼容 Windows 文件锁。
-		_ = db.Close()
-		RemoveTaskIndex(s.dataDir, strmTaskID)
+		// 展示索引可重建，产物归属不能通过扫盘恢复。
+		if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS items`); err != nil {
+			return err
+		}
 		return s.rebuildIndexLocked(ctx, strmTaskID)
 	}
 	if stored, ok := readIndexMeta(db, "root"); ok && stored != "" {

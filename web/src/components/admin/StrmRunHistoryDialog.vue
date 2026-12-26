@@ -14,7 +14,7 @@ import SplitDialogFrame from "./SplitDialogFrame.vue";
 import { formatTime, formatTimeShort } from "@/utils/format";
 
 const props = defineProps<{
-  tasks: readonly { value: number; label: string; lastScan?: string; lastSummary: string; scanning: boolean }[];
+  tasks: readonly { value: number; label: string; lastScan?: string; scanning: boolean }[];
 }>();
 const emit = defineEmits<{ close: [] }>();
 
@@ -93,19 +93,19 @@ function actionCount(action: StrmRunAction) {
   return page.value?.counts[action] ?? 0;
 }
 
-async function loadEntries(after = 0, nextCursors = [0]) {
+async function loadEntries(nextCursors = [0]) {
   if (taskId.value === null || runId.value === null) return;
   const request = ++requestId;
   loading.value = true;
+  page.value = undefined;
   error.value = "";
   try {
-    const entries = await fetchStrmRunEntries(taskId.value, runId.value, filter.value, after);
+    const entries = await fetchStrmRunEntries(taskId.value, runId.value, filter.value, nextCursors.at(-1) ?? 0);
     if (request !== requestId) return;
     page.value = entries;
     cursors.value = nextCursors;
   } catch (err) {
     if (request !== requestId) return;
-    page.value = undefined;
     cursors.value = [0];
     error.value = getApiErrorMessage(err, "读取同步账单明细失败");
   } finally {
@@ -134,7 +134,7 @@ async function loadHistory() {
     if (runId.value === null) {
       page.value = undefined;
     } else {
-      await loadEntries(cursors.value.at(-1) ?? 0, cursors.value);
+      await loadEntries(cursors.value);
     }
   } catch (err) {
     if (request === requestId) error.value = getApiErrorMessage(err, "读取同步账单失败");
@@ -160,12 +160,11 @@ function selectFilter(value: StrmRunAction | "") {
 
 function nextPage() {
   const after = page.value?.next_after;
-  if (after) void loadEntries(after, [...cursors.value, after]);
+  if (after) void loadEntries([...cursors.value, after]);
 }
 
 function previousPage() {
-  const previous = cursors.value.slice(0, -1);
-  void loadEntries(previous.at(-1) ?? 0, previous);
+  void loadEntries(cursors.value.slice(0, -1));
 }
 
 function selectTask(value: string | number | boolean) {
@@ -220,8 +219,8 @@ watch(
           aria-label="选择 STRM 任务"
           @update:model-value="selectTask"
         />
-        <small v-if="currentTask?.lastScan && currentTask.lastSummary === '无变更'" class="history-rail__recent">
-          {{ formatTimeShort(currentTask.lastScan) }} · 最近执行无变更
+        <small v-if="currentTask?.lastScan && !currentTask.scanning" class="history-rail__recent">
+          最近执行 {{ formatTimeShort(currentTask.lastScan) }}
         </small>
 
         <div v-if="runs.length" class="history-rail__label">执行记录</div>

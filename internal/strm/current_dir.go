@@ -20,6 +20,8 @@ type CurrentDirectoryResult struct {
 	MatchedTaskID      int64
 	Created            int64
 	Updated            int64
+	StrmGeneratedCount int64
+	StrmUpdatedCount   int64
 	SkippedExisting    int64
 	SkippedConflict    int64
 	SkippedPathTooLong int64
@@ -102,7 +104,13 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 	if !ok {
 		return out, domain.Errorf(domain.CodeValidation, "该任务正在运行或刮削元数据，请稍后再试")
 	}
-	defer releaseFiles()
+	var afterRelease func()
+	defer func() {
+		releaseFiles()
+		if afterRelease != nil {
+			afterRelease()
+		}
+	}()
 	out.MatchedTaskID = work.task.ID
 	out.MediaCount = int64(len(work.selected))
 	out.SkippedConflict = work.skippedConflict
@@ -131,18 +139,23 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 			if s.log != nil {
 				s.log.Warn("STRM 当前目录写入失败", "path", relSlash, "err", writeErr)
 			}
-			continue
+			return out, domain.Errorf(domain.CodeInternal, "STRM 写入失败：%s", relSlash)
 		}
 		switch action {
 		case strmFileCreate:
 			out.Created++
+			out.StrmGeneratedCount++
 		case strmFileUpdate:
 			out.Updated++
+			if plan.action == strmFileUpdate || plan.moveLegacy {
+				out.StrmUpdatedCount++
+			}
 		case strmFileConflict:
 			out.SkippedConflict++
 		default:
 			out.SkippedExisting++
 		}
+
 	}
 
 	var plan scanCleanupPlan
@@ -182,6 +195,16 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 	}
 
 	out.Deleted, err = plan.apply(ctx, nil)
+	if err == nil && (out.Created > 0 || out.Updated > 0) {
+		// 发布事件前先让本次任务的文件锁释放，避免关联动作立即刮削触发任务时被拒绝。
+		afterRelease = func() {
+			s.publishStrmUpdated(work.task, ScanResult{
+				StrmGeneratedCount: out.StrmGeneratedCount,
+				StrmUpdatedCount:   out.StrmUpdatedCount,
+				RemovedCount:       out.Deleted,
+			}, domain.StrmRunManual)
+		}
+	}
 	return out, err
 }
 
@@ -302,12 +325,7 @@ func relativeDisplayDirs(taskPath, currentPath string) ([]string, bool) {
 	return strings.Split(rel, "/"), true
 }
 
-// matchTaskForCurrentDirectory 找到当前目录命中的任务，并算出它相对该任务根的目录段。
-//
-// 优先用前端传上来的「目录段数组」：显示路径是用 "/" 拼起来的字符串，目录名自带
-// 斜杠时（例：一个名为 abc/def/ghi 的目录）和三层目录长得一模一样，按字符串相减
-// 会把一个目录名拆成多层，本地就会建出多层目录、并在那个错目录里删文件。
-// 拿不到数组时才退回按显示路径相减（兼容旧前端）。
+// matchTaskForCurrentDirectory 优先使用目录段保留名称中的斜杠，旧客户端才按显示路径匹配。
 func matchTaskForCurrentDirectory(tasks []*domain.StrmTask, currentPath string, currentDirs []string) (*domain.StrmTask, []string) {
 	if len(currentDirs) > 0 {
 		return matchTaskForDirSegments(tasks, currentDirs)

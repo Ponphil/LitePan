@@ -36,6 +36,21 @@ type pendingScan struct {
 	source domain.StrmRunSource
 }
 
+// StrmRunOutcome 是一次执行的内存结果，不受任务状态落库失败影响。
+type StrmRunOutcome struct {
+	Success        bool
+	LastScanStatus string
+	ErrorMessage   string
+}
+
+func strmRunOutcomeFromPatch(patch domain.StrmScanPatch) StrmRunOutcome {
+	return StrmRunOutcome{
+		Success:        patch.LastScanStatus == "ok" || patch.LastScanStatus == "partial" || patch.LastScanStatus == "protected",
+		LastScanStatus: patch.LastScanStatus,
+		ErrorMessage:   patch.ErrorMessage,
+	}
+}
+
 // 已到期的任务保留排队顺序，完成后再次到期只能排到队尾。
 func (s *Service) enqueueRunLocked(task *domain.StrmTask) {
 	if s.running[task.ID] {
@@ -66,7 +81,7 @@ func (s *Service) queuedTasks(tasks []*domain.StrmTask, now time.Time) []*domain
 			continue
 		}
 		_, queued := s.waitingRuns[task.ID]
-		if !pending && !queued && !s.dirtyAccounts[task.AccountID] && !task.LastScan.IsZero() && now.Sub(task.LastScan) < time.Duration(s.effectiveScanIntervalMinutes(task))*time.Minute {
+		if !pending && !queued && !s.dirtyAccounts[task.AccountID] && !task.LastScan.IsZero() && now.Sub(task.LastScan) < time.Duration(s.effectiveScanIntervalMinutes())*time.Minute {
 			continue
 		}
 		s.enqueueRunLocked(task)
@@ -140,10 +155,25 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 	)
 
 	go func() {
-		defer releaseFiles()
+		var outcome StrmRunOutcome
+		var afterRelease func()
+		defer func() {
+			releaseFiles()
+			if afterRelease != nil {
+				afterRelease()
+			}
+		}()
 		defer func() {
 			s.mu.Lock()
 			s.clearTaskRunState(task.ID, task.AccountID)
+			if s.runCompleted == nil {
+				s.runCompleted = make(map[int64]uint64)
+			}
+			s.runCompleted[task.ID]++
+			if s.runOutcomes == nil {
+				s.runOutcomes = make(map[int64]StrmRunOutcome)
+			}
+			s.runOutcomes[task.ID] = outcome
 			s.mu.Unlock()
 		}()
 		defer cancel()
@@ -157,13 +187,11 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 		}
 
 		_ = s.updateScanPersist(task.ID, domain.StrmScanPatch{
-			Status:       domain.StrmStatusRunning,
-			PausedReason: "",
-			ErrorMessage: "",
+			Status: domain.StrmStatusRunning,
 		})
 		token, err := s.ensureToken(ctx)
 		if err != nil {
-			audit.finish(ScanResult{}, err)
+			audit.finish(scanPatchAfterRun(err, ScanResult{}), nil)
 			s.log.Error("STRM 任务令牌准备失败",
 				"task_id", task.ID,
 				"task_name", task.Name,
@@ -175,13 +203,14 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 					s.log.Warn("STRM 任务暂停状态保存失败", "task_id", task.ID, "error", pauseErr)
 				}
 			} else {
-				_ = s.finalizeScanPersist(task.ID, domain.StrmScanPatch{
+				_, _ = s.finalizeScanPersist(task.ID, domain.StrmScanPatch{
 					Status:         domain.StrmStatusActive,
 					ErrorMessage:   err.Error(),
 					LastScan:       time.Now(),
 					LastScanStatus: "failed",
 				})
 			}
+			outcome = StrmRunOutcome{LastScanStatus: "failed", ErrorMessage: err.Error()}
 			return
 		}
 		result, err := ScanTask(ctx, task, ScanDeps{
@@ -201,11 +230,12 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 			recordChange:   recordChange,
 			forceFullScope: !task.InitialScanDone && runMode == domain.StrmRunModeAuto,
 		}, runMode)
-		audit.finish(result, err)
 		patch := scanPatchAfterRun(err, result)
+		audit.finish(patch, result.Failures)
 		patch.LastScan = time.Now()
 		patch.InitialScanDone = !task.InitialScanDone && result.fullScope &&
 			patch.LastScanStatus == "ok" && ctx.Err() == nil
+		outcome = strmRunOutcomeFromPatch(patch)
 		if err != nil && !errors.Is(err, context.Canceled) {
 			s.log.Error("STRM 任务执行失败",
 				"task_id", task.ID,
@@ -233,8 +263,11 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 				"failures", len(result.Failures),
 			)
 		}
-		if err := s.finalizeScanPersist(task.ID, patch); err != nil {
-			s.log.Warn("更新 STRM 扫描状态失败", "task_id", task.ID, "err", err)
+		paused, persistErr := s.finalizeScanPersist(task.ID, patch)
+		if persistErr != nil {
+			s.log.Warn("更新 STRM 扫描状态失败", "task_id", task.ID, "err", persistErr)
+		} else if paused {
+			outcome.Success = false
 		}
 		if err == nil || errors.Is(err, context.Canceled) {
 			s.notifyScanFailures(task, result.Failures)
@@ -242,7 +275,20 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 				s.notifyScanProtected(task, result.ProtectReason)
 			}
 		}
+		if err == nil && !paused && (result.GeneratedCount > 0 || result.UpdatedCount > 0) {
+			// 发布事件前先让本次任务的文件锁释放，避免关联动作立即刮削触发任务时被拒绝。
+			afterRelease = func() { s.publishStrmUpdated(task, result, request.source) }
+		}
 	}()
+}
+
+func (s *Service) TaskRunOutcome(taskID int64) (completed uint64, active bool, outcome StrmRunOutcome, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, pending := s.pendingRun[taskID]
+	_, waiting := s.waitingRuns[taskID]
+	outcome, ok = s.runOutcomes[taskID]
+	return s.runCompleted[taskID], s.running[taskID] || pending || waiting, outcome, ok
 }
 
 func (s *Service) canStartTaskLocked(task *domain.StrmTask, taskConcurrency int) bool {
@@ -273,19 +319,21 @@ func (s *Service) updateScanPersist(taskID int64, patch domain.StrmScanPatch) er
 	return s.repo.UpdateScan(ctx, taskID, patch)
 }
 
-func (s *Service) finalizeScanPersist(taskID int64, patch domain.StrmScanPatch) error {
+func (s *Service) finalizeScanPersist(taskID int64, patch domain.StrmScanPatch) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	task, err := s.repo.Get(ctx, taskID)
 	if err != nil {
-		return err
+		return false, err
 	}
+	paused := false
 	if task.Status == domain.StrmStatusPaused {
+		paused = true
 		patch.Status = task.Status
 		patch.PausedReason = task.PausedReason
 		if patch.ErrorMessage == "" {
 			patch.ErrorMessage = task.ErrorMessage
 		}
 	}
-	return s.repo.UpdateScan(ctx, taskID, patch)
+	return paused, s.repo.UpdateScan(ctx, taskID, patch)
 }

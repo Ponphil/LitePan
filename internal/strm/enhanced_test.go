@@ -470,6 +470,9 @@ func TestEnhancedScanDisabledForBranchTaskAutoRun(t *testing.T) {
 		OutputFolder:       "任务",
 	}
 	_, err := ScanTask(context.Background(), task, ScanDeps{
+		Branches: &recordingBranchRepo{branches: []*domain.StrmBranch{
+			{ParentID: "lib", Path: "/库", BranchType: domain.StrmBranchTypeBase},
+		}},
 		Files:    files,
 		DirCache: newMemDirCache(),
 		StrmDir:  root,

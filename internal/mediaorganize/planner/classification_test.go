@@ -19,6 +19,9 @@ type classificationStub struct {
 func (s classificationStub) Available() bool { return s.available }
 
 func (s classificationStub) Classify(context.Context, classification.Request) (classification.Decision, error) {
+	if !s.available {
+		return classification.Decision{}, classification.ErrUnavailable
+	}
 	return s.decision, nil
 }
 
@@ -279,5 +282,44 @@ func TestSingleSeasonDirWithSeasonChild(t *testing.T) {
 	}
 	if seasonEnsured != 0 {
 		t.Fatalf("不应重复创建季目录: %d", seasonEnsured)
+	}
+}
+
+type classifyOnlyStub struct {
+	decision classification.Decision
+}
+
+func (*classifyOnlyStub) Available() bool {
+	panic("规划器不应再预先调用 Available")
+}
+
+func (s *classifyOnlyStub) Classify(context.Context, classification.Request) (classification.Decision, error) {
+	return s.decision, nil
+}
+
+func TestPlannerUsesClassifyOutcomeWithoutAvailablePrecheck(t *testing.T) {
+	fs := &mockFS{dirs: map[string][]domain.FileItem{
+		"root":  {{ID: "movie", Name: "阿凡达 (2009)", IsDir: true}},
+		"movie": {{ID: "f1", Name: "阿凡达.2009.mkv"}},
+	}}
+	tmdb := &mockTMDB{searchFn: func(string, *int) []map[string]any {
+		return []map[string]any{{"id": 19995, "title": "阿凡达", "release_date": "2009-12-18"}}
+	}}
+	p := planner.New(t.Context(), fs, 1, planner.TaskConfig{
+		TargetDirectoryID: "root",
+		TargetRootID:      "target",
+		ActionType:        "move",
+		UseTMDB:           true,
+		Recursive:         true,
+	}, planner.Settings{"mo_tmdb_api_key": "test-key"}, "task", tmdb, nil, nil, nil)
+	p.SetClassificationEnhancer(&classifyOnlyStub{decision: classification.Decision{
+		Applied: true, Matched: true, Template: "genre", Category: "科幻", RelativeSegments: []string{"电影", "科幻"},
+	}})
+	plan, err := p.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if findEnsureDir(plan.Actions, "科幻") == nil {
+		t.Fatalf("规划器应直接使用 Classify 结果：%+v", plan.Actions)
 	}
 }

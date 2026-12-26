@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -11,8 +12,9 @@ import (
 )
 
 type lifecycleTaskRepo struct {
-	mu    sync.Mutex
-	tasks map[string]*domain.MediaOrganizeTask
+	mu        sync.Mutex
+	tasks     map[string]*domain.MediaOrganizeTask
+	updateErr error
 }
 
 func (r *lifecycleTaskRepo) Create(_ context.Context, task *domain.MediaOrganizeTask) error {
@@ -26,6 +28,9 @@ func (r *lifecycleTaskRepo) Create(_ context.Context, task *domain.MediaOrganize
 func (r *lifecycleTaskRepo) Update(_ context.Context, task *domain.MediaOrganizeTask) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.updateErr != nil {
+		return r.updateErr
+	}
 	if _, ok := r.tasks[task.ID]; ok {
 		copy := *task
 		r.tasks[task.ID] = &copy
@@ -103,5 +108,19 @@ func TestDeleteTaskDuringPlanningRemovesTaskAndPlan(t *testing.T) {
 	}
 	if _, err := os.Stat(svc.planPath(taskID)); !os.IsNotExist(err) {
 		t.Fatalf("规划结束后仍存在计划文件: %v", err)
+	}
+}
+
+func TestCleanupDeletedAccountTasksReportsPlanCleanupError(t *testing.T) {
+	svc := NewService(ServiceOptions{DataDir: t.TempDir()})
+	planPath := svc.planPath("failed-plan")
+	if err := os.MkdirAll(planPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(planPath, "busy"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.CleanupDeletedAccountTasks([]string{"failed-plan"}); err == nil {
+		t.Fatal("整理计划删不掉时账号删除清理必须返回错误，让上层生成警告")
 	}
 }

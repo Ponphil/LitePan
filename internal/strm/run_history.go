@@ -66,9 +66,6 @@ func strmAuditReason(value string) string {
 }
 
 func (a *scanAudit) record(entry domain.StrmRunEntry) {
-	if a == nil {
-		return
-	}
 	entry.Reason = strmAuditReason(entry.Reason)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -91,24 +88,23 @@ func (a *scanAudit) flush() {
 	a.pending = a.pending[:0]
 }
 
-func (a *scanAudit) finish(result ScanResult, runErr error) {
+func (a *scanAudit) finish(patch domain.StrmScanPatch, failures []ScanFailure) {
 	if a == nil {
 		return
 	}
-	for _, failure := range result.Failures {
+	for _, failure := range failures {
 		scanChangeRecorder(a.record).add(domain.StrmRunFailed, string(failure.Kind), failure.Path, failure.Reason)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.flush()
-	patch := scanPatchAfterRun(runErr, result)
 	a.run.Status = patch.LastScanStatus
 	a.run.Reason = strmAuditReason(patch.ErrorMessage)
 	if a.lost {
 		a.run.Reason = strings.TrimPrefix(a.run.Reason+" · 账单部分明细未能保存", " · ")
 	}
 	a.run.FinishedAt = time.Now().UTC().Format(time.RFC3339)
-	a.run.Scanned = result.ScannedCount
+	a.run.Scanned = patch.ScannedCount
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := a.service.runs.Finish(ctx, a.taskID, a.run); err != nil {

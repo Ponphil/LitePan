@@ -119,7 +119,7 @@ func InferSeasonFromTMDBSeasons(dirYear *int, dirName string, tmdbSeasons []map[
 		if dirYear != nil && seasonYear != nil {
 			if *dirYear == *seasonYear {
 				score += 10
-			} else if abs(*dirYear-*seasonYear) <= 1 {
+			} else if absInt(*dirYear-*seasonYear) <= 1 {
 				score += 4
 			}
 		}
@@ -142,12 +142,10 @@ func InferSeasonFromTMDBSeasons(dirYear *int, dirName string, tmdbSeasons []map[
 
 func applyPhysicalSeasonFromAncestors(parsed ParsedMedia, ancestors []Ancestor) (ParsedMedia, bool) {
 	for i := len(ancestors) - 1; i >= 0; i-- {
-		if IsSeasonDirName(ancestors[i].Name) {
-			if sn := ParseSeasonDirNumber(ancestors[i].Name); sn != nil {
-				out := parsed
-				out.Season = sn
-				return out, true
-			}
+		if sn := ParseSeasonDirNumber(ancestors[i].Name); sn != nil {
+			out := parsed
+			out.Season = sn
+			return out, true
 		}
 	}
 	return parsed, false

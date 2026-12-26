@@ -372,6 +372,34 @@ func TestClassifyLoadsAndCachesTMDBDetail(t *testing.T) {
 	}
 }
 
+func TestLoadDetailRejectsInvalidTMDBID(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  map[string]any
+	}{
+		{name: "缺少 id", raw: map[string]any{"name": "影片"}},
+		{name: "id 为 null", raw: map[string]any{"id": nil}},
+		{name: "id 为零", raw: map[string]any{"id": 0}},
+		{name: "id 为小数", raw: map[string]any{"id": 231620.5}},
+		{name: "id 与请求不一致", raw: map[string]any{"id": 231621}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := newService(t, true)
+			loader := &detailLoader{raw: tt.raw}
+			for range 2 {
+				if _, err := svc.loadDetail(context.Background(), loader, "231620", "tv"); err == nil {
+					t.Fatal("无效详情应返回错误")
+				}
+			}
+			if loader.calls != 2 {
+				t.Fatalf("无效详情不应写入缓存，实际请求次数=%d", loader.calls)
+			}
+		})
+	}
+}
+
 func TestClassifyDetailFailureFallsBackToMatchedRoot(t *testing.T) {
 	svc := newService(t, true)
 	cfg := svc.Config()

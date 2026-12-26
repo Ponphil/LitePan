@@ -1,11 +1,13 @@
 package strmscrape
 
 import (
+	"bytes"
 	"encoding/xml"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -24,6 +26,7 @@ type workNFO struct {
 }
 
 type nfoRatings struct {
+	XMLName xml.Name    `xml:"ratings"`
 	Entries []nfoRating `xml:"rating"`
 }
 
@@ -63,19 +66,20 @@ type episodeNFO struct {
 
 var nfoRootCloseRe = regexp.MustCompile(`(?i)</(?:movie|tvshow)\s*>`)
 
-// nfoLooksStandard 文件含 movie/tvshow 根节点才算可用 NFO，压制组的 MediaInfo 文本不算。
-func nfoLooksStandard(path string) bool {
+// 仅保留作品级 NFO，压制组的 MediaInfo 文本仍按缺失处理。
+func readStandardNFO(path string, overwrite bool) []byte {
+	if overwrite {
+		return nil
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return false
+		return nil
 	}
-	lower := strings.ToLower(string(data))
-	return strings.Contains(lower, "<movie") || strings.Contains(lower, "<tvshow")
-}
-
-// nfoWriteNeeded 目标 NFO 不存在或不是标准 NFO 时都要重写，压制组文本对 Kodi/Emby 无用。
-func nfoWriteNeeded(overwrite bool, nfo string) bool {
-	return overwrite || !nfoLooksStandard(nfo)
+	lower := bytes.ToLower(data)
+	if bytes.Contains(lower, []byte("<movie")) || bytes.Contains(lower, []byte("<tvshow")) {
+		return data
+	}
+	return nil
 }
 
 // workMetaPaths 返回电影或剧集的兼容元数据路径。
@@ -106,7 +110,7 @@ func primaryStrmStem(g workGroup) string {
 
 func workHasNFO(g workGroup, mediaType string) bool {
 	for _, p := range workNFOCandidates(g, mediaType) {
-		if nfoLooksStandard(p) {
+		if readStandardNFO(p, false) != nil {
 			return true
 		}
 	}
@@ -115,7 +119,7 @@ func workHasNFO(g workGroup, mediaType string) bool {
 
 func workHasActors(g workGroup, mediaType string) bool {
 	for _, path := range workNFOCandidates(g, mediaType) {
-		if nfoLooksStandard(path) && nfoHasActors(path) {
+		if nfoHasActors(readStandardNFO(path, false)) {
 			return true
 		}
 	}
@@ -226,10 +230,6 @@ func seasonPosterPath(showDir string, season int) string {
 	return filepath.Join(showDir, fmt.Sprintf("season%02d-poster.jpg", season))
 }
 
-func listLocalSeasonNumbers(showDir string) []int {
-	return seasonNumbersFromDirs(listLocalSeasonDirs(showDir))
-}
-
 func seasonNumbersFromDirs(dirs []seasonDir) []int {
 	seen := map[int]struct{}{}
 	var out []int
@@ -243,7 +243,7 @@ func seasonNumbersFromDirs(dirs []seasonDir) []int {
 	return out
 }
 
-func writeWorkNFO(path, mediaType string, info tmdbInfo, actors []nfoActor) error {
+func (w scrapeWrites) writeWorkNFO(path, mediaType string, info tmdbInfo, actors []nfoActor) error {
 	root := "movie"
 	if mediaType == MediaTypeTV {
 		root = "tvshow"
@@ -259,83 +259,52 @@ func writeWorkNFO(path, mediaType string, info tmdbInfo, actors []nfoActor) erro
 	if info.Year != nil && *info.Year > 0 {
 		nfo.Year = strconv.Itoa(*info.Year)
 	}
-	if info.Rating > 0 && info.Rating <= 10 {
-		nfo.Ratings = &nfoRatings{Entries: []nfoRating{{Name: "tmdb", Max: "10", Default: "true", Value: strconv.FormatFloat(info.Rating, 'f', -1, 64)}}}
-	}
-	return writeXML(path, nfo)
+	nfo.Ratings = tmdbRatings(info.Rating)
+	return w.writeXML(path, nfo)
 }
 
-// nfoHasRating 已有评分节点时保留用户/旧刮削写入的内容。
-func nfoHasRating(path string) bool {
-	data, err := os.ReadFile(path)
-	return err == nil && (strings.Contains(string(data), "<rating") || strings.Contains(string(data), "<ratings"))
-}
-
-// appendNFORating 只补缺失的评分，不覆盖 NFO 中已有的标题、简介、演员等内容。
-func appendNFORating(path string, rating float64) error {
-	if rating <= 0 || rating > 10 || nfoHasRating(path) {
+func tmdbRatings(score float64) *nfoRatings {
+	if score <= 0 || score > 10 {
 		return nil
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
+	return &nfoRatings{Entries: []nfoRating{{Name: "tmdb", Max: "10", Default: "true", Value: strconv.FormatFloat(score, 'f', -1, 64)}}}
+}
+
+func nfoHasActors(data []byte) bool {
+	return bytes.Contains(bytes.ToLower(data), []byte("<actor>"))
+}
+
+// 只插入缺失字段，保留原 XML 的格式和自定义节点。
+func (w scrapeWrites) patchWorkNFO(path string, data []byte, actors []nfoActor, ratings *nfoRatings) error {
 	matches := nfoRootCloseRe.FindAllIndex(data, -1)
 	if len(matches) == 0 {
 		return fmt.Errorf("NFO 缺少 movie/tvshow 根节点")
 	}
-	idx := matches[len(matches)-1][0]
-	fragment := fmt.Sprintf("  <ratings>\n    <rating name=\"tmdb\" max=\"10\" default=\"true\">\n      <value>%s</value>\n    </rating>\n  </ratings>\n", strconv.FormatFloat(rating, 'f', -1, 64))
-	data = append(data[:idx], append([]byte(fragment), data[idx:]...)...)
-	return os.WriteFile(path, data, 0o644)
-}
-
-func nfoHasActors(path string) bool {
-	data, err := os.ReadFile(path)
-	return err == nil && strings.Contains(strings.ToLower(string(data)), "<actor>")
-}
-
-// appendNFOActors 在仅补缺模式下保留已有 NFO 的全部内容，只补入演员节点。
-func appendNFOActors(path string, actors []nfoActor) error {
-	if len(actors) == 0 || nfoHasActors(path) {
-		return nil
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
+	var fragment bytes.Buffer
+	enc := xml.NewEncoder(&fragment)
+	enc.Indent("  ", "  ")
+	if err := enc.Encode(actors); err != nil {
 		return err
 	}
-	matches := nfoRootCloseRe.FindAllIndex(data, -1)
-	if len(matches) == 0 {
-		return fmt.Errorf("NFO 缺少 movie/tvshow 根节点")
+	if err := enc.Encode(ratings); err != nil {
+		return err
 	}
+	fragment.WriteByte('\n')
 	idx := matches[len(matches)-1][0]
-	var fragments strings.Builder
-	for _, actor := range actors {
-		raw, err := xml.Marshal(actor)
-		if err != nil {
-			return err
-		}
-		fragments.WriteString("  ")
-		fragments.Write(raw)
-		fragments.WriteByte('\n')
-	}
-	updated := append([]byte{}, data[:idx]...)
-	updated = append(updated, []byte(fragments.String())...)
-	updated = append(updated, data[idx:]...)
-	return os.WriteFile(path, updated, 0o644)
+	return w.write(path, slices.Concat(data[:idx], fragment.Bytes(), data[idx:]))
 }
 
-func writeSeasonNFO(path string, season int, title, plot, premiered string) error {
+func (w scrapeWrites) writeSeasonNFO(path string, season int, title, plot, premiered string) error {
 	nfo := seasonNFO{
 		Title:        strings.TrimSpace(title),
 		SeasonNumber: fmt.Sprintf("%d", season),
 		Plot:         strings.TrimSpace(plot),
 		Premiered:    strings.TrimSpace(premiered),
 	}
-	return writeXML(path, nfo)
+	return w.writeXML(path, nfo)
 }
 
-func writeEpisodeNFO(path, title, showTitle, plot, aired, tmdbID string, season, episode int) error {
+func (w scrapeWrites) writeEpisodeNFO(path, title, showTitle, plot, aired, tmdbID string, season, episode int) error {
 	nfo := episodeNFO{
 		Title:     strings.TrimSpace(title),
 		Season:    fmt.Sprintf("%d", season),
@@ -345,30 +314,20 @@ func writeEpisodeNFO(path, title, showTitle, plot, aired, tmdbID string, season,
 		TMDBID:    strings.TrimSpace(tmdbID),
 		ShowTitle: strings.TrimSpace(showTitle),
 	}
-	return writeXML(path, nfo)
+	return w.writeXML(path, nfo)
 }
 
-func writeXML(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
+func (w scrapeWrites) writeXML(path string, v any) error {
 	data, err := xml.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
 	body := append([]byte(xml.Header), data...)
 	body = append(body, '\n')
-	return os.WriteFile(path, body, 0o644)
+	return w.write(path, body)
 }
 
 func fileExists(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && !st.IsDir()
-}
-
-func writeImageFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o644)
 }

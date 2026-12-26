@@ -3,16 +3,19 @@ package strm
 import (
 	"context"
 	"fmt"
+	"litepan/internal/cache"
 	"litepan/internal/core/driverexec"
 	"litepan/internal/domain"
 	"litepan/internal/driver"
 	"litepan/internal/file"
 	"litepan/internal/playback"
 	"litepan/internal/settings"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type metadataTestDriver struct {
@@ -164,66 +167,96 @@ func TestWalkBaseBranchEntryTreatsSkippedLocalSTRMAsSubtreeMedia(t *testing.T) {
 	deps := ScanDeps{Files: files}
 	scope := scanScope{parentID: "show", relDirs: []string{"电视剧"}, baseEntry: true}
 
-	harvest := newScanHarvest()
-
-	children, _, err := walkBaseBranchEntry(
-		context.Background(), task, deps, scope,
-		scanRules{mediaExts: map[string]struct{}{"mkv": {}}, metadataExts: map[string]struct{}{"jpg": {}}, maxMetadataBytes: 10 << 20, syncMetadata: true, outputRelDir: "任务"},
-		make(map[string]struct{}), root, &harvest, nil,
-	)
-	if err != nil {
-		t.Fatalf("扫描基础分支: %v", err)
-	}
-	if len(children) != 0 {
-		t.Fatalf("本地已有STRM的子树不应重新扫描，children=%d", len(children))
-	}
-	if _, ok := harvest.state.skippedDirs[dirKey([]string{"电视剧", "Season 1"})]; !ok {
-		t.Fatal("本地已有STRM的子树应记录为跳过目录")
-	}
-
-	got := filterMetadataItems(harvest.metadataItems, harvest.dirHasMedia, harvest.subtreeHasMedia, true, nil)
-	if len(got) != 1 || got[0].relPath != filepath.Join("任务", "电视剧", "poster.jpg") {
-		t.Fatalf("开启父目录元数据后应保留海报，结果=%v", metadataPaths(got))
+	for _, enabled := range []bool{false, true} {
+		harvest := newScanHarvest(enabled)
+		children, remote, err := walkBaseBranchEntry(
+			t.Context(), task, deps, scope,
+			scanRules{mediaExts: map[string]struct{}{"mkv": {}}, metadataExts: map[string]struct{}{"jpg": {}}, maxMetadataBytes: 10 << 20, syncMetadata: enabled, outputRelDir: "任务"},
+			make(map[string]struct{}), root, &harvest,
+		)
+		if err != nil {
+			t.Fatalf("扫描基础分支: %v", err)
+		}
+		if _, ok := remote["Season 1"]; !ok || len(children) != 0 {
+			t.Fatalf("已有STRM的子树应保留在远端清单但不重新扫描：%v，%v", remote, children)
+		}
+		if _, ok := harvest.state.skippedDirs[dirKey([]string{"电视剧", "Season 1"})]; !ok {
+			t.Fatal("本地已有STRM的子树应记录为跳过目录")
+		}
+		if !enabled {
+			if harvest.state.metadataDirs != nil || harvest.dirHasMedia != nil || harvest.subtreeHasMedia != nil || len(harvest.metadataItems) != 0 {
+				t.Fatal("关闭元数据同步后不应构建元数据集合")
+			}
+			continue
+		}
+		got := filterMetadataItems(harvest.metadataItems, harvest.dirHasMedia, harvest.subtreeHasMedia, true, nil)
+		if len(got) != 1 || got[0].relPath != filepath.Join("任务", "电视剧", "poster.jpg") {
+			t.Fatalf("开启父目录元数据后应保留海报，结果=%v", metadataPaths(got))
+		}
 	}
 }
 
-func TestWalkBaseBranchEntrySkipsBranchProbeWithoutRepository(t *testing.T) {
-	t.Parallel()
-
-	drv := &metadataTestDriver{
-		items: map[string][]domain.FileItem{
-			"show": {
-				{ID: "season-1", Name: "Season 1", IsDir: true},
-			},
-			"season-1": {
-				{ID: "episode-1", Name: "S01E01.mkv", Size: 10 << 20},
-			},
+func TestBranchScanListsNewFoldersOnceAndMonitorsOnlySeries(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"流浪地球", "无间道", "旧片"} {
+		if err := os.MkdirAll(filepath.Join(root, "任务", "电影", name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{"无间道/poster.jpg", "旧片/影片.STRM"} {
+		if err := os.WriteFile(filepath.Join(root, "任务", "电影", path), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := &recordingBranchRepo{branches: []*domain.StrmBranch{
+		{ParentID: "movies", Path: "/电影", RelativePath: "电影", BranchType: domain.StrmBranchTypeBase},
+		{ParentID: "tv", Path: "/电视剧", RelativePath: "电视剧", BranchType: domain.StrmBranchTypeBase},
+	}}
+	drv := &metadataTestDriver{listCalls: make(map[string]int), items: map[string][]domain.FileItem{
+		"": {{ID: "movies", Name: "电影", IsDir: true}, {ID: "tv", Name: "电视剧", IsDir: true}},
+		"movies": {
+			{ID: "empty", Name: "流浪地球", IsDir: true},
+			{ID: "art", Name: "无间道", IsDir: true},
+			{ID: "old", Name: "旧片", IsDir: true},
 		},
-		listCalls: make(map[string]int),
-	}
+		"empty":  {{ID: "a", Name: "流浪地球.mkv"}, {ID: "subs", Name: "Subs", IsDir: true}},
+		"subs":   {{ID: "sub", Name: "S01E01.srt"}},
+		"art":    {{ID: "b", Name: "无间道.mkv"}, {ID: "extras", Name: "花絮", IsDir: true}},
+		"tv":     {{ID: "show", Name: "狂飙", IsDir: true}, {ID: "flat", Name: "剥茧", IsDir: true}},
+		"show":   {{ID: "season", Name: "Season 01", IsDir: true}},
+		"season": {{ID: "c", Name: "01.mkv"}},
+		"flat":   {{ID: "d", Name: "剥茧.S01E01.mkv"}},
+	}}
 	files := file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
-	task := &domain.StrmTask{ID: 1, AccountID: 1, OutputFolder: "任务"}
-	deps := ScanDeps{Files: files}
-	scope := scanScope{parentID: "show", relDirs: []string{"电视剧"}, baseEntry: true}
+	task := &domain.StrmTask{
+		ID: 1, AccountID: 1, Path: "/", ParentID: "0", Recursive: true,
+		OutputFolder: "任务", Extensions: "mkv", ScanMode: domain.StrmScanModeIncrementalUpdate,
+	}
+	deps := ScanDeps{Files: files, Branches: repo, StrmDir: root, Token: scannerTestToken}
+	result, err := ScanTask(t.Context(), task, deps, domain.StrmRunModeBranch)
+	if err != nil || result.GeneratedCount != 4 || len(result.Failures) != 0 {
+		t.Fatalf("分支扫描结果=%+v，错误=%v", result, err)
+	}
+	want := map[string]int{"": 1, "movies": 1, "tv": 1, "empty": 1, "art": 1, "subs": 1, "extras": 1, "show": 1, "season": 1, "flat": 1}
+	if !maps.Equal(drv.listCalls, want) {
+		t.Errorf("目录读取次数=%v，期望=%v", drv.listCalls, want)
+	}
+	if len(repo.created) != 2 || repo.created[0].Path != "/电视剧/狂飙" || repo.created[1].Path != "/电视剧/剥茧" {
+		t.Fatalf("自动监控应只包含两部剧，实际创建 %d 条", len(repo.created))
+	}
 
-	harvest := newScanHarvest()
-
-	children, _, err := walkBaseBranchEntry(
-		context.Background(), task, deps, scope,
-		scanRules{mediaExts: map[string]struct{}{"mkv": {}}, outputRelDir: "任务"},
-		make(map[string]struct{}), t.TempDir(), &harvest, nil,
-	)
-	if err != nil {
-		t.Fatalf("扫描基础分支: %v", err)
+	for _, b := range repo.created {
+		if !b.Recursive || b.RetentionDays != 30 || b.ExpiresAt.IsZero() {
+			t.Fatalf("自动监控配置异常：%+v", b)
+		}
 	}
-	if len(children) != 1 {
-		t.Fatalf("children=%d, want 1", len(children))
-	}
-	if got := drv.listCalls["show"]; got != 1 {
-		t.Fatalf("根目录 List 次数=%d, want 1", got)
-	}
-	if got := drv.listCalls["season-1"]; got != 0 {
-		t.Fatalf("未启用分支仓库时不应预探测子目录，season-1 List 次数=%d", got)
+	repo.branches = append(repo.branches, repo.created...)
+	clear(drv.listCalls)
+	drv.items["flat"] = append(drv.items["flat"], domain.FileItem{ID: "e", Name: "剥茧.S01E02.mkv"})
+	result, err = ScanTask(t.Context(), task, deps, domain.StrmRunModeBranch)
+	want = map[string]int{"": 1, "movies": 1, "tv": 1, "show": 1, "season": 1, "flat": 1}
+	if err != nil || result.GeneratedCount != 1 || !maps.Equal(drv.listCalls, want) || len(repo.created) != 2 {
+		t.Fatalf("再次扫描结果=%+v，错误=%v，目录读取次数=%v", result, err, drv.listCalls)
 	}
 }
 
@@ -641,21 +674,8 @@ func TestLocalChildDirsWithStrmFindsNestedChildSubtrees(t *testing.T) {
 }
 
 // TestCleanupProtectReason 覆盖清理范围级空保护与明确删除放行。
-func TestScanTaskAllowsExplicitDirectoryDeletionAfterNonEmptyListing(t *testing.T) {
-	root := t.TempDir()
-	for _, rel := range []string{"任务/keep.strm", "任务/已消失目录/a.strm"} {
-		full := filepath.Join(root, rel)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, ownedTestSTRM(filepath.Base(full)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	drv := &metadataTestDriver{items: map[string][]domain.FileItem{
-		"library": {{ID: "keep-id", Name: "keep.mkv", Size: 1 << 20}},
-	}}
+func newCleanupScan(root string, remote []domain.FileItem) (*domain.StrmTask, ScanDeps) {
+	drv := &metadataTestDriver{items: map[string][]domain.FileItem{"library": remote}}
 	files := file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
 	task := &domain.StrmTask{
 		ID:           1,
@@ -666,26 +686,22 @@ func TestScanTaskAllowsExplicitDirectoryDeletionAfterNonEmptyListing(t *testing.
 		Extensions:   "mkv",
 		OutputFolder: "任务",
 	}
+	return task, ScanDeps{Files: files, StrmDir: root, Token: scannerTestToken}
+}
 
-	result, err := ScanTask(context.Background(), task, ScanDeps{Files: files, StrmDir: root, Token: scannerTestToken}, domain.StrmRunModeAuto)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Protected {
-		t.Fatalf("小规模且远端明确消失的目录应正常同步删除：%+v", result)
-	}
-	if result.RemovedCount != 1 {
-		t.Fatalf("应删除消失目录中的 1 个 STRM，实际=%d", result.RemovedCount)
-	}
-	if _, err := os.Stat(filepath.Join(root, "任务", "已消失目录")); !os.IsNotExist(err) {
-		t.Fatalf("远端明确消失的小目录应被同步删除，stat err=%v", err)
-	}
+func TestScanTaskAllowsExplicitDirectoryDeletionAfterNonEmptyListing(t *testing.T) {
+	checkSmallCleanup(t, "已消失目录/a.strm", "已消失目录")
 }
 
 func TestScanTaskStillAllowsNormalSmallCleanup(t *testing.T) {
+	checkSmallCleanup(t, "stale.strm", "stale.strm")
+}
+
+func checkSmallCleanup(t *testing.T, staleFile, removedPath string) {
+	t.Helper()
 	root := t.TempDir()
-	for _, rel := range []string{"任务/keep.strm", "任务/stale.strm"} {
-		full := filepath.Join(root, rel)
+	for _, rel := range []string{"keep.strm", staleFile} {
+		full := filepath.Join(root, "任务", rel)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -694,32 +710,16 @@ func TestScanTaskStillAllowsNormalSmallCleanup(t *testing.T) {
 		}
 	}
 
-	drv := &metadataTestDriver{items: map[string][]domain.FileItem{
-		"library": {{ID: "keep-id", Name: "keep.mkv", Size: 1 << 20}},
-	}}
-	files := file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
-	task := &domain.StrmTask{
-		ID:           1,
-		AccountID:    1,
-		ParentID:     "library",
-		Recursive:    true,
-		ScanMode:     domain.StrmScanModeIncrementalUpdate,
-		Extensions:   "mkv",
-		OutputFolder: "任务",
+	task, deps := newCleanupScan(root, []domain.FileItem{{ID: "keep-id", Name: "keep.mkv", Size: 1 << 20}})
+	result, err := ScanTask(t.Context(), task, deps, domain.StrmRunModeAuto)
+	if err != nil || result.Protected || result.RemovedCount != 1 {
+		t.Fatalf("应只清理一个过期 STRM：%+v，%v", result, err)
 	}
-
-	result, err := ScanTask(context.Background(), task, ScanDeps{Files: files, StrmDir: root, Token: scannerTestToken}, domain.StrmRunModeAuto)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(root, "任务", removedPath)); !os.IsNotExist(err) {
+		t.Fatalf("应删除 %s，实际错误：%v", removedPath, err)
 	}
-	if result.Protected {
-		t.Fatalf("小量正常清理不应触发保护：%+v", result)
-	}
-	if result.RemovedCount != 1 {
-		t.Fatalf("应清理 1 个过期 STRM，实际=%d", result.RemovedCount)
-	}
-	if _, err := os.Stat(filepath.Join(root, "任务", "stale.strm")); !os.IsNotExist(err) {
-		t.Fatalf("过期 STRM 应被删除，stat err=%v", err)
+	if _, err := os.Stat(filepath.Join(root, "任务", "keep.strm")); err != nil {
+		t.Fatalf("远端仍存在的 STRM 应保留：%v", err)
 	}
 }
 
@@ -818,6 +818,47 @@ func (r *safetyBranchRepo) ListByTask(context.Context, int64) ([]*domain.StrmBra
 func (r *safetyBranchRepo) DeleteExpired(context.Context, int64) (int, error) { return 0, nil }
 
 func TestManualBranchAllowsEmptyBaseCleanup(t *testing.T) {
+	checkMissingBranchCleanup(t, domain.StrmRunModeBranch, []domain.FileItem{})
+}
+
+func TestMovedBranchDoesNotScanOldIDOrRemoveLocalFiles(t *testing.T) {
+	for _, typ := range []string{domain.StrmBranchTypeBase, domain.StrmBranchTypeTemporary} {
+		t.Run(typ, func(t *testing.T) {
+			root := t.TempDir()
+			local := filepath.Join(root, "任务", "新片", "原片.strm")
+			if err := os.MkdirAll(filepath.Dir(local), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(local, ownedTestSTRM("原片.mkv"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			repo := &safetyBranchRepo{branches: []*domain.StrmBranch{{ID: 1, AccountID: 1, ParentID: "moved", Path: "/影视/新片", RelativePath: "新片", BranchType: typ, Recursive: true}}}
+			drv := &metadataTestDriver{listCalls: map[string]int{}, items: map[string][]domain.FileItem{"659": {{ID: "other", Name: "其他", IsDir: true}}, "moved": {{ID: "film", Name: "范围外.mkv"}}}}
+			c := cache.NewService(cache.Options{})
+			defer c.Close()
+			c.Set(cache.DirKey(1, "659"), cache.DirList{{ID: "moved", Name: "新片", IsDir: true}}, time.Hour)
+			files := file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), c, nil, nil, nil, nil)
+			if old, err := files.List(t.Context(), 1, "659", false); err != nil || len(old) != 1 || old[0].ID != "moved" || drv.listCalls["659"] != 0 {
+				t.Fatalf("预置旧缓存未命中：%v，%v", old, err)
+			}
+			task := &domain.StrmTask{ID: 1, AccountID: 1, Path: "/影视", ParentID: "659", Recursive: true, OutputFolder: "任务", Extensions: "mkv", ScanMode: domain.StrmScanModeIncrementalUpdate}
+			res, err := ScanTask(t.Context(), task, ScanDeps{Files: files, Branches: repo, StrmDir: root, Token: scannerTestToken}, domain.StrmRunModeBranch)
+			if err != nil || len(res.Failures) != 1 || drv.listCalls["659"] != 1 || drv.listCalls["moved"] != 0 || res.GeneratedCount != 0 || len(repo.deleted) != 0 {
+				t.Fatalf("失效分支应提示并跳过：请求 %v，删除 %v，结果 %+v，错误 %v", drv.listCalls, repo.deleted, res, err)
+			}
+			if _, err := os.Stat(local); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestAutoBranchDeletesMissingBranchAfterNonEmptyBaseListing(t *testing.T) {
+	checkMissingBranchCleanup(t, domain.StrmRunModeAuto, []domain.FileItem{{ID: "readme-id", Name: "说明.txt", Size: 128}})
+}
+
+func checkMissingBranchCleanup(t *testing.T, mode string, baseItems []domain.FileItem) {
+	t.Helper()
 	root := t.TempDir()
 	localDir := filepath.Join(root, "任务", "电影")
 	if err := os.MkdirAll(localDir, 0o755); err != nil {
@@ -831,19 +872,19 @@ func TestManualBranchAllowsEmptyBaseCleanup(t *testing.T) {
 		{ID: 1, TaskID: 1, ParentID: "base-id", Path: "/云影音", BranchType: domain.StrmBranchTypeBase},
 		{ID: 2, TaskID: 1, ParentID: "movie-id", Path: "/云影音/电影", RelativePath: "电影", Recursive: true, BranchType: domain.StrmBranchTypeTemporary},
 	}}
-	drv := &metadataTestDriver{items: map[string][]domain.FileItem{"base-id": {}}}
+	drv := &metadataTestDriver{items: map[string][]domain.FileItem{"base-id": baseItems}}
 	files := file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
 	task := &domain.StrmTask{
-		ID:                 1,
-		AccountID:          1,
-		Path:               "/云影音",
+		ID:        1,
+		AccountID: 1,
+		Path:      "/云影音", ParentID: "base-id",
 		BranchCheckEnabled: true,
 		ScanMode:           domain.StrmScanModeIncrementalUpdate,
 		Extensions:         "mkv",
 		OutputFolder:       "任务",
 	}
 
-	result, err := ScanTask(context.Background(), task, ScanDeps{Files: files, Branches: repo, StrmDir: root, Token: scannerTestToken}, domain.StrmRunModeBranch)
+	result, err := ScanTask(t.Context(), task, ScanDeps{Files: files, Branches: repo, StrmDir: root, Token: scannerTestToken}, mode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -855,49 +896,6 @@ func TestManualBranchAllowsEmptyBaseCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(localDir); !os.IsNotExist(err) {
 		t.Fatalf("消失分支的本地目录应被同步删除，stat err=%v", err)
-	}
-}
-
-func TestAutoBranchDeletesMissingBranchAfterNonEmptyBaseListing(t *testing.T) {
-	root := t.TempDir()
-	localDir := filepath.Join(root, "任务", "电影")
-	if err := os.MkdirAll(localDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(localDir, "a.strm"), ownedTestSTRM("a.mkv"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	repo := &safetyBranchRepo{branches: []*domain.StrmBranch{
-		{ID: 1, TaskID: 1, ParentID: "base-id", Path: "/云影音", BranchType: domain.StrmBranchTypeBase},
-		{ID: 2, TaskID: 1, ParentID: "movie-id", Path: "/云影音/电影", RelativePath: "电影", Recursive: true, BranchType: domain.StrmBranchTypeTemporary},
-	}}
-	drv := &metadataTestDriver{items: map[string][]domain.FileItem{
-		"base-id": {{ID: "readme-id", Name: "说明.txt", Size: 128}},
-	}}
-	files := file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
-	task := &domain.StrmTask{
-		ID:                 1,
-		AccountID:          1,
-		Path:               "/云影音",
-		BranchCheckEnabled: true,
-		ScanMode:           domain.StrmScanModeIncrementalUpdate,
-		Extensions:         "mkv",
-		OutputFolder:       "任务",
-	}
-
-	result, err := ScanTask(context.Background(), task, ScanDeps{Files: files, Branches: repo, StrmDir: root, Token: scannerTestToken}, domain.StrmRunModeAuto)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Protected {
-		t.Fatalf("基准目录非空且目标分支缺失时应视为明确删除：%+v", result)
-	}
-	if len(repo.deleted) != 1 || repo.deleted[0] != 2 {
-		t.Fatalf("明确消失的分支记录应在清理后删除：deleted=%v", repo.deleted)
-	}
-	if _, err := os.Stat(localDir); !os.IsNotExist(err) {
-		t.Fatalf("明确消失的分支目录应同步删除，stat err=%v", err)
 	}
 }
 
@@ -913,19 +911,8 @@ func TestScanTaskManualAllowsEmptyCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	drv := &metadataTestDriver{items: map[string][]domain.FileItem{"library": {}}}
-	files := file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
-	task := &domain.StrmTask{
-		ID:           1,
-		AccountID:    1,
-		ParentID:     "library",
-		Recursive:    true,
-		ScanMode:     domain.StrmScanModeIncrementalUpdate,
-		Extensions:   "mkv",
-		OutputFolder: "任务",
-	}
-
-	result, err := ScanTask(context.Background(), task, ScanDeps{Files: files, StrmDir: root, Token: scannerTestToken}, domain.StrmRunModeFull)
+	task, deps := newCleanupScan(root, []domain.FileItem{})
+	result, err := ScanTask(t.Context(), task, deps, domain.StrmRunModeFull)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -997,8 +984,8 @@ func TestCollectCleanupImpact(t *testing.T) {
 	}
 }
 
-// TestScanTaskProtectsLargeEmptyCleanup 自动扫描大批量空结果：本地 1001 个 STRM、远端 0 → 保护，本地保留。
-func TestScanTaskProtectsLargeEmptyCleanup(t *testing.T) {
+func prepareLargeCleanup(t *testing.T) (*domain.StrmTask, ScanDeps) {
+	t.Helper()
 	root := t.TempDir()
 	outDir := filepath.Join(root, "任务")
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
@@ -1009,27 +996,19 @@ func TestScanTaskProtectsLargeEmptyCleanup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	drv := &metadataTestDriver{items: map[string][]domain.FileItem{"library": {}}}
-	files := file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
-	task := &domain.StrmTask{
-		ID:           1,
-		AccountID:    1,
-		ParentID:     "library",
-		Recursive:    true,
-		ScanMode:     domain.StrmScanModeIncrementalUpdate,
-		Extensions:   "mkv",
-		OutputFolder: "任务",
-	}
+	return newCleanupScan(root, []domain.FileItem{})
+}
+
+func TestScanTaskProtectsLargeEmptyCleanup(t *testing.T) {
+	task, deps := prepareLargeCleanup(t)
 	var protected int
-	result, err := ScanTask(context.Background(), task, ScanDeps{
-		Files: files, StrmDir: root, Token: scannerTestToken,
-		recordChange: func(entry domain.StrmRunEntry) {
-			if entry.Action != domain.StrmRunProtected || entry.Kind != "strm" {
-				t.Errorf("保护时不能记为实际操作：%+v", entry)
-			}
-			protected++
-		},
-	}, domain.StrmRunModeAuto)
+	deps.recordChange = func(entry domain.StrmRunEntry) {
+		if entry.Action != domain.StrmRunProtected || entry.Kind != "strm" {
+			t.Errorf("保护时不能记为实际操作：%+v", entry)
+		}
+		protected++
+	}
+	result, err := ScanTask(t.Context(), task, deps, domain.StrmRunModeAuto)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1042,42 +1021,22 @@ func TestScanTaskProtectsLargeEmptyCleanup(t *testing.T) {
 	if protected != strmDeleteThreshold+1 {
 		t.Fatalf("保护清单应包含所有候选，实际 %d", protected)
 	}
-	if _, err := os.Stat(filepath.Join(outDir, "f0000.strm")); err != nil {
+	if _, err := os.Stat(filepath.Join(deps.StrmDir, task.OutputFolder, "f0000.strm")); err != nil {
 		t.Fatalf("保护时本地 STRM 应保留：%v", err)
 	}
 }
 
 // TestScanTaskManualAllowsLargeCleanup 手动执行视为确认：大批量清理放行。
 func TestScanTaskManualAllowsLargeCleanup(t *testing.T) {
-	root := t.TempDir()
-	outDir := filepath.Join(root, "任务")
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < int(strmDeleteThreshold)+1; i++ {
-		if err := os.WriteFile(filepath.Join(outDir, fmt.Sprintf("f%04d.strm", i)), ownedTestSTRM(fmt.Sprintf("f%04d.mkv", i)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	drv := &metadataTestDriver{items: map[string][]domain.FileItem{"library": {}}}
-	files := file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
-	task := &domain.StrmTask{
-		ID:           1,
-		AccountID:    1,
-		ParentID:     "library",
-		Recursive:    true,
-		ScanMode:     domain.StrmScanModeIncrementalUpdate,
-		Extensions:   "mkv",
-		OutputFolder: "任务",
-	}
-	result, err := ScanTask(context.Background(), task, ScanDeps{Files: files, StrmDir: root, Token: scannerTestToken}, domain.StrmRunModeFull)
+	task, deps := prepareLargeCleanup(t)
+	result, err := ScanTask(t.Context(), task, deps, domain.StrmRunModeFull)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Protected {
 		t.Fatalf("手动执行应放行大批量清理：%+v", result)
 	}
-	if _, err := os.Stat(filepath.Join(outDir, "f0000.strm")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(deps.StrmDir, task.OutputFolder, "f0000.strm")); !os.IsNotExist(err) {
 		t.Fatalf("手动执行应删除本地 STRM，stat err=%v", err)
 	}
 }

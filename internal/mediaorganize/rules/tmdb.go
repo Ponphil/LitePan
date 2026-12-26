@@ -402,13 +402,6 @@ func PickBestTitleForTMDB(candidates ...string) string {
 	return cleaned[0]
 }
 
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
-}
-
 var (
 	hanOnlyRe    = regexp.MustCompile(`[^\p{Han}]`)
 	docuPrefixRe = regexp.MustCompile(`(舞台剧|纪录片|歌剧|幕后|制作纪录)`)

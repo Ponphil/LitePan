@@ -122,9 +122,6 @@ func metaFileExtension(name string, metaExts map[string]struct{}) string {
 		if _, ok := metaExts[combined]; ok {
 			return combined
 		}
-		if _, ok := metaExts[suffix]; ok {
-			return suffix
-		}
 	}
 	return ""
 }
@@ -168,4 +165,56 @@ func MatchMetaFilePrefix(name string, matchBases []string, metaExts map[string]s
 		}
 	}
 	return ""
+}
+
+var seasonPosterName = regexp.MustCompile(`^season(?:[0-9]+|-specials)-poster$`)
+
+func sharedMediaImageStem(stem string) bool {
+	switch stem {
+	case "poster", "fanart", "folder", "thumb", "backdrop", "banner", "landscape",
+		"clearlogo", "clearart", "logo", "discart", "keyart":
+		return true
+	}
+	return false
+}
+
+func sharedMediaImageExtension(ext string) bool {
+	switch ext {
+	case "jpg", "jpeg", "png", "webp", "bmp", "gif":
+		return true
+	}
+	return false
+}
+
+func hasSharedMediaImageName(name string) (stem string, ok bool) {
+	dot := strings.LastIndex(name, ".")
+	if dot <= 0 {
+		return "", false
+	}
+	ext := name[dot+1:]
+	stem = name[:dot]
+	if !sharedMediaImageExtension(ext) {
+		return "", false
+	}
+	return stem, sharedMediaImageStem(stem) || seasonPosterName.MatchString(stem)
+}
+
+// IsSharedMediaSidecarName 是 STRM 目录清理与作品级元数据跟随共用的名字白名单。
+func IsSharedMediaSidecarName(name string) bool {
+	name = strings.ToLower(name)
+	if name == "movie.nfo" || name == "tvshow.nfo" || name == "season.nfo" {
+		return true
+	}
+	_, ok := hasSharedMediaImageName(name)
+	return ok
+}
+
+// IsTVShowRootMetadataName 只认电视剧作品根可识别的本地元数据，不按扩展名泛化。
+func IsTVShowRootMetadataName(name string) bool {
+	name = strings.ToLower(name)
+	if name == "tvshow.nfo" {
+		return true
+	}
+	_, ok := hasSharedMediaImageName(name)
+	return ok
 }

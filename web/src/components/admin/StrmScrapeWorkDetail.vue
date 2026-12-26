@@ -82,10 +82,6 @@ function handlePlayer(player: ExternalPlayer) {
     playWith(player, moviePlayURL.value);
     return;
   }
-  if (isSeries.value && !props.detail?.episodes?.length) {
-    toast.error("还没有可播放的分集");
-    return;
-  }
   pendingPlayer.value = player;
 }
 
@@ -147,7 +143,7 @@ defineExpose({ focusTitle });
             </AppButton>
             <AppButton type="button" variant="secondary" size="sm" :disabled="busy" @click="emit('match')">重新匹配</AppButton>
           </div>
-          <span v-if="externalPlayers.length" class="work-hero__actions-sep" aria-hidden="true"></span>
+          <span class="work-hero__actions-sep" aria-hidden="true"></span>
           <div class="work-hero__players" role="group" aria-label="外部播放器">
             <button
               v-for="player in externalPlayers"
@@ -159,8 +155,7 @@ defineExpose({ focusTitle });
               @click="handlePlayer(player)"
             >
               <span class="work-hero__player-tip" aria-hidden="true">{{ player.name }}</span>
-              <img v-if="player.iconSrc" :src="player.iconSrc" alt="" class="work-hero__player-icon" />
-              <SvgIcon v-else name="hand-play" :size="18" />
+              <img :src="player.iconSrc" alt="" class="work-hero__player-icon" />
             </button>
           </div>
         </div>
@@ -291,8 +286,7 @@ defineExpose({ focusTitle });
               <span class="episode-picker__num">E{{ String(episode.number).padStart(2, "0") }}</span>
               <span class="episode-picker__title">{{ episode.title || `第 ${episode.number} 集` }}</span>
               <small>{{ episode.scraped ? "已刮削" : "待刮削" }}</small>
-              <img v-if="pendingPlayer?.iconSrc" :src="pendingPlayer.iconSrc" alt="" class="episode-picker__icon" />
-              <SvgIcon v-else name="hand-play" :size="14" />
+              <img v-if="pendingPlayer" :src="pendingPlayer.iconSrc" alt="" class="episode-picker__icon" />
             </button>
           </li>
         </ul>

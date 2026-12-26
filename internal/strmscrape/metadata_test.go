@@ -253,7 +253,7 @@ func TestMarkNormalStopsAutoScrape(t *testing.T) {
 func TestClearScrapedMetadataClearsState(t *testing.T) {
 	g := newCompleteMovieWork(t)
 	writeDoneState(t, g)
-	if err := clearScrapedMetadata(g); err != nil {
+	if err := (&Service{}).clearScrapedMetadata(t.Context(), g); err != nil {
 		t.Fatalf("清理元数据失败: %v", err)
 	}
 	if _, ok := readPendingState(g); ok {
@@ -279,22 +279,22 @@ func TestNFOLooksStandard(t *testing.T) {
 		return path
 	}
 
-	if nfoLooksStandard(filepath.Join(dir, "不存在.nfo")) {
+	if readStandardNFO(filepath.Join(dir, "不存在.nfo"), false) != nil {
 		t.Fatal("文件不存在不应算标准 NFO")
 	}
-	if nfoLooksStandard(write("scene.nfo", sceneMediaInfoNFO)) {
+	if readStandardNFO(write("scene.nfo", sceneMediaInfoNFO), false) != nil {
 		t.Fatal("MediaInfo 文本不应算标准 NFO")
 	}
-	if !nfoLooksStandard(write("movie.nfo", "<?xml version=\"1.0\"?>\n<movie><title>A</title></movie>\n")) {
+	if readStandardNFO(write("movie.nfo", "<?xml version=\"1.0\"?>\n<movie><title>A</title></movie>\n"), false) == nil {
 		t.Fatal("带 XML 声明的 movie 根应算标准 NFO")
 	}
-	if !nfoLooksStandard(write("upper.nfo", "<MOVIE><TITLE>A</TITLE></MOVIE>")) {
+	if readStandardNFO(write("upper.nfo", "<MOVIE><TITLE>A</TITLE></MOVIE>"), false) == nil {
 		t.Fatal("大写根节点应算标准 NFO")
 	}
-	if !nfoLooksStandard(write("tv.nfo", "<tvshow><title>S</title></tvshow>")) {
+	if readStandardNFO(write("tv.nfo", "<tvshow><title>S</title></tvshow>"), false) == nil {
 		t.Fatal("tvshow 根应算标准 NFO")
 	}
-	if nfoLooksStandard(write("ep.nfo", "<episodedetails><title>E1</title></episodedetails>")) {
+	if readStandardNFO(write("ep.nfo", "<episodedetails><title>E1</title></episodedetails>"), false) != nil {
 		t.Fatal("分集 NFO 不是作品级 NFO")
 	}
 }
@@ -307,7 +307,7 @@ func TestNFOOverwriteNonStandard(t *testing.T) {
 		t.Fatalf("写文件失败: %v", err)
 	}
 	// 非标准 NFO 直接重写（覆盖），不保留备份。
-	if !nfoWriteNeeded(false, nfo) {
+	if readStandardNFO(nfo, false) != nil {
 		t.Fatal("非标准 NFO 应重写")
 	}
 	info, err := decodeTMDBInfo([]byte(`{"id":22488024,"title":"天龙八部之乔峰传","overview":"剧情","vote_average":8.2,"genres":[{"name":"动作"}]}`), MediaTypeMovie)
@@ -315,24 +315,20 @@ func TestNFOOverwriteNonStandard(t *testing.T) {
 		t.Fatal(err)
 	}
 	info.Year = &year
-	if err := writeWorkNFO(nfo, MediaTypeMovie, info, nil); err != nil {
+	if err := scrapeWrites(nil).writeWorkNFO(nfo, MediaTypeMovie, info, nil); err != nil {
 		t.Fatalf("写 NFO 失败: %v", err)
 	}
 	var written workNFO
 	if !readDetailNFO(os.DirFS(dir), filepath.Base(nfo), &written) || workDetailRating(written) != 8.2 || len(written.Genres) != 1 || written.Genres[0] != "动作" {
 		t.Fatalf("重写后缺少评分或类型: %+v", written)
 	}
-	if !nfoLooksStandard(nfo) {
-		t.Fatal("重写后应为标准 NFO")
-	}
 	if fileExists(nfo + ".scene.bak") {
 		t.Fatal("不应保留备份文件")
 	}
-	// 已是标准 NFO 且非覆盖模式：不再重写。
-	if nfoWriteNeeded(false, nfo) {
-		t.Fatal("标准 NFO 且非覆盖模式不应重写")
+	if readStandardNFO(nfo, false) == nil {
+		t.Fatal("重写后应为标准 NFO，非覆盖模式不应再次重写")
 	}
-	if !nfoWriteNeeded(true, nfo) {
+	if readStandardNFO(nfo, true) != nil {
 		t.Fatal("覆盖模式应重写")
 	}
 }
@@ -388,7 +384,7 @@ func TestMissingTMDBArtworkSkipsDownloadAndWarning(t *testing.T) {
 				t.Fatalf("未提供图片时应解析为空路径：%+v", detail)
 			}
 			var logs bytes.Buffer
-			svc := &Service{log: slog.New(slog.NewTextHandler(&logs, nil))}
+			svc := scrapeOutput{Service: &Service{log: slog.New(slog.NewTextHandler(&logs, nil))}}
 			calls := 0
 			out := filepath.Join(t.TempDir(), "episode-thumb.jpg")
 			written, err := svc.writeOptionalArtwork(context.Background(), stubImageDownloader{calls: &calls, err: errors.New("不应调用下载")}, detail.Episodes[0].StillPath, "w500", out, "S01E03 缩略图")
@@ -404,7 +400,7 @@ func TestMissingTMDBArtworkSkipsDownloadAndWarning(t *testing.T) {
 
 func TestWriteOptionalArtworkSkipsDownloadFailure(t *testing.T) {
 	var logs bytes.Buffer
-	svc := &Service{log: slog.New(slog.NewTextHandler(&logs, nil))}
+	svc := scrapeOutput{Service: &Service{log: slog.New(slog.NewTextHandler(&logs, nil))}}
 	out := filepath.Join(t.TempDir(), "episode-thumb.jpg")
 
 	written, err := svc.writeOptionalArtwork(context.Background(), stubImageDownloader{err: fmt.Errorf("图片 404")}, "/missing.jpg", "w500", out, "S01E275 缩略图")
@@ -428,7 +424,7 @@ func TestWriteOptionalArtworkPreservesWriteFailure(t *testing.T) {
 	if err := os.WriteFile(notDir, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{}
+	svc := scrapeOutput{}
 	_, err := svc.writeOptionalArtwork(context.Background(), stubImageDownloader{data: []byte("image")}, "/ok.jpg", "w500", filepath.Join(notDir, "thumb.jpg"), "S01E275 缩略图")
 	if err == nil || !strings.Contains(err.Error(), "写入S01E275 缩略图") {
 		t.Fatalf("本地写入失败必须保留，err=%v", err)
@@ -438,7 +434,7 @@ func TestWriteOptionalArtworkPreservesWriteFailure(t *testing.T) {
 func TestWriteOptionalArtworkPreservesCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	svc := &Service{}
+	svc := scrapeOutput{}
 	_, err := svc.writeOptionalArtwork(ctx, stubImageDownloader{err: fmt.Errorf("请求失败")}, "/cancel.jpg", "w500", filepath.Join(t.TempDir(), "thumb.jpg"), "S01E275 缩略图")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("任务取消不能被降级为警告，err=%v", err)
@@ -480,7 +476,7 @@ func TestReadWorkDetailUsesLocalSeasonAndArtwork(t *testing.T) {
 	defer root.Close()
 	item := Item{ID: pathToItemID(work), RelDir: work, MediaType: MediaTypeTV, HasNFO: true}
 	season := 2
-	got, err := readWorkDetail(t.Context(), root, 1, item, &season, "")
+	got, err := readWorkDetail(t.Context(), root, Scope{StrmTaskID: 1}, item, &season, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,33 +501,34 @@ func TestReadWorkDetailUsesLocalSeasonAndArtwork(t *testing.T) {
 	}
 }
 
-func TestAppendNFORatingPreservesExistingMetadata(t *testing.T) {
+func TestPatchWorkNFOPreservesExistingMetadata(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "movie.nfo")
 	original := "<movie><title>八仙！</title><plot>原简介</plot></movie>\n"
 	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := appendNFORating(path, 8.2); err != nil {
+	if err := scrapeWrites(nil).patchWorkNFO(path, readStandardNFO(path, false), []nfoActor{{Name: "甲 & 乙"}}, tmdbRatings(8.2)); err != nil {
 		t.Fatal(err)
 	}
 	var nfo workNFO
 	if !readDetailNFO(os.DirFS(filepath.Dir(path)), filepath.Base(path), &nfo) {
 		t.Fatal("补写后的 NFO 无法解析")
 	}
-	if workDetailRating(nfo) != 8.2 || nfo.Title != "八仙！" || nfo.Plot != "原简介" {
+	if len(nfo.Actors) != 1 || nfo.Actors[0].Name != "甲 & 乙" || workDetailRating(nfo) != 8.2 || nfo.Title != "八仙！" || nfo.Plot != "原简介" {
 		t.Fatalf("补写评分破坏了原 NFO：%+v", nfo)
 	}
 }
 
 func TestReadStrmPlayURL(t *testing.T) {
 	fsys := fstest.MapFS{
-		"relative.strm": {Data: []byte("\n  /api/strm/play/1/abc/t/token/n/movie.mkv  \n")},
-		"absolute.strm": {Data: []byte("https://litepan.test/api/strm/play/1/abc/t/token/n/movie.mkv")},
-		"bom.strm":      {Data: []byte("\ufeff/api/strm/play/1/abc/t/token/n/other.mkv")},
-		"plain.strm":    {Data: []byte("movies/other.mkv")},
-		"unsafe.strm":   {Data: []byte("../../etc/passwd")},
-		"no-host.strm":  {Data: []byte("https://")},
-		"net-path.strm": {Data: []byte("//example.test/movie.mkv")},
+		"relative.strm":  {Data: []byte("\n  /api/strm/play/1/abc/t/token/n/movie.mkv  \n")},
+		"absolute.strm":  {Data: []byte("https://litepan.test/api/strm/play/1/abc/t/token/n/movie.mkv")},
+		"bom.strm":       {Data: []byte("\ufeff/api/strm/play/1/abc/t/token/n/other.mkv")},
+		" relative.strm": {Data: []byte("/spaced")},
+		"plain.strm":     {Data: []byte("movies/other.mkv")},
+		"unsafe.strm":    {Data: []byte("../../etc/passwd")},
+		"no-host.strm":   {Data: []byte("https://")},
+		"net-path.strm":  {Data: []byte("//example.test/movie.mkv")},
 	}
 	cases := []struct {
 		name string
@@ -540,6 +537,7 @@ func TestReadStrmPlayURL(t *testing.T) {
 		{"relative.strm", "/api/strm/play/1/abc/t/token/n/movie.mkv"},
 		{"absolute.strm", "https://litepan.test/api/strm/play/1/abc/t/token/n/movie.mkv"},
 		{"bom.strm", "/api/strm/play/1/abc/t/token/n/other.mkv"},
+		{" relative.strm", "/spaced"},
 		{"plain.strm", ""},
 		{"unsafe.strm", ""},
 		{"no-host.strm", ""},
@@ -572,7 +570,7 @@ func TestWorkDetailReturnsPlayableMovieVersions(t *testing.T) {
 		if err := root.WriteFile(filepath.Join(title, file.name+".strm"), []byte(file.link), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		got, err := readWorkDetail(t.Context(), root, 1, item, nil, "")
+		got, err := readWorkDetail(t.Context(), root, Scope{StrmTaskID: 1}, item, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}

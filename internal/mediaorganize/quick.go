@@ -29,10 +29,7 @@ func isQuickTaskID(id string) bool {
 }
 
 func (s *Service) CreateQuickTask(task *domain.MediaOrganizeTask, sourceParentID *string, directToTarget bool) (*domain.MediaOrganizeTask, error) {
-	if err := s.validateTaskForSave(task); err != nil {
-		return nil, err
-	}
-	cfg, err := s.loadTaskConfig(task)
+	cfg, err := s.validateTaskForSave(task)
 	if err != nil {
 		return nil, err
 	}
@@ -49,8 +46,8 @@ func (s *Service) CreateQuickTask(task *domain.MediaOrganizeTask, sourceParentID
 			return nil, domain.Errorf(domain.CodeValidation, "请选择整理的目标目录")
 		}
 		source, target = path.Clean(source), path.Clean(target)
-		targetID := strings.TrimSpace(stringFromAny(cfg["target_root_id"]))
-		if targetID == "" {
+		targetID := stringFromAny(cfg["target_root_id"])
+		if strings.TrimSpace(targetID) == "" {
 			if target != "/" {
 				return nil, domain.Errorf(domain.CodeValidation, "请选择整理的目标目录")
 			}
@@ -67,8 +64,8 @@ func (s *Service) CreateQuickTask(task *domain.MediaOrganizeTask, sourceParentID
 		return nil, domain.Errorf(domain.CodeValidation, "不支持的整理方式")
 	}
 	if sourceParentID != nil {
-		parentID := strings.TrimSpace(*sourceParentID)
-		if parentID == "" {
+		parentID := *sourceParentID
+		if strings.TrimSpace(parentID) == "" {
 			parentID = "0"
 		}
 		cfg["source_parent_id"] = parentID

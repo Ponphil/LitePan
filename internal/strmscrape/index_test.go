@@ -187,15 +187,19 @@ func TestNormalizeScopeDirsRemovesDuplicatesAndCoveredChildren(t *testing.T) {
 	}
 }
 
-func TestFilterWorksByScope(t *testing.T) {
-	works := []workGroup{
-		{relKey: "电影/阿凡达 (2009)"},
-		{relKey: "电视剧/藏锋 (2026)"},
-		{relKey: "临时测试/片段"},
+func TestScanWorksByScope(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"电影/阿凡达 (2009)", "电视剧/藏锋 (2026)", "临时测试/片段", "临时测试集"} {
+		mustMkdir(t, filepath.Join(root, dir))
+		mustWrite(t, filepath.Join(root, dir, "影片.strm"), "x")
 	}
-	got := filterWorksByScope(works, []string{"临时测试", "电影/阿凡达 (2009)"})
-	if len(got) != 1 || got[0].relKey != "电视剧/藏锋 (2026)" {
-		t.Fatalf("unexpected works: %#v", got)
+	scope := Scope{ExcludedDirs: []string{"临时测试", "电影/阿凡达 (2009)"}}
+	got, err := scope.scanWorks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].relKey != "临时测试集" || got[1].relKey != "电视剧/藏锋 (2026)" {
+		t.Fatalf("扫描结果错误：%+v", got)
 	}
 }
 

@@ -157,8 +157,8 @@ func (p *Planner) loadSettings() {
 	if !p.cfg.Recursive && p.cfg.TargetDirectoryID != "" {
 		p.recursive = true
 	}
-	p.parentID = strings.TrimSpace(p.cfg.TargetDirectoryID)
-	p.targetRootID = strings.TrimSpace(p.cfg.TargetRootID)
+	p.parentID = p.cfg.TargetDirectoryID
+	p.targetRootID = p.cfg.TargetRootID
 	if p.actionType != "move" {
 		p.targetRootID = ""
 	}
@@ -536,19 +536,19 @@ func (p *Planner) planDirectoryBatches(ancestors []rules.Ancestor, items []domai
 	}
 	dirName := ancestors[len(ancestors)-1].Name
 	p.recordDirMeta(ancestors)
-	if p.isCategoryDir(dirName, items) {
-		scatter := make([]batchEntry, 0)
-		for _, item := range items {
-			if p.isMedia(item) {
-				scatter = append(scatter, batchEntry{item: item, ancestors: cloneAncestors(ancestors)})
-			}
+	batch := make([]batchEntry, 0)
+	for _, item := range items {
+		if p.isMedia(item) {
+			batch = append(batch, batchEntry{item: item, ancestors: cloneAncestors(ancestors)})
 		}
-		if len(scatter) > 0 {
+	}
+	if p.isCategoryDir(dirName, items) {
+		if len(batch) > 0 {
 			label := dirName
 			if label == "" {
 				label = "分类目录"
 			}
-			if err := p.planBatch(scatter, label+" 散落文件"); err != nil {
+			if err := p.planBatch(batch, label+" 散落文件"); err != nil {
 				return err
 			}
 		}
@@ -567,12 +567,6 @@ func (p *Planner) planDirectoryBatches(ancestors []rules.Ancestor, items []domai
 			}
 		}
 		return nil
-	}
-	batch := make([]batchEntry, 0)
-	for _, item := range items {
-		if p.isMedia(item) {
-			batch = append(batch, batchEntry{item: item, ancestors: cloneAncestors(ancestors)})
-		}
 	}
 	for _, child := range items {
 		if !child.IsDir {

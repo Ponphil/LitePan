@@ -119,22 +119,20 @@ func (p *Planner) groupEntries(entries []batchEntry, resolveTMDBType bool) (map[
 	pending := make([]pendingSkip, 0)
 	scanEntries := make([]rules.ScanEntry, len(entries))
 	for i, e := range entries {
-		anc := e.ancestors
-		if len(anc) == 0 {
-			anc = nil
-		}
-		scanEntries[i] = rules.ScanEntry{FileName: e.item.Name, Ancestors: anc}
+		scanEntries[i] = rules.ScanEntry{FileName: e.item.Name, Ancestors: e.ancestors}
 	}
 	layout := rules.AnalyzeTVTreeLayout(scanEntries)
 	rangeLayouts := rules.AnalyzeEpisodeRangeLayouts(scanEntries)
-	bareNumberedTVDirs := analyzeBareNumberedTVDirs(entries)
+	var bareNumberedTVDirs map[string]bool
+	if p.taskMediaType == "auto" {
+		bareNumberedTVDirs = analyzeBareNumberedTVDirs(entries)
+	}
 
-	for _, raw := range entries {
-		entry := raw
+	for _, entry := range entries {
 		if err := p.checkStop(); err != nil {
 			return groups, pending
 		}
-		ancestors := cloneAncestors(entry.ancestors)
+		ancestors := entry.ancestors
 		rawFileParsed, dirParsed, fileParsed := parseGroupFile(entry.item.Name, ancestors)
 		var rangeOK bool
 		fileParsed, rangeOK = rules.ApplyEpisodeRangeLayout(fileParsed, entry.item.Name, ancestors, rangeLayouts)
@@ -153,7 +151,6 @@ func (p *Planner) groupEntries(entries []batchEntry, resolveTMDBType bool) (map[
 			entry.sourceDirName = ""
 		}
 		entry.fileParsed = fileParsed
-		entry.ancestors = ancestors
 		entry.partLabel = rules.ExtractPartLabel(entry.item.Name)
 		entry.specialLabel = rules.ExtractSpecialLabel(entry.item.Name)
 
@@ -202,28 +199,21 @@ func (p *Planner) groupEntries(entries []batchEntry, resolveTMDBType bool) (map[
 
 func parseGroupFile(fileName string, ancestors []rules.Ancestor) (rawFileParsed, dirParsed, fileParsed rules.ParsedMedia) {
 	rawFileParsed = rules.NormalizeParsedMedia(rules.ParseFilenameStrict(fileName))
-	fileParsed = rawFileParsed
-	rootParsed := rules.ParsedMedia{}
-	nonSpecial := make([]rules.Ancestor, 0, len(ancestors))
-	for _, anc := range ancestors {
-		if rules.IsGenericMediaDir(anc.Name) || rules.IsSeasonDirName(anc.Name) || rules.IsEpisodeRangeDirName(anc.Name) {
+	var rootParsed rules.ParsedMedia
+	for i, found := len(ancestors)-1, false; i >= 0; i-- {
+		name := ancestors[i].Name
+		if rules.IsGenericMediaDir(name) || rules.IsSeasonDirName(name) || rules.IsEpisodeRangeDirName(name) ||
+			rules.IsCollectionContainerDir(name) || rules.IsSpecialContentDirName(name) {
 			continue
 		}
-		if rules.IsCollectionContainerDir(anc.Name) {
-			continue
+		parsed := rules.NormalizeParsedMedia(rules.ParseDirName(name))
+		if found {
+			rootParsed = parsed
+			break
 		}
-		if rules.IsSpecialContentDirName(anc.Name) {
-			continue
-		}
-		nonSpecial = append(nonSpecial, anc)
+		dirParsed, found = parsed, true
 	}
-	if len(nonSpecial) > 0 {
-		dirParsed = rules.NormalizeParsedMedia(rules.ParseDirName(nonSpecial[len(nonSpecial)-1].Name))
-	}
-	if len(nonSpecial) >= 2 {
-		rootParsed = rules.NormalizeParsedMedia(rules.ParseDirName(nonSpecial[len(nonSpecial)-2].Name))
-	}
-	fileParsed = rules.MergeThreeLayerParsed(fileParsed, dirParsed, rootParsed)
+	fileParsed = rules.MergeThreeLayerParsed(rawFileParsed, dirParsed, rootParsed)
 	fileParsed = rules.PrepareTVFileParsed(fileParsed, ancestors)
 	return rawFileParsed, dirParsed, fileParsed
 }

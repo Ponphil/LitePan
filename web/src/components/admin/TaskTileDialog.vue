@@ -2,39 +2,20 @@
 import AppModal from "@/components/base/AppModal.vue";
 import ModalCloseButton from "@/components/base/ModalCloseButton.vue";
 
-const props = withDefaults(
-  defineProps<{
-    open: boolean;
-    title: string;
-    bannerTitle?: string;
-    bannerSub?: string;
-    width?: number;
-    bannerWidth?: number;
-    minHeight?: number;
-  }>(),
-  {
-    bannerTitle: "STRM任务",
-    bannerSub: "MEDIA SYNC",
-    width: 720,
-    bannerWidth: 130,
-    minHeight: 420,
-  },
-);
+defineProps<{
+  open: boolean;
+  title: string;
+  bannerTitle: string;
+  bannerSub: string;
+  minHeight?: number;
+}>();
 
 const emit = defineEmits<{ close: [] }>();
-
-function shellStyle() {
-  return {
-    width: `${props.width}px`,
-    gridTemplateColumns: `${props.bannerWidth}px minmax(0, 1fr)`,
-    minHeight: `${props.minHeight}px`,
-  };
-}
 </script>
 
 <template>
   <AppModal :open="open" bare @close="emit('close')">
-    <div class="task-tile-shell" :style="shellStyle()">
+    <div class="task-tile-shell" :style="{ '--task-tile-min-height': minHeight == null ? undefined : `${minHeight}px` }">
       <aside class="task-tile-banner">
         <span class="task-tile-banner__vertical">{{ bannerTitle }}</span>
         <span class="task-tile-banner__sub">{{ bannerSub }}</span>

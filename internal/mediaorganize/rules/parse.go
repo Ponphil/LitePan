@@ -11,8 +11,8 @@ var seasonOnlyRe = regexp.MustCompile(`(?i)(?:第\s*` + numberPattern + `\s*[季
 
 func NormalizeParsedMedia(parsed ParsedMedia) ParsedMedia {
 	result := clearUnreasonableSeason(parsed)
-	result.Season = asFirstInt(result.Season)
-	result.Episode = asFirstInt(result.Episode)
+	result.Season = AsFirstInt(result.Season)
+	result.Episode = AsFirstInt(result.Episode)
 	title := strings.TrimSpace(result.Title)
 	if title != "" && result.Year != nil {
 		yearStr := fmt.Sprintf("%d", *result.Year)
@@ -33,7 +33,7 @@ func NormalizeParsedMedia(parsed ParsedMedia) ParsedMedia {
 
 func clearUnreasonableSeason(parsed ParsedMedia) ParsedMedia {
 	out := cloneParsed(parsed)
-	season := asFirstInt(out.Season)
+	season := AsFirstInt(out.Season)
 	if season == nil || *season <= MaxReasonableSeason {
 		return out
 	}
@@ -78,7 +78,7 @@ func ApplyEpisodeFallbacks(name string, result map[string]any) map[string]any {
 	seasonOnly := false
 
 	// 拒绝视频编码数字被误判为集数（如 H.265 的 265 / x265 / HEVC / AVC 的 264）
-	if ep := asFirstInt(parsed["episode"]); ep != nil && (*ep == 264 || *ep == 265) && codecEpisodeTokenRe.MatchString(strings.ToLower(name)) {
+	if ep := AsFirstInt(parsed["episode"]); ep != nil && (*ep == 264 || *ep == 265) && codecEpisodeTokenRe.MatchString(strings.ToLower(name)) {
 		delete(parsed, "episode")
 		if parsed["type"] == "episode" {
 			delete(parsed, "type")
@@ -247,7 +247,7 @@ func IsBareEpisodeLikeFilename(name string, parsed ParsedMedia) bool {
 
 func clearUnreasonableSeasonMap(parsed map[string]any) map[string]any {
 	out := copyMap(parsed)
-	season := asFirstInt(out["season"])
+	season := AsFirstInt(out["season"])
 	if season == nil || *season <= MaxReasonableSeason {
 		return out
 	}
@@ -273,8 +273,8 @@ func ExtractLeadingAbsoluteEpisode(name string) *int {
 }
 
 func FindStandaloneAbsoluteEpisode(name string, gSeason, gEpisode any) *int {
-	s := asFirstInt(gSeason)
-	e := asFirstInt(gEpisode)
+	s := AsFirstInt(gSeason)
+	e := AsFirstInt(gEpisode)
 	if s == nil || e == nil {
 		return nil
 	}
@@ -311,8 +311,8 @@ func FixGuessitAbsoluteEpisodeSplit(name string, parsed map[string]any) map[stri
 		return parsed
 	}
 	out := copyMap(parsed)
-	gSeason := asFirstInt(out["season"])
-	gEpisode := asFirstInt(out["episode"])
+	gSeason := AsFirstInt(out["season"])
+	gEpisode := AsFirstInt(out["episode"])
 	out["episode"] = *absEp
 	if gSeason != nil && gEpisode != nil {
 		// Guessit 把 157 这类绝对集号拆成 S01E57/S02E12 时，仍应回到长篇剧集的默认 Season 1。
@@ -371,11 +371,15 @@ func ParseFilenameStrict(name string) ParsedMedia {
 		}
 	}
 
-	if result.Title != "" {
-		result.Title = StripChineseQualityTags(result.Title)
-		result.Title = StripReleaseGroupFromTitle(result.Title)
+	return enrichParsedMediaTags(name, cleanParsedTitle(result))
+}
+
+func cleanParsedTitle(out ParsedMedia) ParsedMedia {
+	if out.Title != "" {
+		out.Title = StripChineseQualityTags(out.Title)
+		out.Title = StripReleaseGroupFromTitle(out.Title)
 	}
-	return enrichParsedMediaTags(name, result)
+	return out
 }
 
 func ParseDirName(name string) ParsedMedia {
@@ -395,14 +399,6 @@ func ParseDirName(name string) ParsedMedia {
 	raw = StripReleaseSitePrefix(raw)
 	raw = StripChineseBracketTags(raw)
 
-	cleanResult := func(out ParsedMedia) ParsedMedia {
-		if out.Title != "" {
-			out.Title = StripChineseQualityTags(out.Title)
-			out.Title = StripReleaseGroupFromTitle(out.Title)
-		}
-		return out
-	}
-
 	if title, year, ok := parseExplicitIdentityYear(raw); ok {
 		title, season := StripSeasonSuffix(title)
 		out := ParsedMedia{Title: title, Year: year, Type: "movie"}
@@ -410,19 +406,19 @@ func ParseDirName(name string) ParsedMedia {
 			out.Season = season
 			out.Type = "episode"
 		}
-		return cleanResult(out)
+		return cleanParsedTitle(out)
 	}
 
 	if IsAnime(raw) {
 		anime := ParseAnimeFilename(raw)
 		if anime.Title != "" {
-			return cleanResult(anime)
+			return cleanParsedTitle(anime)
 		}
 	}
 
 	head, season := StripSeasonSuffix(raw)
 	if season != nil && head != "" {
-		return cleanResult(ParsedMedia{Title: head, Season: season, Type: "episode"})
+		return cleanParsedTitle(ParsedMedia{Title: head, Season: season, Type: "episode"})
 	}
 
 	// 季信息在中间（非末尾）：片名.第二季[全26集]…2024… → title=片名 season=2
@@ -432,7 +428,7 @@ func ParseDirName(name string) ParsedMedia {
 			if prefix != "" {
 				if sn := ParseSeasonDirNumber(raw); sn != nil {
 					if headTitle := strings.TrimSpace(NormalizeParsedMedia(ParseDirName(prefix)).Title); headTitle != "" {
-						return cleanResult(ParsedMedia{Title: headTitle, Season: sn, Type: "episode"})
+						return cleanParsedTitle(ParsedMedia{Title: headTitle, Season: sn, Type: "episode"})
 					}
 				}
 			}
@@ -444,11 +440,11 @@ func ParseDirName(name string) ParsedMedia {
 		guessName = PreprocessDottedFilename(raw)
 	}
 	if guess := parsedFromMap(ParseFilenameWithGuessit(guessName)); guess.Title != "" {
-		return cleanResult(guess)
+		return cleanParsedTitle(guess)
 	}
 
 	if strings.TrimSpace(raw) != "" {
-		return cleanResult(ParsedMedia{Title: strings.TrimSpace(raw), Type: "movie"})
+		return cleanParsedTitle(ParsedMedia{Title: strings.TrimSpace(raw), Type: "movie"})
 	}
 	return ParsedMedia{}
 }
@@ -493,15 +489,6 @@ func MergeThreeLayerParsed(fileParsed, dirParsed, rootParsed ParsedMedia) Parsed
 		for _, src := range sources {
 			if src.Year != nil {
 				out.Year = src.Year
-				break
-			}
-		}
-	}
-
-	if out.Type == "episode" && out.Season == nil {
-		for _, src := range sources {
-			if src.Season != nil {
-				out.Season = src.Season
 				break
 			}
 		}

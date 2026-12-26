@@ -1,11 +1,10 @@
 package strmscrape
 
 import (
+	"context"
 	"encoding/json"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"litepan/internal/strm"
@@ -132,66 +131,115 @@ func clearManualComplete(g workGroup) {
 	_ = os.Remove(manualCompleteMarkerPath(g))
 }
 
-// scrapeMetadataKeywordRe 匹配常见刮削元数据图片名（海报/背景/缩略图等）。
-var scrapeMetadataKeywordRe = regexp.MustCompile(`(?i)\b(poster|backdrop|fanart|folder|thumb|cover|season|banner|logo|landscape|keyart|clearart)\b`)
-
-// isScrapedMetadataFile 判断文件名是否为刮削元数据（.nfo 或常见海报图），.strm 与字幕不算。
-func isScrapedMetadataFile(name string) bool {
-	ext := strings.ToLower(filepath.Ext(name))
-	if ext == ".nfo" {
-		return true
+// 清除错误匹配只处理读写逻辑能明确归属到本作品的文件。换媒体类型时也清理旧类型的 NFO。
+func (s *Service) clearScrapedMetadata(ctx context.Context, g workGroup) error {
+	repo := s.artifacts(g)
+	owned, err := repo.list(ctx)
+	if err != nil {
+		return err
 	}
-	if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" {
-		return false
+	paths := scrapedMetadataPaths(g)
+	protected, protectedFiles, err := otherFlatWorkMetadataPaths(g)
+	if err != nil {
+		return err
 	}
-	return scrapeMetadataKeywordRe.MatchString(name)
-}
-
-// clearScrapedMetadata 取消错误匹配时删除作品目录（含季/集子目录）的 .nfo 与海报图，保留 .strm 和字幕；
-// 扁平单文件作品只清理该 strm 对应的元数据，避免误删同目录其它作品。
-func clearScrapedMetadata(g workGroup) error {
-	// 元数据被清掉后会重新刮削，旧的可选资源结论与终态一并清掉。
-	clearPendingMarker(g)
-	if g.flatFile != "" {
-		return clearFlatScrapedMetadata(g)
-	}
-	return filepath.WalkDir(g.absDir, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+	forget := scrapeWrites{}
+	for _, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		if d.IsDir() || !isScrapedMetadataFile(d.Name()) {
-			return nil
+		if owned[path] == "" {
+			continue
+		}
+		forget[path] = ""
+		if _, ok := protected[path]; ok {
+			continue
+		}
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		sameProtectedFile := false
+		for _, protectedInfo := range protectedFiles {
+			if os.SameFile(info, protectedInfo) {
+				sameProtectedFile = true
+				break
+			}
+		}
+		if sameProtectedFile {
+			continue
+		}
+		digest, err := fileDigest(path)
+		if err != nil {
+			return err
+		}
+		if digest != owned[path] {
+			continue
 		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		return nil
-	})
-}
-
-// clearFlatScrapedMetadata 清理扁平单文件作品的元数据（stem.nfo 与 stem-*.图片）。
-func clearFlatScrapedMetadata(g workGroup) error {
-	stem := strings.TrimSuffix(g.flatFile, filepath.Ext(g.flatFile))
-	if stem == "" {
-		return nil
 	}
-	dir := filepath.Dir(g.flatFile)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	if err := repo.update(ctx, forget); err != nil {
 		return err
 	}
-	for _, d := range entries {
-		if d.IsDir() {
+	clearPendingMarker(g)
+	return nil
+}
+
+func scrapedMetadataPaths(g workGroup) []string {
+	paths := workNFOCandidates(g, MediaTypeMovie)
+	if g.flatFile == "" {
+		paths = append(paths, workNFOCandidates(g, MediaTypeTV)...)
+	}
+	paths = append(paths, workPosterCandidates(g, MediaTypeMovie)...)
+	paths = append(paths, workFanartCandidates(g)...)
+	paths = append(paths, workClearLogoPath(g))
+	for _, dir := range g.seasonDirs() {
+		paths = append(paths, seasonPosterPath(g.absDir, dir.number),
+			filepath.Join(dir.absPath, "season.nfo"), filepath.Join(dir.absPath, "poster.jpg"))
+	}
+	for _, entry := range g.entries {
+		stem := strings.TrimSuffix(entry.absPath, filepath.Ext(entry.absPath))
+		paths = append(paths, stem+"-thumb.jpg")
+	}
+	return paths
+}
+
+// 扁平作品的 A-poster.jpg 同时也是 A.strm 的标准海报，清理任一方都不能删除共享候选路径。
+func otherFlatWorkMetadataPaths(g workGroup) (map[string]struct{}, []os.FileInfo, error) {
+	if g.flatFile == "" {
+		return nil, nil, nil
+	}
+	entries, err := os.ReadDir(g.absDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	protected := make(map[string]struct{})
+	var protectedFiles []os.FileInfo
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".strm") {
 			continue
 		}
-		name := d.Name()
-		if name == stem+".nfo" || (strings.HasPrefix(name, stem+"-") && isScrapedMetadataFile(name)) {
-			if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
-				return err
+		path := filepath.Join(g.absDir, entry.Name())
+		if sameFilePath(path, g.flatFile) {
+			continue
+		}
+		other := workGroup{absDir: g.absDir, flatFile: path, entries: []strmEntry{{absPath: path}}}
+		for _, candidate := range scrapedMetadataPaths(other) {
+			protected[candidate] = struct{}{}
+			if info, err := os.Stat(candidate); err == nil {
+				protectedFiles = append(protectedFiles, info)
 			}
 		}
 	}
-	return nil
+	return protected, protectedFiles, nil
 }
 
 func writePendingState(g workGroup, st scrapeState) error {

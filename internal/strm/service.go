@@ -18,6 +18,8 @@ import (
 	"litepan/internal/settings"
 	"litepan/internal/startupwait"
 	"litepan/pkg/safego"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 const defaultScanIntervalMinutes = 6 * 60
@@ -51,6 +53,8 @@ type Service struct {
 	dirtyAccounts            map[int64]bool
 	pendingRun               map[int64]pendingScan
 	waitingRuns              map[int64]queuedRun
+	runCompleted             map[int64]uint64
+	runOutcomes              map[int64]StrmRunOutcome
 	nextRunOrder             uint64
 	scanProgress             map[int64]liveScanProgress
 	fileOperations           map[int64]struct{}
@@ -110,6 +114,8 @@ func NewService(opts ServiceOptions) *Service {
 		dirtyAccounts:         make(map[int64]bool),
 		pendingRun:            make(map[int64]pendingScan),
 		waitingRuns:           make(map[int64]queuedRun),
+		runCompleted:          make(map[int64]uint64),
+		runOutcomes:           make(map[int64]StrmRunOutcome),
 		fileOperations:        make(map[int64]struct{}),
 		internalMutationUntil: make(map[int64]time.Time),
 	}
@@ -329,6 +335,9 @@ func (s *Service) GetTask(ctx context.Context, id int64) (*domain.StrmTask, erro
 
 func (s *Service) CreateTask(ctx context.Context, task *domain.StrmTask) (*domain.StrmTask, error) {
 	norm := s.normalizeTask(*task)
+	if err := s.validateTaskOutputUnused(ctx, 0, TaskRelDir(norm.GroupDir, norm.OutputFolder)); err != nil {
+		return nil, err
+	}
 	id, err := s.repo.Create(ctx, &norm)
 	if err != nil {
 		return nil, err
@@ -346,6 +355,16 @@ func (s *Service) UpdateTask(ctx context.Context, id int64, task *domain.StrmTas
 	existing, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	sourceChanged := existing.AccountID != task.AccountID || existing.ParentID != task.ParentID || existing.Path != task.Path
+	if sourceChanged && s.branches != nil {
+		branches, err := s.branches.ListByTask(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if len(branches) > 0 {
+			return nil, domain.Errorf(domain.CodeValidation, "任务已配置 %d 个监控分支，请先删除这些分支后再修改账号或源目录", len(branches))
+		}
 	}
 	oldTaskRelDir := TaskRelDir(existing.GroupDir, existing.OutputFolder)
 	automationManaged, err := s.IsAutomationManaged(ctx, id)
@@ -370,6 +389,9 @@ func (s *Service) UpdateTask(ctx context.Context, id int64, task *domain.StrmTas
 	existing.TimeWindowEnabled = task.TimeWindowEnabled
 	existing.TimeStart = task.TimeStart
 	existing.TimeEnd = task.TimeEnd
+	if sourceChanged {
+		existing.InitialScanDone = false
+	}
 	if automationManaged && strings.TrimSpace(task.ScheduleMode) != domain.StrmScheduleManual {
 		task.ScheduleMode = domain.StrmScheduleManual
 	}
@@ -377,6 +399,14 @@ func (s *Service) UpdateTask(ctx context.Context, id int64, task *domain.StrmTas
 	norm := s.normalizeTask(*existing)
 	norm.ID = id
 	newTaskRelDir := TaskRelDir(norm.GroupDir, norm.OutputFolder)
+	if newTaskRelDir != oldTaskRelDir {
+		if err := s.validateTaskOutputUnused(ctx, id, oldTaskRelDir); err != nil {
+			return nil, domain.Errorf(domain.CodeValidation, "旧输出路径仍与其他任务重叠，不能搬移整个目录：%v", err)
+		}
+		if err := s.validateTaskOutputUnused(ctx, id, newTaskRelDir); err != nil {
+			return nil, err
+		}
+	}
 	outputMove, err := moveTaskOutputDirectory(s.strmDir, oldTaskRelDir, newTaskRelDir)
 	if err != nil {
 		return nil, err
@@ -396,7 +426,7 @@ func (s *Service) UpdateTask(ctx context.Context, id int64, task *domain.StrmTas
 		if cleanupErr := outputMove.CleanupOldParents(); cleanupErr != nil {
 			s.log.Warn("strm 旧分组空目录清理失败", "task_id", id, "err", cleanupErr)
 		}
-		removeStrmScrapeIndex(s.dataDir, id)
+		_ = removeStrmScrapeIndex(s.dataDir, id)
 	}
 	return s.repo.Get(ctx, id)
 }
@@ -406,9 +436,12 @@ func (s *Service) DeleteTask(ctx context.Context, id int64, deleteStrmFiles bool
 	if err != nil {
 		return err
 	}
-	_, _ = s.ForceStopTask(ctx, id)
+	stopped, _ := s.ForceStopTask(ctx, id)
 	outputFolder := TaskRelDir(task.GroupDir, task.OutputFolder)
 	if deleteStrmFiles {
+		if err := s.validateTaskOutputUnused(ctx, id, outputFolder); err != nil {
+			return domain.Errorf(domain.CodeValidation, "输出路径与其他任务重叠，不能删除共享目录：%v", err)
+		}
 		if err := DeleteTaskOutput(s.strmDir, outputFolder); err != nil {
 			return err
 		}
@@ -416,11 +449,14 @@ func (s *Service) DeleteTask(ctx context.Context, id int64, deleteStrmFiles bool
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return err
 	}
-	removeStrmScrapeIndex(s.dataDir, id)
-	s.mu.Lock()
-	s.clearTaskRunState(id, task.AccountID)
-	s.mu.Unlock()
-	s.endLiveScan(id)
+	_ = removeStrmScrapeIndex(s.dataDir, id)
+	if !stopped {
+		// 真正运行的扫描会在协程退出时自行清理占用；不能在取消后立刻释放账号锁。
+		s.mu.Lock()
+		s.clearTaskRunState(id, task.AccountID)
+		s.mu.Unlock()
+		s.endLiveScan(id)
+	}
 	return nil
 }
 
@@ -449,18 +485,21 @@ func (s *Service) ToggleTask(ctx context.Context, id int64) (*domain.StrmTask, e
 }
 
 func (s *Service) RunTaskNow(ctx context.Context, id int64, runMode string, source domain.StrmRunSource) (*domain.StrmTask, error) {
+	task, _, err := s.RunTaskNowWithVersion(ctx, id, runMode, source)
+	return task, err
+}
+
+// RunTaskNowWithVersion 返回入队时的完成次数，供自动联动等待本轮结束。
+func (s *Service) RunTaskNowWithVersion(ctx context.Context, id int64, runMode string, source domain.StrmRunSource) (*domain.StrmTask, uint64, error) {
 	task, err := s.repo.Get(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if s.isOrganizeBusy(task.AccountID) {
-		return nil, domain.Errorf(domain.CodeValidation, "同账号媒体整理任务执行中，请稍后再试")
+		return nil, 0, domain.Errorf(domain.CodeValidation, "同账号媒体整理任务执行中，请稍后再试")
 	}
 	if s.isRetentionBusy(task.AccountID) {
-		return nil, domain.Errorf(domain.CodeValidation, "同账号缓存保持任务执行中，请稍后再试")
-	}
-	if s.IsTaskFileOperationBusy(task.ID) {
-		return nil, domain.Errorf(domain.CodeValidation, "该 STRM 任务正在处理本地文件，请稍后再试")
+		return nil, 0, domain.Errorf(domain.CodeValidation, "同账号缓存保持任务执行中，请稍后再试")
 	}
 	if runMode == "" {
 		runMode = domain.StrmRunModeAuto
@@ -470,20 +509,23 @@ func (s *Service) RunTaskNow(ctx context.Context, id int64, runMode string, sour
 	default:
 		runMode = domain.StrmRunModeAuto
 	}
-	if rem := s.StartupRemaining(); rem > 0 {
-		s.mu.Lock()
-		s.pendingRun[id] = pendingScan{mode: runMode, source: source}
-		s.enqueueRunLocked(task)
-		s.dirtyAccounts[task.AccountID] = true
-		s.mu.Unlock()
-		return nil, domain.Errorf(domain.CodeValidation, "已加入执行队列，启动退避结束后（约 %d 秒）自动执行", rem)
-	}
+	rem := s.StartupRemaining()
 	s.mu.Lock()
+	if _, busy := s.fileOperations[id]; busy {
+		s.mu.Unlock()
+		return nil, 0, domain.Errorf(domain.CodeValidation, "该 STRM 任务正在处理本地文件，请稍后再试")
+	}
+	before := s.runCompleted[id]
 	s.pendingRun[id] = pendingScan{mode: runMode, source: source}
 	s.enqueueRunLocked(task)
+	if rem > 0 {
+		s.dirtyAccounts[task.AccountID] = true
+		s.mu.Unlock()
+		return nil, before, domain.Errorf(domain.CodeValidation, "已加入执行队列，启动退避结束后（约 %d 秒）自动执行", rem)
+	}
 	s.mu.Unlock()
 	s.runTaskAsync(task)
-	return task, nil
+	return task, before, nil
 }
 
 func (s *Service) OnFileMutated(ctx context.Context, e eventbus.FileMutated) {
@@ -528,6 +570,20 @@ func (s *Service) GetRuntimeSettings(ctx context.Context, requestBase string) (m
 }
 
 func (s *Service) UpdateRuntimeSettings(ctx context.Context, in map[string]string) error {
+	if raw, ok := in[settings.KeyStrmBaseURL]; ok {
+		base := NormalizeBaseURL(raw)
+		if base != "" {
+			if err := ValidateBaseURL(base); err != nil {
+				return domain.Errorf(domain.CodeValidation, "%s", err.Error())
+			}
+		}
+		cloned := make(map[string]string, len(in))
+		for key, value := range in {
+			cloned[key] = value
+		}
+		cloned[settings.KeyStrmBaseURL] = base
+		in = cloned
+	}
 	return s.settings.Update(ctx, in)
 }
 
@@ -536,14 +592,10 @@ func (s *Service) ReplaceBaseURL(ctx context.Context, newBaseURL string) (Replac
 	if err := ValidateBaseURL(base); err != nil {
 		return ReplaceBaseURLResult{}, domain.Errorf(domain.CodeValidation, "%s", err.Error())
 	}
-	result, err := ReplaceBaseURLInFiles(s.strmDir, base)
-	if err != nil {
-		return result, err
-	}
 	if err := s.settings.Update(ctx, map[string]string{settings.KeyStrmBaseURL: base}); err != nil {
-		return result, err
+		return ReplaceBaseURLResult{}, err
 	}
-	return result, nil
+	return ReplaceBaseURLInFiles(s.strmDir, base)
 }
 
 func (s *Service) PrecheckAccountRepair(ctx context.Context, in AccountRepairPrecheckInput) (AccountRepairPrecheckResult, error) {
@@ -581,6 +633,37 @@ func (s *Service) SignatureEnabled() bool {
 
 func (s *Service) VerifySignature(path, signature string) bool {
 	return VerifyPath(path, signature, s.secret)
+}
+
+func taskOutputPathsOverlap(a, b string) bool {
+	// macOS 文件名会做 Unicode 规范化，Windows 常见大小写不敏感；统一后再比较输出路径。
+	a = normalizeTaskOutputPath(a)
+	b = normalizeTaskOutputPath(b)
+	if a == "" || b == "" {
+		return false
+	}
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+func normalizeTaskOutputPath(path string) string {
+	return norm.NFC.String(strings.ToLower(strings.Trim(path, "/")))
+}
+
+func (s *Service) validateTaskOutputUnused(ctx context.Context, selfID int64, rel string) error {
+	tasks, err := s.repo.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, other := range tasks {
+		if other == nil || other.ID == selfID {
+			continue
+		}
+		otherRel := TaskRelDir(other.GroupDir, other.OutputFolder)
+		if taskOutputPathsOverlap(rel, otherRel) {
+			return domain.Errorf(domain.CodeValidation, "STRM 输出路径与任务「%s」重叠，请调整分组或输出目录", other.Name)
+		}
+	}
+	return nil
 }
 
 func (s *Service) normalizeTask(task domain.StrmTask) domain.StrmTask {
@@ -669,15 +752,9 @@ func (s *Service) configuredBaseURL() string {
 	return NormalizeBaseURL(s.settings.String(settings.KeyStrmBaseURL))
 }
 
-func (s *Service) effectiveScanIntervalMinutes(task *domain.StrmTask) int {
+func (s *Service) effectiveScanIntervalMinutes() int {
 	if s != nil && s.settings != nil {
-		if interval := s.settings.Int(settings.KeyStrmDefaultScanInterval); interval > 0 {
-			return interval
-		}
-	}
-	// 兼容极端场景：如果历史库里还保留了任务级间隔，而全局设置缺失，则继续回退旧值，避免升级后停调度。
-	if task != nil && task.ScanInterval > 0 {
-		return task.ScanInterval
+		return s.settings.Int(settings.KeyStrmDefaultScanInterval)
 	}
 	return defaultScanIntervalMinutes
 }
@@ -713,6 +790,20 @@ func (s *Service) IsTaskMediaFile(task *domain.StrmTask, name string) bool {
 	rules := newScanRules(task, s.scanSettings())
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
 	_, ok := rules.mediaExts[ext]
+	return ok
+}
+
+// IsMetadataExtension 使用与 STRM 扫描一致的元数据扩展名设置。
+func (s *Service) IsMetadataExtension(name string) bool {
+	if s == nil {
+		return false
+	}
+	raw := settings.DefaultStrmMetadataExtensions
+	if s.settings != nil {
+		raw = s.settings.StringAllowEmpty(settings.KeyStrmMetadataExtensions)
+	}
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
+	_, ok := parseExtensions(raw)[ext]
 	return ok
 }
 
@@ -844,13 +935,7 @@ func (s *Service) DeleteBranch(ctx context.Context, id int64) error {
 	return s.branches.Delete(ctx, id)
 }
 
-// resolveBranchRelativePath 计算分支的相对路径。
-//
-// 优先用调用方传来的「目录段数组」：显示路径是用 "/" 拼起来的字符串，
-// 当某个目录名自带斜杠时（例：一个名为 abc/def/ghi 的目录），
-// 它和三层目录 abc/def/ghi 的显示路径完全相同，无法还原段边界，
-// 于是本地会被建出多层目录。拿到数组就不会丢这个信息。
-// 只有拿不到数组时才退回按显示路径做前缀相减。
+// resolveBranchRelativePath 优先使用目录段，避免把含斜杠的名称拆成多级目录。
 func resolveBranchRelativePath(taskPath, branchPath string, relativeDirs []string) string {
 	if len(relativeDirs) > 0 {
 		return dirKey(relativeDirs)
@@ -859,8 +944,8 @@ func resolveBranchRelativePath(taskPath, branchPath string, relativeDirs []strin
 }
 
 func branchRelativePath(taskPath, branchPath string) string {
-	taskPath = strings.Trim(strings.TrimSpace(taskPath), "/")
-	branchPath = strings.Trim(strings.TrimSpace(branchPath), "/")
+	taskPath = strings.Trim(taskPath, "/")
+	branchPath = strings.Trim(branchPath, "/")
 	if taskPath == "" {
 		return branchPath
 	}

@@ -209,19 +209,23 @@ export function useOrganizePlanPreview() {
   const groups = computed<PlanGroup[]>(() => {
     const map = new Map<
       string,
-      { key: string; tmdbId: string; dirAction: MediaOrganizePlanAction | null; actions: MediaOrganizePlanAction[] }
+      { key: string; tmdbId: string; tmdbUrl: string; dirAction: MediaOrganizePlanAction | null; actions: MediaOrganizePlanAction[] }
     >();
     for (const action of relocates.value) {
       const md = action.metadata ?? {};
       const tmdbId = String(md.tmdb_id ?? "");
+      const mediaKind = md.media_kind === "tv" ? "tv" : "movie";
       let key: string;
-      if (tmdbId) key = `tmdb:${tmdbId}`;
+      if (tmdbId) key = `tmdb:${mediaKind}:${tmdbId}`;
       else if (md.group_uid) key = `g:${String(md.group_uid)}`;
       else {
         const fallback = String(action.reason ?? "").split("|")[1]?.trim() || action.target_name || "";
         key = `title:${fallback}`;
       }
-      if (!map.has(key)) map.set(key, { key, tmdbId, dirAction: null, actions: [] });
+      if (!map.has(key)) {
+        const tmdbUrl = tmdbId ? `https://www.themoviedb.org/${mediaKind}/${encodeURIComponent(tmdbId)}` : "";
+        map.set(key, { key, tmdbId, tmdbUrl, dirAction: null, actions: [] });
+      }
       const bucket = map.get(key)!;
       if (String(md.kind_label ?? "") === "dir_rename") bucket.dirAction = action;
       else bucket.actions.push(action);
@@ -317,13 +321,7 @@ export function useOrganizePlanPreview() {
       out.push({
         key: g.key,
         tmdbId: g.tmdbId,
-        tmdbUrl: g.tmdbId
-          ? `https://www.themoviedb.org/${
-              [g.dirAction, ...g.actions].some((action) => action?.metadata?.media_kind === "tv")
-                ? "tv"
-                : "movie"
-            }/${encodeURIComponent(g.tmdbId)}`
-          : "",
+        tmdbUrl: g.tmdbUrl,
         aiAssisted: [g.dirAction, ...g.actions].some(
           (action) => action?.metadata?.recognition_source === "ai",
         ),

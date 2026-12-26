@@ -17,6 +17,7 @@ import TmdbHostsHelpTip from "@/components/admin/TmdbHostsHelpTip.vue";
 import { useSettingsForm, bindSettingsPanelExpose, useSettingsSave } from "@/composables/useSettingsForm";
 import { useSettingsLoad } from "@/composables/useSettingsLoad";
 import { runTmdbTest } from "@/composables/useTmdbTest";
+import { toast } from "@/composables/useToast";
 import "@/styles/admin-shared.css";
 
 const ORGANIZE_SETTINGS_ACCENT = "#10b981";
@@ -274,6 +275,10 @@ async function loadSettings(options?: { silent?: boolean }) {
 }
 
 async function saveSettings() {
+  if (!loaded.value) {
+    toast.error("整理设置尚未加载成功，请重试");
+    return;
+  }
   if (!settingsChanged.value) return;
   await runSave(async () => {
     flushTagOrderToSettings();

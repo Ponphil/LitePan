@@ -17,6 +17,7 @@ import SettingsBoolSegment from "@/components/admin/SettingsBoolSegment.vue";
 import SettingsCard from "@/components/admin/SettingsCard.vue";
 import SettingsHelpTooltip from "@/components/admin/SettingsHelpTooltip.vue";
 import SettingsRow from "@/components/admin/SettingsRow.vue";
+import { showStrmRewriteWarning } from "./strmRewriteWarning";
 import { confirm } from "@/composables/useConfirm";
 import { bindSettingsPanelExpose, useSettingsForm, useSettingsSave } from "@/composables/useSettingsForm";
 import { useSettingsLoad } from "@/composables/useSettingsLoad";
@@ -63,7 +64,7 @@ const {
   isDirty: settingsChanged,
   isFieldChanged: isSettingChanged,
   applyBaseline,
-  snapshotBaseline,
+  original,
   revert: revertSettings,
 } = useSettingsForm<StrmSettingsForm>(
   {
@@ -138,6 +139,10 @@ async function loadSettings(options?: { silent?: boolean }) {
 }
 
 async function saveSettings() {
+  if (!loaded.value) {
+    toast.error("STRM 设置尚未加载成功，请重试");
+    return;
+  }
   if (!settingsChanged.value) return;
   if (isSettingChanged("metadata_sync_mode") && settings.metadata_sync_mode === "cloud_primary") {
     try {
@@ -171,6 +176,10 @@ async function saveSettings() {
 }
 
 async function handleReplaceBaseURL() {
+  if (!loaded.value) {
+    toast.error("STRM 设置尚未加载成功，请重试");
+    return;
+  }
   const baseURL = settings.base_url.trim();
   if (!baseURL) {
     toast.error("请先填写对外基址");
@@ -189,7 +198,11 @@ async function handleReplaceBaseURL() {
   try {
     const data = await replaceStrmBaseURL(baseURL);
     settings.base_url = data.base_url ?? baseURL;
-    snapshotBaseline();
+    original.base_url = settings.base_url;
+    if (data.failed) {
+      await showStrmRewriteWarning(data, "播放基址已保存", "请检查目录权限和磁盘空间，再用相同基址执行「一键替换」。");
+      return;
+    }
     toast.success(`替换完成：${data.updated}/${data.total}`);
   } catch (e) {
     toast.error(getApiErrorMessage(e, "替换失败"));

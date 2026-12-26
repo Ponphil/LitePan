@@ -81,7 +81,6 @@ export function useVirtualPosterWall<T>(items: Ref<readonly T[]>) {
   });
 
   let scrollParent: HTMLElement | Window = window;
-  let ro: ResizeObserver | null = null;
 
   function measure() {
     const el = rootEl.value;
@@ -102,32 +101,23 @@ export function useVirtualPosterWall<T>(items: Ref<readonly T[]>) {
     }
   }
 
-  function resetScroll() {
-    localTop.value = 0;
-    localBottom.value = Math.max(localBottom.value, rowStride.value * 4);
-    requestAnimationFrame(measure);
-  }
-
   onMounted(() => {
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, { passive: true });
   });
 
   onUnmounted(() => {
-    ro?.disconnect();
     window.removeEventListener("resize", measure);
     window.removeEventListener("scroll", measure);
     scrollParent.removeEventListener("scroll", measure as EventListener);
   });
 
   watch(rootEl, (el, _prev, onCleanup) => {
-    ro?.disconnect();
-    ro = null;
     if (!el) return;
     bindScrollParent(el);
     measure();
     if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(() => {
+      const ro = new ResizeObserver(() => {
         bindScrollParent(el);
         measure();
       });
@@ -135,27 +125,15 @@ export function useVirtualPosterWall<T>(items: Ref<readonly T[]>) {
       if (scrollParent instanceof HTMLElement) {
         ro.observe(scrollParent);
       }
-      onCleanup(() => {
-        ro?.disconnect();
-        ro = null;
-      });
+      onCleanup(() => ro.disconnect());
     }
   });
-
-  watch(
-    () => items.value.length,
-    () => {
-      requestAnimationFrame(measure);
-    },
-  );
 
   watch(totalHeight, () => requestAnimationFrame(measure));
 
   return {
     rootEl,
     measure,
-    resetScroll,
-    cols,
     totalHeight,
     offsetY,
     visibleItems,

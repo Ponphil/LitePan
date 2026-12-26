@@ -306,7 +306,7 @@ func (h *Handler) getStrmScrapePoster(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	rel := strings.TrimSpace(r.URL.Query().Get("rel"))
+	rel := r.URL.Query().Get("rel")
 	f, err := h.strmScrape.OpenArtwork(r.Context(), taskID, rel)
 	if err != nil {
 		writeErr(w, err)

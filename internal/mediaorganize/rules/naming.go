@@ -72,8 +72,8 @@ func BuildTargetFilename(parsed ParsedMedia, marker, tmdbID string) string {
 		parts = append(parts, tag)
 	}
 
-	season := asFirstInt(parsed.Season)
-	episode := asFirstInt(parsed.Episode)
+	season := AsFirstInt(parsed.Season)
+	episode := AsFirstInt(parsed.Episode)
 	if season != nil && episode != nil {
 		parts = append(parts, fmt.Sprintf("S%02dE%02d", *season, *episode))
 	}

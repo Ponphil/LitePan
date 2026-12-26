@@ -95,6 +95,7 @@ func TestBindingReplacePlanGroupRebuildsSingleGroup(t *testing.T) {
 			"meta_followers": []map[string]any{
 				{"file_id": "f1", "depend_on": "a4", "new_base": "旧标题 S01E01"},
 				{"file_id": "other-file", "depend_on": "a1", "new_base": "Other"},
+				{"scope": "tv_root", "group_uid": uid, "source_dir_id": "show1", "depend_on": "a2", "meta_exts": []string{"nfo", "jpg"}},
 			},
 		},
 	}
@@ -144,6 +145,7 @@ func TestBindingReplacePlanGroupRebuildsSingleGroup(t *testing.T) {
 			},
 			"meta_followers": []map[string]any{
 				{"file_id": "f1", "depend_on": "a3", "new_base": "新标题 S01E01"},
+				{"scope": "tv_root", "group_uid": uid, "source_dir_id": "show1", "depend_on": "a1", "meta_exts": []string{"nfo", "jpg"}},
 			},
 		},
 	}
@@ -196,13 +198,23 @@ func TestBindingReplacePlanGroupRebuildsSingleGroup(t *testing.T) {
 	}
 
 	followers := bindingMapSlice(got.Diagnostics["meta_followers"])
-	if len(followers) != 2 {
+	if len(followers) != 3 {
 		t.Fatalf("meta_followers 数量不对: %+v", followers)
 	}
+	var tvRootFollower map[string]any
 	for _, entry := range followers {
 		if entry["file_id"] == "f1" && entry["depend_on"] != "a4" {
 			t.Fatalf("meta_followers depend_on 未重写: %+v", entry)
 		}
+		if entry["scope"] == "tv_root" {
+			if tvRootFollower != nil {
+				t.Fatalf("旧组目录级 follower 未被移除: %+v", followers)
+			}
+			tvRootFollower = entry
+		}
+	}
+	if tvRootFollower == nil || tvRootFollower["depend_on"] != "a2" || tvRootFollower["group_uid"] != uid {
+		t.Fatalf("目录级 follower 未重绑定到新作品目录动作: %+v", tvRootFollower)
 	}
 }
 

@@ -145,24 +145,13 @@ func (s *Service) ListScopeDirectories(ctx context.Context, strmTaskID int64, pa
 	return out, nil
 }
 
-func filterWorksByScope(works []workGroup, excluded []string) []workGroup {
-	excluded = normalizeScopeDirs(excluded)
-	if len(excluded) == 0 {
-		return works
-	}
-	out := make([]workGroup, 0, len(works))
-	for _, work := range works {
-		rel := normalizeScopeDir(work.relKey)
-		skip := false
-		for _, dir := range excluded {
-			if rel == dir || strings.HasPrefix(rel, dir+"/") {
-				skip = true
-				break
-			}
-		}
-		if !skip {
-			out = append(out, work)
+// 扫描和详情共用相对于任务输出根目录的排除范围。
+func (scope Scope) excludes(rel string) bool {
+	rel = normalizeScopeDir(rel)
+	for _, dir := range scope.ExcludedDirs {
+		if rel == dir || strings.HasPrefix(rel, dir+"/") {
+			return true
 		}
 	}
-	return out
+	return false
 }

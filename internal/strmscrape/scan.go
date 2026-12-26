@@ -21,13 +21,14 @@ type strmEntry struct {
 
 // workGroup 一部作品：电影文件夹或剧集根目录；扁平散落的单个 .strm 各自成组。
 type workGroup struct {
+	taskID   int64
 	relKey   string // 相对库根的稳定键（目录或单个 strm 相对路径）
 	absDir   string // 元数据写入目录（扁平时为库根）
 	flatFile string // 非空表示扁平单文件作品，值为 .strm 绝对路径
 	entries  []strmEntry
 }
 
-func scanStrmFiles(root string) ([]strmEntry, error) {
+func (scope Scope) scanWorks(root string) ([]workGroup, error) {
 	info, err := os.Stat(root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -44,6 +45,9 @@ func scanStrmFiles(root string) ([]strmEntry, error) {
 			return walkErr
 		}
 		if d.IsDir() {
+			if len(scope.ExcludedDirs) > 0 && scope.excludes(relUnder(root, path)) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if !strings.EqualFold(filepath.Ext(d.Name()), ".strm") {
@@ -52,17 +56,20 @@ func scanStrmFiles(root string) ([]strmEntry, error) {
 		out = append(out, strmEntry{absPath: path, relPath: relUnder(root, path)})
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return scope.groupWorks(root, out), nil
 }
 
-func groupWorks(root string, entries []strmEntry) []workGroup {
+func (scope Scope) groupWorks(root string, entries []strmEntry) []workGroup {
 	byKey := make(map[string]*workGroup, len(entries))
 	order := make([]string, 0, len(entries))
 	for _, e := range entries {
-		key, absDir, flat := workKeyForStrm(root, e)
+		key, absDir, flat := scope.workKeyForStrm(root, e)
 		g, ok := byKey[key]
 		if !ok {
-			g = &workGroup{relKey: key, absDir: absDir, flatFile: flat}
+			g = &workGroup{taskID: scope.StrmTaskID, relKey: key, absDir: absDir, flatFile: flat}
 			byKey[key] = g
 			order = append(order, key)
 		}
@@ -79,8 +86,8 @@ func groupWorks(root string, entries []strmEntry) []workGroup {
 	return out
 }
 
-func workKeyForStrm(root string, e strmEntry) (relKey, absDir, flatFile string) {
-	workDir := resolveWorkDir(root, e.absPath)
+func (scope Scope) workKeyForStrm(root string, e strmEntry) (relKey, absDir, flatFile string) {
+	workDir := scope.resolveWorkDir(root, e.absPath)
 	if sameFilePath(workDir, root) {
 		// 直接散落在库根：每个 .strm 独立成一部作品，避免全部并成一张海报
 		return filepath.ToSlash(e.relPath), root, e.absPath
@@ -89,7 +96,7 @@ func workKeyForStrm(root string, e strmEntry) (relKey, absDir, flatFile string) 
 }
 
 // resolveWorkDir 从 .strm 所在目录向上跳过 Season / 特别篇目录，落到作品根。
-func resolveWorkDir(libraryRoot, strmAbs string) string {
+func (scope Scope) resolveWorkDir(libraryRoot, strmAbs string) string {
 	dir := filepath.Dir(strmAbs)
 	for {
 		if !isInside(libraryRoot, dir) && !sameFilePath(dir, libraryRoot) {
@@ -98,7 +105,7 @@ func resolveWorkDir(libraryRoot, strmAbs string) string {
 		if sameFilePath(dir, libraryRoot) {
 			return libraryRoot
 		}
-		if isStructuralWorkSubdir(dir) {
+		if scope.isStructuralWorkSubdir(libraryRoot, dir) {
 			parent := filepath.Dir(dir)
 			if parent == dir || (!isInside(libraryRoot, parent) && !sameFilePath(parent, libraryRoot)) {
 				return dir
@@ -111,20 +118,9 @@ func resolveWorkDir(libraryRoot, strmAbs string) string {
 }
 
 func inferMediaType(g workGroup) string {
-	// 目录结构优先：存在 Season / 特别篇子目录，或文件位于此类目录下 → 剧集
-	if g.flatFile == "" {
-		if entries, err := os.ReadDir(g.absDir); err == nil {
-			for _, d := range entries {
-				if d.IsDir() && isStructuralWorkSubdir(filepath.Join(g.absDir, d.Name())) {
-					return MediaTypeTV
-				}
-			}
-		}
-	}
+	// 归组时只会向上跨过季和特别篇目录，直接复用范围内的文件即可。
 	for _, e := range g.entries {
-		parentDir := filepath.Dir(e.absPath)
-		parent := filepath.Base(parentDir)
-		if rules.IsSeasonDirName(parent) || (!sameFilePath(parentDir, g.absDir) && isStructuralWorkSubdir(parentDir)) {
+		if !sameFilePath(filepath.Dir(e.absPath), g.absDir) {
 			return MediaTypeTV
 		}
 	}
@@ -174,7 +170,7 @@ func isLikelyMovieWorkFolder(name string) bool {
 	return parsed.Year != nil && strings.TrimSpace(parsed.Title) != ""
 }
 
-func isStructuralWorkSubdir(dir string) bool {
+func (scope Scope) isStructuralWorkSubdir(root, dir string) bool {
 	name := filepath.Base(dir)
 	if rules.IsSeasonDirName(name) {
 		return true
@@ -188,10 +184,11 @@ func isStructuralWorkSubdir(dir string) bool {
 	if rules.FindTMDBIDInName(name) != "" {
 		return false
 	}
-	return hasTVParentEvidence(filepath.Dir(dir), dir)
+	return scope.hasTVParentEvidence(root, dir)
 }
 
-func hasTVParentEvidence(parentDir, currentDir string) bool {
+func (scope Scope) hasTVParentEvidence(root, currentDir string) bool {
+	parentDir := filepath.Dir(currentDir)
 	if fileExists(filepath.Join(parentDir, "tvshow.nfo")) {
 		return true
 	}
@@ -202,7 +199,7 @@ func hasTVParentEvidence(parentDir, currentDir string) bool {
 	for _, entry := range entries {
 		path := filepath.Join(parentDir, entry.Name())
 		if entry.IsDir() {
-			if !sameFilePath(path, currentDir) && rules.IsSeasonDirName(entry.Name()) {
+			if !sameFilePath(path, currentDir) && rules.IsSeasonDirName(entry.Name()) && !scope.excludes(relUnder(root, path)) {
 				return true
 			}
 			continue
@@ -222,27 +219,6 @@ func workDisplayName(g workGroup) string {
 		return strings.TrimSuffix(filepath.Base(g.flatFile), filepath.Ext(g.flatFile))
 	}
 	return filepath.Base(g.absDir)
-}
-
-func findWorkByID(root, id string) (workGroup, error) {
-	entries, err := scanStrmFiles(root)
-	if err != nil {
-		return workGroup{}, err
-	}
-	for _, g := range groupWorks(root, entries) {
-		if pathToItemID(g.relKey) == id {
-			return g, nil
-		}
-	}
-	return workGroup{}, domain.Errorf(domain.CodeNotFound, "条目不存在")
-}
-
-func scanWorks(root string) ([]workGroup, error) {
-	entries, err := scanStrmFiles(root)
-	if err != nil {
-		return nil, err
-	}
-	return groupWorks(root, entries), nil
 }
 
 func sameFilePath(a, b string) bool {

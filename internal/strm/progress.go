@@ -108,13 +108,6 @@ func (s *Service) isTaskRunning(taskID int64) bool {
 	return ok
 }
 
-func (s *Service) IsTaskRunning(taskID int64) bool {
-	if s == nil {
-		return false
-	}
-	return s.isTaskRunning(taskID)
-}
-
 // IsTaskBusy 同时覆盖扫描和任务目录搬移，供外部目录监听忽略程序自身的文件变动。
 func (s *Service) IsTaskBusy(taskID int64) bool {
 	if s == nil || taskID <= 0 {

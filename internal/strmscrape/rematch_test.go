@@ -132,6 +132,7 @@ func TestClearMatchRemovesMetadataByType(t *testing.T) {
 	strmSvc := strm.NewService(strm.ServiceOptions{Repo: &rematchTaskRepo{task: task}, StrmDir: strmRoot})
 	svc := New(Options{Strm: strmSvc, StrmDir: strmRoot, DataDir: t.TempDir()})
 
+	registerTestArtifacts(t, svc, task.ID, g.relKey, g.absDir, ownedNFO, ownedPoster)
 	item, err := svc.MarkNormal(context.Background(), MarkNormalRequest{
 		StrmTaskID: 10,
 		ItemID:     pathToItemID(g.relKey),
@@ -144,12 +145,12 @@ func TestClearMatchRemovesMetadataByType(t *testing.T) {
 	if !item.ManualDone || item.TMDBID != "" || item.Title != "自制作品" {
 		t.Fatalf("错误匹配未正确取消：%+v", item)
 	}
-	for _, path := range []string{ownedNFO, ownedPoster, userPoster} {
+	for _, path := range []string{ownedNFO, ownedPoster} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("元数据未清理：%s", path)
 		}
 	}
-	for _, path := range []string{strmPath, subtitle} {
+	for _, path := range []string{strmPath, subtitle, userPoster} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("非元数据不应删除：%s: %v", path, err)
 		}

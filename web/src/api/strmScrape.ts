@@ -43,7 +43,7 @@ export interface StrmScrapeFeaturedWork extends StrmScrapeArtwork {
   item: StrmScrapeItem;
 }
 
-export interface StrmScrapeWorkDetail extends StrmScrapeArtwork {
+export interface StrmScrapeWorkDetail extends StrmScrapeFeaturedWork {
   play_url?: string;
   play_files?: Array<{ name: string; play_url: string }>;
   plot?: string;

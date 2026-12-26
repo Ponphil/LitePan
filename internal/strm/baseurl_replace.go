@@ -7,35 +7,45 @@ import (
 )
 
 type ReplaceBaseURLResult struct {
-	Total   int `json:"total"`
-	Updated int `json:"updated"`
+	RewriteResult
+	BaseURL string `json:"base_url"`
 }
 
-var strmBaseURLPrefix = regexp.MustCompile(`^https?://[^/]+`)
+var strmBaseURLPrefix = regexp.MustCompile(`^https?://[^/?#]+`)
 
 func ReplaceBaseURLInFiles(strmDir, newBaseURL string) (ReplaceBaseURLResult, error) {
-	var result ReplaceBaseURLResult
 	base := NormalizeBaseURL(newBaseURL)
-	if base == "" {
-		return result, fmt.Errorf("new base url required")
+	if err := ValidateBaseURL(base); err != nil {
+		return ReplaceBaseURLResult{}, err
 	}
-	total, _, updated, err := rewriteStrmFiles(strmDir, func(line string) (string, bool) {
+	result := rewriteStrmFiles(strmDir, func(line string) (string, bool) {
 		return replaceBaseInLine(line, base)
 	})
-	result.Total = total
-	result.Updated = updated
-	return result, err
+	return ReplaceBaseURLResult{RewriteResult: result, BaseURL: base}, nil
+}
+
+func playPathRange(line string) (start, end int, ok bool) {
+	end = strings.IndexAny(line, "?#")
+	if end < 0 {
+		end = len(line)
+	}
+	start = strings.LastIndex(line[:end], "/api/strm/")
+	return start, end, start >= 0 && (PlayPathRE.MatchString(line[start:end]) || PathPlayPathRE.MatchString(line[start:end]))
 }
 
 func replaceBaseInLine(line, base string) (string, bool) {
 	line = strings.TrimSpace(line)
-	if line == "" {
+	prefix := strmBaseURLPrefix.FindString(line)
+	if prefix == "" {
 		return line, false
 	}
-	if !strings.HasPrefix(line, "http://") && !strings.HasPrefix(line, "https://") {
+	rest := line[len(prefix):]
+	if start, _, ok := playPathRange(line); ok {
+		rest = line[start:]
+	} else if tail, ok := strings.CutPrefix(line, base); ok && (tail == "" || strings.ContainsAny(tail[:1], "/?#")) {
 		return line, false
 	}
-	replaced := strmBaseURLPrefix.ReplaceAllString(line, base)
+	replaced := base + rest
 	return replaced, replaced != line
 }
 
@@ -48,7 +58,7 @@ func ValidateBaseURL(raw string) error {
 		return fmt.Errorf("新基址格式不正确，示例：https://litepan.top")
 	}
 	rest := strings.TrimPrefix(strings.TrimPrefix(base, "https://"), "http://")
-	if rest == "" || strings.ContainsAny(rest, " \t\r\n") {
+	if rest == "" || strings.ContainsAny(rest, " \t\r\n?#") {
 		return fmt.Errorf("新基址格式不正确，示例：https://litepan.top")
 	}
 	return nil

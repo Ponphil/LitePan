@@ -1,8 +1,11 @@
 package strmscrape
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -205,9 +208,12 @@ func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g w
 	var seasons *tvSeasonData
 	if withTVExtras && mediaType == MediaTypeTV && g.flatFile == "" && strings.TrimSpace(info.TMDBID) != "" {
 		seasons = &tvSeasonData{client: client, tmdbID: info.TMDBID}
-		if n, cerr := tmdbEpisodeCountForLocalSeasons(ctx, seasons, g); cerr == nil && n > 0 {
+		if n := tmdbEpisodeCountForLocalSeasons(ctx, seasons, g); n > 0 {
 			epTMDB = n
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
 	epLocal, _ := countTVEpisodeProgress(g)
 	if err := writePendingState(g, scrapeState{
@@ -218,47 +224,70 @@ func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g w
 		return 0, err
 	}
 	nfo, poster := workMetaPaths(g, mediaType)
+	out := scrapeOutput{Service: s, writes: scrapeWrites{}}
+	repo := s.artifacts(g)
+	defer func() {
+		// 后续图片下载失败时，已经写好的 NFO 仍应可清理。
+		if saveErr := repo.update(context.WithoutCancel(ctx), out.writes); saveErr != nil {
+			err = errors.Join(err, fmt.Errorf("登记刮削产物：%w", saveErr))
+		}
+	}()
 	actors := buildNFOActors(client, info.Actors)
 	actorSkipped := false
-	// 目标 NFO 不存在或不是标准 NFO（如压制组信息文件）都重写；后者直接覆盖。
-	if nfoWriteNeeded(overwrite, nfo) {
-		if err := writeWorkNFO(nfo, mediaType, info, actors); err != nil {
+	if data := readStandardNFO(nfo, overwrite); data == nil {
+		if err := out.writes.writeWorkNFO(nfo, mediaType, info, actors); err != nil {
 			return 0, err
 		}
-	} else if cfg.Actors {
-		// 补写演员是可选项：NFO 结构异常时只警告跳过，不能中断整部作品（否则海报/背景图/Logo 也写不成）。
-		if err := appendNFOActors(nfo, actors); err != nil {
-			actorSkipped = true
-			if s.log != nil {
-				s.log.Warn("STRM 刮削补写演员信息失败，已跳过", "nfo", nfo, "err", err)
+	} else {
+		if !cfg.Actors || nfoHasActors(data) {
+			actors = nil
+		}
+		ratings := tmdbRatings(info.Rating)
+		if bytes.Contains(data, []byte("<rating")) {
+			ratings = nil
+		}
+		if len(actors) > 0 || ratings != nil {
+			// 只更新内容未变的已登记文件，不接管用户自己的 NFO。
+			owned, err := repo.list(ctx)
+			if err != nil {
+				return 0, err
+			}
+			var writes scrapeWrites
+			if digest := owned[nfo]; digest != "" && digest == fmt.Sprintf("%x", sha256.Sum256(data)) {
+				writes = out.writes
+			}
+			if err := writes.patchWorkNFO(nfo, data, actors, ratings); err != nil {
+				if ratings != nil {
+					return 0, err
+				}
+				actorSkipped = true
+				if s.log != nil {
+					s.log.Warn("STRM 刮削补写演员信息失败，已跳过", "nfo", nfo, "err", err)
+				}
 			}
 		}
-	}
-	// 旧版 NFO 可能没有评分字段；手动重新匹配时只补评分，不重写其他元数据。
-	if err := appendNFORating(nfo, info.Rating); err != nil {
-		return 0, err
 	}
 	if (overwrite || !fileExists(poster)) && strings.TrimSpace(info.PosterPath) != "" {
 		data, err := client.DownloadImage(ctx, info.PosterPath, "original")
 		if err != nil {
 			return 0, err
 		}
-		if err := writeImageFile(poster, data); err != nil {
+		if err := out.writes.write(poster, data); err != nil {
 			return 0, err
 		}
 	}
 	if cfg.Fanart && (overwrite || !workHasFanart(g)) && strings.TrimSpace(info.BackdropPath) != "" {
-		if _, err := s.writeOptionalArtwork(ctx, client, info.BackdropPath, "original", workFanartPath(g), "详情页背景图"); err != nil {
+		if _, err := out.writeOptionalArtwork(ctx, client, info.BackdropPath, "original", workFanartPath(g), "详情页背景图"); err != nil {
 			return 0, err
 		}
 	}
 	if cfg.ClearLogo && (overwrite || !workHasClearLogo(g)) && strings.TrimSpace(info.LogoPath) != "" {
-		if _, err := s.writeOptionalArtwork(ctx, client, info.LogoPath, "original", workClearLogoPath(g), "影片 Logo"); err != nil {
+		if _, err := out.writeOptionalArtwork(ctx, client, info.LogoPath, "original", workClearLogoPath(g), "影片 Logo"); err != nil {
 			return 0, err
 		}
 	}
 	if seasons != nil {
-		if err := s.writeTVExtras(ctx, seasons, g, info.Title, overwrite); err != nil {
+		if err := out.writeTVExtras(ctx, seasons, g, info.Title, overwrite); err != nil {
 			return epTMDB, fmt.Errorf("补写季/集元数据失败：%w", err)
 		}
 	}
@@ -407,32 +436,25 @@ func buildNFOActors(client *tmdb.Client, actors []tmdbActor) []nfoActor {
 }
 
 // tmdbEpisodeCountForLocalSeasons 按 finale 截断正片季，避免跨季绝对集号被误当总集数。
-func tmdbEpisodeCountForLocalSeasons(ctx context.Context, data *tvSeasonData, g workGroup) (int, error) {
+func tmdbEpisodeCountForLocalSeasons(ctx context.Context, data *tvSeasonData, g workGroup) int {
 	seasons := listLocalRegularSeasonNumbers(g)
 	if data.client == nil || len(seasons) == 0 {
-		return 0, fmt.Errorf("无本地正片季")
+		return 0
 	}
 	rawSeasons, err := data.seasonSummaries(ctx)
 	if err != nil {
-		return 0, err
+		return 0
 	}
 	fallback := tmdbSeasonEpisodeCountMap(rawSeasons)
 	total := 0
 	for _, sn := range seasons {
-		n := 0
-		if detail, derr := data.seasonDetail(ctx, sn); derr == nil {
-			n = effectiveSeasonEpisodeCount(detail, fallback[sn])
-		} else {
-			n = fallback[sn]
+		n := fallback[sn]
+		if detail, err := data.seasonDetail(ctx, sn); err == nil {
+			n = effectiveSeasonEpisodeCount(detail, n)
 		}
-		if n > 0 {
-			total += n
-		}
+		total += n
 	}
-	if total <= 0 {
-		return 0, fmt.Errorf("本地季在 TMDB 无集数")
-	}
-	return total, nil
+	return total
 }
 
 func tmdbSeasonEpisodeCountMap(rawSeasons []json.RawMessage) map[int]int {
@@ -471,9 +493,6 @@ func effectiveSeasonEpisodeCount(detail *tmdbSeasonDetail, fallback int) int {
 }
 
 func finaleEpisodeNumber(detail *tmdbSeasonDetail) int {
-	if detail == nil {
-		return 0
-	}
 	best := 0
 	for _, ep := range detail.Episodes {
 		if ep.EpisodeType != "finale" || ep.EpisodeNumber <= 0 {

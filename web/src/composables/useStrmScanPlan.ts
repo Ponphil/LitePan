@@ -1,10 +1,5 @@
-import { computed, type ComputedRef, type Ref } from "vue";
+import { computed, type Ref } from "vue";
 import { SCAN_MODES, type StrmTask } from "@/api/strm";
-import { formatRunTimeText } from "@/utils/format";
-
-/**
- * STRM 信息栏使用后端下发的 next_run_at 展示运行计划。
- */
 
 export function isStrmTaskEnabled(task: StrmTask): boolean {
   return task.status === "active" || task.status === "running";
@@ -14,11 +9,7 @@ export function isStrmTaskScanning(task: StrmTask): boolean {
   return Boolean(task.is_scanning);
 }
 
-export function useStrmScanPlan(tasks: Ref<StrmTask[]>): {
-  scanSuccessRate: ComputedRef<number | null>;
-  planItems: ComputedRef<Array<{ time: string; name: string; mode: string }>>;
-  nextRunAt: ComputedRef<string>;
-} {
+export function useStrmScanPlan(tasks: Ref<StrmTask[]>) {
   // 部分失败计入分母，保护跳过和主动停止不计入。
   const scanSuccessRate = computed<number | null>(() => {
     let ok = 0;
@@ -47,18 +38,8 @@ export function useStrmScanPlan(tasks: Ref<StrmTask[]>): {
       });
     }
     entries.sort((a, b) => a.at.getTime() - b.at.getTime());
-    return entries;
+    return entries.slice(0, 3);
   });
 
-  const planItems = computed(() =>
-    upcoming.value.slice(0, 3).map((entry) => ({
-      time: formatRunTimeText(entry.at),
-      name: entry.name,
-      mode: entry.mode,
-    })),
-  );
-
-  const nextRunAt = computed(() => (upcoming.value[0] ? upcoming.value[0].at.toISOString() : ""));
-
-  return { scanSuccessRate, planItems, nextRunAt };
+  return { scanSuccessRate, upcoming };
 }

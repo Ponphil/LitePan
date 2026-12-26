@@ -12,12 +12,11 @@ import (
 const verifyAfterMoveDelay = time.Second
 
 func isPathFileID(fileID string) bool {
-	id := strings.TrimSpace(fileID)
-	return strings.Contains(id, "/")
+	return strings.Contains(fileID, "/")
 }
 
 func pathBasename(path string) string {
-	normalized := strings.TrimRight(strings.TrimSpace(path), "/")
+	normalized := strings.TrimRight(path, "/")
 	if normalized == "" {
 		return ""
 	}
@@ -28,8 +27,8 @@ func pathBasename(path string) string {
 }
 
 func joinPath(parent, name string) string {
-	parentNorm := strings.TrimRight(strings.TrimSpace(parent), "/")
-	childName := strings.Trim(strings.TrimSpace(name), "/")
+	parentNorm := strings.TrimRight(parent, "/")
+	childName := strings.Trim(name, "/")
 	if childName == "" {
 		if parentNorm == "" {
 			return "/"
@@ -64,8 +63,8 @@ func (e *Executor) applyPathMoveResult(action *moplan.PlanAction, targetParentID
 }
 
 func (e *Executor) remapPathPrefix(oldPrefix, newPrefix string) {
-	oldPrefix = strings.TrimRight(strings.TrimSpace(oldPrefix), "/")
-	newPrefix = strings.TrimRight(strings.TrimSpace(newPrefix), "/")
+	oldPrefix = strings.TrimRight(oldPrefix, "/")
+	newPrefix = strings.TrimRight(newPrefix, "/")
 	if oldPrefix == "" || oldPrefix == newPrefix {
 		return
 	}
@@ -88,46 +87,34 @@ func (e *Executor) remapPathPrefix(oldPrefix, newPrefix string) {
 	moplan.NormalizeDiagnostics(e.plan.Diagnostics)
 	if followers, ok := e.plan.Diagnostics["meta_followers"].([]map[string]any); ok {
 		for _, entry := range followers {
-			if sourceDirID, _ := entry["source_dir_id"].(string); sourceDirID == oldPrefix {
-				entry["source_dir_id"] = newPrefix
+			if sourceDirID, ok := entry["source_dir_id"].(string); ok {
+				entry["source_dir_id"] = rewrite(sourceDirID)
 			}
 		}
 	}
 }
 
-func (e *Executor) safeMoveSingle(fileID, targetParentID, sourceParentID, sourceNameHint string) error {
-	nameHint := sourceNameHint
-	if nameHint == "" {
-		nameHint = pathBasename(fileID)
-	}
-	var lastErr error
-	if err := e.files.MoveFiles(e.ctx, e.accountID, []string{fileID}, targetParentID, sourceParentID); err != nil {
-		lastErr = err
-	} else {
-		e.invalidateDirCache(sourceParentID)
-		e.invalidateDirCache(targetParentID)
-		return nil
-	}
-
-	time.Sleep(verifyAfterMoveDelay)
+func (e *Executor) safeMoveSingle(fileID, targetParentID, sourceParentID string) error {
+	opErr := e.files.MoveFiles(e.ctx, e.accountID, []string{fileID}, targetParentID, sourceParentID)
 	e.invalidateDirCache(sourceParentID)
 	e.invalidateDirCache(targetParentID)
-
+	if opErr == nil {
+		return nil
+	}
+	time.Sleep(verifyAfterMoveDelay)
 	lookupID := fileID
 	if isPathFileID(fileID) {
+		// 同名旧文件也会有相同的目标路径，必须先确认源已移走。
+		if src, err := e.findItemInDir(sourceParentID, fileID, "", ""); err != nil || src != nil {
+			return opErr
+		}
 		lookupID = movedPathID(fileID, targetParentID)
 	}
-	if item, err := e.findItemInDir(targetParentID, lookupID, nameHint, ""); err == nil && item != nil {
+	if item, err := e.findItemInDir(targetParentID, lookupID, "", ""); err == nil && item != nil && !item.IsDir {
 		e.log("[执行] 移动报错但实际已成功（已二次确认）")
 		return nil
 	}
-	if item, err := e.findItemInDir(sourceParentID, fileID, nameHint, ""); err != nil || item == nil {
-		e.log(fmt.Sprintf("[执行] 移动后源/目标都找不到，按失败处理: %s", fileID))
-	}
-	if lastErr != nil {
-		return lastErr
-	}
-	return fmt.Errorf("移动失败")
+	return opErr
 }
 
 func (e *Executor) renameWithVerify(fileID, newName, parentID, beforeName string) error {
@@ -137,17 +124,12 @@ func (e *Executor) renameWithVerify(fileID, newName, parentID, beforeName string
 			renameID = current.ID
 		}
 	}
-	var lastErr error
-	if err := e.files.RenameFile(e.ctx, e.accountID, renameID, newName, parentID); err != nil {
-		lastErr = err
-	} else {
-		e.invalidateDirCache(parentID)
+	opErr := e.files.RenameFile(e.ctx, e.accountID, renameID, newName, parentID)
+	e.invalidateDirCache(parentID)
+	if opErr == nil {
 		return nil
 	}
-
 	time.Sleep(verifyAfterMoveDelay)
-	e.invalidateDirCache(parentID)
-
 	lookupID := renameID
 	if isPathFileID(renameID) {
 		lookupID = renamedPathID(renameID, newName)
@@ -156,10 +138,7 @@ func (e *Executor) renameWithVerify(fileID, newName, parentID, beforeName string
 		e.log(fmt.Sprintf("[执行] 改名报错但实际已成功（已二次确认）：%s → %s", beforeName, newName))
 		return nil
 	}
-	if lastErr != nil {
-		return lastErr
-	}
-	return fmt.Errorf("重命名失败")
+	return opErr
 }
 
 func (e *Executor) isMetadataFile(name string) bool {
@@ -188,16 +167,19 @@ func (e *Executor) plannedRelocateFileIDs(sourceDirID string) map[string]struct{
 	return out
 }
 
-func (e *Executor) plannedMetaSourceDirs() map[string]struct{} {
-	out := map[string]struct{}{}
+func (e *Executor) plannedMetadata(sourceID string) (hasMeta bool, tvRootExts map[string]struct{}) {
 	moplan.NormalizeDiagnostics(e.plan.Diagnostics)
 	followers, _ := e.plan.Diagnostics["meta_followers"].([]map[string]any)
 	for _, entry := range followers {
-		if dirID := strings.TrimSpace(fmt.Sprint(entry["source_dir_id"])); dirID != "" {
-			out[dirID] = struct{}{}
+		if entry["source_dir_id"] != sourceID {
+			continue
+		}
+		hasMeta = true
+		if entry["scope"] == "tv_root" {
+			return true, metaExtSet(entry["meta_exts"])
 		}
 	}
-	return out
+	return hasMeta, nil
 }
 
 func (e *Executor) canWholeDirMove(sourceID, sourceLabel string, promotedFromTVTree bool) bool {
@@ -207,7 +189,7 @@ func (e *Executor) canWholeDirMove(sourceID, sourceLabel string, promotedFromTVT
 		return false
 	}
 	plannedFiles := e.plannedRelocateFileIDs(sourceID)
-	plannedMetaDirs := e.plannedMetaSourceDirs()
+	hasMeta, tvRootExts := e.plannedMetadata(sourceID)
 	for _, item := range items {
 		if item.IsDir {
 			if promotedFromTVTree {
@@ -219,7 +201,12 @@ func (e *Executor) canWholeDirMove(sourceID, sourceLabel string, promotedFromTVT
 		if _, ok := plannedFiles[item.ID]; ok {
 			continue
 		}
-		if _, ok := plannedMetaDirs[sourceID]; ok && e.isMetadataFile(item.Name) {
+		// 整体搬运也要遵守作品根目录白名单，其他文件留给逐项整理。
+		if tvRootExts != nil {
+			if isTVRootMetadata(item.Name, tvRootExts) {
+				continue
+			}
+		} else if hasMeta && e.isMetadataFile(item.Name) {
 			continue
 		}
 		e.log(fmt.Sprintf("[执行] 源目录「%s」含非整理文件「%s」，改用新建目录", sourceLabel, item.Name))

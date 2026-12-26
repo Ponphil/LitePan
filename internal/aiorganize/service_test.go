@@ -49,11 +49,20 @@ func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { r
 
 func newTestService(t *testing.T, transport roundTripFunc) *Service {
 	t.Helper()
+	instances, err := json.Marshal([]Instance{{
+		ID:      "test-instance",
+		Name:    "默认",
+		BaseURL: "https://mock.invalid/v1",
+		APIKey:  "test-key",
+		Model:   "test-model",
+		Default: true,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	settingsSvc, err := settings.New(context.Background(), &configRepo{values: map[string]string{
-		settings.KeyAIOrganizeEnabled: "true",
-		settings.KeyAIOrganizeBaseURL: "https://mock.invalid/v1",
-		settings.KeyAIOrganizeAPIKey:  "test-key",
-		settings.KeyAIOrganizeModel:   "test-model",
+		settings.KeyAIOrganizeEnabled:   "true",
+		settings.KeyAIOrganizeInstances: string(instances),
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +76,7 @@ func TestConfigMasksStoredAPIKeyByLength(t *testing.T) {
 	svc := newTestService(t, nil)
 	st := svc.State()
 	if len(st.Items) != 1 {
-		t.Fatalf("旧散键应迁移为一条配置，got %d", len(st.Items))
+		t.Fatalf("应从 instances 读取一条配置，got %d", len(st.Items))
 	}
 	if st.Items[0].APIKey != "********" {
 		t.Fatalf("API Key 脱敏长度 = %d，期望 8", len(st.Items[0].APIKey))

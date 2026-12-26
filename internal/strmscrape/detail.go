@@ -54,6 +54,7 @@ type WorkPlayFile struct {
 
 type WorkDetail struct {
 	WorkArtwork
+	Item      Item           `json:"item"`
 	PlayURL   string         `json:"play_url,omitempty"`
 	PlayFiles []WorkPlayFile `json:"play_files,omitempty"`
 	Plot      string         `json:"plot,omitempty"`
@@ -105,17 +106,21 @@ func (s *Service) GetWorkDetail(ctx context.Context, taskID int64, itemID string
 		return WorkDetail{}, err
 	}
 	defer root.Close()
-	return readWorkDetail(ctx, root, taskID, items[0], season, s.GetSettings().TmdbImageHost)
+	return readWorkDetail(ctx, root, s.GetScope(taskID), items[0], season, s.GetSettings().TmdbImageHost)
 }
 
-func readWorkDetail(ctx context.Context, root *os.Root, taskID int64, item Item, season *int, imageHost string) (WorkDetail, error) {
+func readWorkDetail(ctx context.Context, root *os.Root, scope Scope, item Item, season *int, imageHost string) (WorkDetail, error) {
 	g, err := detailWorkLocation(item)
 	if err != nil {
 		return WorkDetail{}, err
 	}
+	if scope.excludes(g.absDir) {
+		return WorkDetail{}, domain.Errorf(domain.CodeNotFound, "作品不在当前刮削范围内")
+	}
+	taskID := scope.StrmTaskID
 	store := root.FS()
-	out := WorkDetail{WorkArtwork: workArtwork(store, taskID, g)}
-	if err := loadDetailEntries(ctx, root, &g, item.MediaType == MediaTypeTV); err != nil {
+	out := WorkDetail{Item: item, WorkArtwork: workArtwork(store, taskID, g)}
+	if err := scope.loadDetailEntries(ctx, root, &g, item.MediaType == MediaTypeTV); err != nil {
 		return WorkDetail{}, err
 	}
 	if item.MediaType == MediaTypeMovie {
@@ -204,7 +209,7 @@ func supportedArtwork(name string) bool {
 	}
 }
 
-func loadDetailEntries(ctx context.Context, root *os.Root, g *workGroup, recursive bool) error {
+func (scope Scope) loadDetailEntries(ctx context.Context, root *os.Root, g *workGroup, recursive bool) error {
 	store := root.FS()
 	if g.flatFile != "" {
 		if info, err := fs.Stat(store, filepath.ToSlash(g.flatFile)); err != nil || !info.Mode().IsRegular() {
@@ -221,7 +226,10 @@ func loadDetailEntries(ctx context.Context, root *os.Root, g *workGroup, recursi
 			return err
 		}
 		if entry.IsDir() {
-			if name != filepath.ToSlash(g.absDir) && (!recursive || !isStructuralWorkSubdir(filepath.Join(root.Name(), filepath.FromSlash(name)))) {
+			if name == filepath.ToSlash(g.absDir) {
+				return nil
+			}
+			if !recursive || scope.excludes(name) || !scope.isStructuralWorkSubdir(root.Name(), filepath.Join(root.Name(), filepath.FromSlash(name))) {
 				return fs.SkipDir
 			}
 		} else if strings.EqualFold(filepath.Ext(name), ".strm") && entry.Type().IsRegular() {
@@ -239,8 +247,7 @@ const maxStrmPlayURLSize = 8 << 10
 
 // readStrmPlayURL 读取 .strm 第一行可用的播放地址；相对路径由前端补全 origin。
 func readStrmPlayURL(store fs.FS, path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" || !filepath.IsLocal(filepath.FromSlash(path)) {
+	if !filepath.IsLocal(filepath.FromSlash(path)) {
 		return ""
 	}
 	file, err := store.Open(filepath.ToSlash(path))

@@ -1,25 +1,18 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, toRef } from "vue";
 import type { StrmSettings, StrmTask } from "@/api/strm";
 import BandMidRows from "@/components/admin/band/BandMidRows.vue";
 import SignalBand from "@/components/admin/band/SignalBand.vue";
-import { isStrmTaskEnabled, isStrmTaskScanning } from "@/composables/useStrmScanPlan";
+import { isStrmTaskEnabled, isStrmTaskScanning, useStrmScanPlan } from "@/composables/useStrmScanPlan";
+import { formatRunTimeText } from "@/utils/format";
 
 const props = withDefaults(
   defineProps<{
     tasks: StrmTask[];
-    /** 最近一轮扫描成功率（0-100）；无已出结果的任务时传 null。 */
-    scanSuccessRate?: number | null;
-    planItems?: Array<{ time: string; name: string; mode: string }>;
-    /** 后端下发的下一次运行时间。 */
-    nextRunAt?: string;
     settings?: StrmSettings | null;
     settingsLoading?: boolean;
   }>(),
   {
-    scanSuccessRate: null,
-    planItems: () => [],
-    nextRunAt: "",
     settings: null,
     settingsLoading: false,
   },
@@ -27,6 +20,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{ "open-settings": []; dismiss: [event?: MouseEvent] }>();
 
+const { scanSuccessRate, upcoming } = useStrmScanPlan(toRef(props, "tasks"));
 const counts = computed(() => {
   const result = { enabled: 0, error: 0, scanning: 0, idle: 0 };
   for (const task of props.tasks) {
@@ -47,14 +41,13 @@ const barSegments = computed(() => [
 
 const clockFormat = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const metrics = computed(() => {
-  const at = new Date(props.nextRunAt);
-  const scheduled = !Number.isNaN(at.getTime());
-  const plans = props.planItems.map((item) => [item.time, item.name, item.mode].filter(Boolean).join(" · "));
+  const next = upcoming.value[0];
+  const plans = upcoming.value.map(({ at, name, mode }) => [formatRunTimeText(at), name, mode].filter(Boolean).join(" · "));
   return [
     {
       key: "next",
       label: "下次运行",
-      value: scheduled ? clockFormat.format(at) : "—",
+      value: next ? clockFormat.format(next.at) : "—",
       title: plans.join("\n") || "暂无自动运行计划",
     },
     { key: "error", label: "异常", value: counts.value.error, tone: "warn" as const },

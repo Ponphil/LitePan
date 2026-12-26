@@ -14,8 +14,10 @@ func (s *Service) TargetPathCandidates(task *domain.MediaOrganizeTask) ([]string
 	if err != nil {
 		return nil, err
 	}
+	actionType := strings.ToLower(strings.TrimSpace(stringFromAny(cfg["action_type"])))
+	move := actionType == "" || actionType == "move"
 	target := strings.TrimSpace(stringFromAny(cfg["target_root"]))
-	if target == "" {
+	if !move || target == "" {
 		target = strings.TrimSpace(stringFromAny(cfg["target_directory"]))
 	}
 	if target == "" {
@@ -23,11 +25,7 @@ func (s *Service) TargetPathCandidates(task *domain.MediaOrganizeTask) ([]string
 	}
 
 	candidates := []string{target}
-	actionType := strings.ToLower(strings.TrimSpace(stringFromAny(cfg["action_type"])))
-	if actionType == "" {
-		actionType = "move"
-	}
-	if actionType != "move" || s.classification == nil {
+	if !move || s.classification == nil {
 		return candidates, nil
 	}
 	mediaType := strings.ToLower(strings.TrimSpace(stringFromAny(cfg["media_type"])))

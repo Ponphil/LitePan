@@ -89,11 +89,12 @@ func TestBaseBranchSlashDirNameWritesSingleLocalFolder(t *testing.T) {
 			RelativePath: "abc_def_ghi", Recursive: true, BranchType: domain.StrmBranchTypeBase},
 	}}
 	drv := &metadataTestDriver{items: map[string][]domain.FileItem{
+		"base-id":  {{ID: "weird-id", Name: "abc/def/ghi", IsDir: true}},
 		"weird-id": {{ID: "f1", Name: "影片.mkv", Size: 1024}},
 	}}
 	files := file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
 	task := &domain.StrmTask{
-		ID: 1, AccountID: 1, Path: "/云影音", BranchCheckEnabled: true,
+		ID: 1, AccountID: 1, ParentID: "base-id", Path: "/云影音", BranchCheckEnabled: true,
 		ScanMode: domain.StrmScanModeIncrementalUpdate, Extensions: "mkv", OutputFolder: "任务",
 	}
 	res, err := ScanTask(context.Background(), task, ScanDeps{
@@ -237,11 +238,13 @@ func TestTempBranchUnderSlashDirScansWithoutValidationError(t *testing.T) {
 			BranchType: domain.StrmBranchTypeTemporary, RetentionDays: 30},
 	}}
 	drv := &metadataTestDriver{items: map[string][]domain.FileItem{
-		"weird-id": {{ID: "f1", Name: "影片.mkv", Size: 1024}},
+		"base-id":   {{ID: "series-id", Name: "剧集", IsDir: true}},
+		"series-id": {{ID: "weird-id", Name: "abc/def/ghi", IsDir: true}},
+		"weird-id":  {{ID: "f1", Name: "影片.mkv", Size: 1024}},
 	}}
 	files := file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
 	task := &domain.StrmTask{
-		ID: 1, AccountID: 1, Path: "/云影音", BranchCheckEnabled: true,
+		ID: 1, AccountID: 1, ParentID: "base-id", Path: "/云影音", BranchCheckEnabled: true,
 		ScanMode: domain.StrmScanModeIncrementalUpdate, Extensions: "mkv", OutputFolder: "任务",
 	}
 	if _, err := ScanTask(context.Background(), task, ScanDeps{

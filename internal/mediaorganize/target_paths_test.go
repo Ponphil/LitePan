@@ -45,6 +45,7 @@ func TestTargetPathCandidatesDoesNotClassifyRename(t *testing.T) {
 	svc := NewService(ServiceOptions{Classification: rootDirectoryStub{"tv": {"电视剧"}}})
 	task := &domain.MediaOrganizeTask{Config: mustTaskConfig(t, map[string]any{
 		"target_directory": "/影视",
+		"target_root":      "/旧目标", // 从移动切换为原地后残留的配置。
 		"action_type":      "rename",
 		"media_type":       "tv",
 	})}

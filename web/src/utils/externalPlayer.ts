@@ -1,17 +1,11 @@
 export interface ExternalPlayer {
   id: string;
   name: string;
-  /** 播放器图标资源；没有时回退到通用播放图标。 */
-  iconSrc?: string;
+  iconSrc: string;
   /** 把 http(s) 播放地址转换为播放器协议地址。 */
   buildURL: (playURL: string) => string;
 }
 
-/**
- * 外部播放器清单。新增播放器时只需在这里加一项：
- * 例如 VLC: buildURL: (url) => `vlc://${url}`。
- * 剧集在分集列表里逐集调用，电影在详情头部调用。
- */
 export const externalPlayers: readonly ExternalPlayer[] = [
   {
     id: "potplayer",
