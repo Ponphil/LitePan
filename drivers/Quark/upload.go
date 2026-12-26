@@ -55,15 +55,15 @@ type uploadAuthData struct {
 
 // UploadLocalFile 从本地路径上传到夸克：先秒传校验，未命中则走 OSS 分片上传。
 func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequest) (*driver.LocalUploadResult, error) {
-	targetName := strings.TrimSpace(filepath.Base(strings.TrimSpace(req.FileName)))
-	if targetName == "" || targetName == "." {
+	targetName := filepath.Base(req.FileName)
+	if strings.TrimSpace(targetName) == "" || targetName == "." {
 		return nil, domain.Errorf(domain.CodeValidation, "上传文件名不能为空")
 	}
 	if err := uploadutil.ValidateFileName(targetName); err != nil {
 		return nil, err
 	}
 	requestedName := targetName
-	localPath := strings.TrimSpace(req.LocalPath)
+	localPath := req.LocalPath
 	localFile, err := uploadutil.StatLocalFile(localPath)
 	if err != nil {
 		return nil, err
@@ -572,9 +572,9 @@ func normalizeQuarkResumeState(
 		return nil
 	}
 	pre := mapToUploadPreData(preRaw)
-	resumeParent := strings.TrimSpace(uploadutil.AnyString(state["parent_id"]))
-	resumeTarget := strings.TrimSpace(uploadutil.AnyString(state["target_name"]))
-	resumeRequested := strings.TrimSpace(uploadutil.AnyString(state["requested_name"]))
+	resumeParent := uploadutil.AnyString(state["parent_id"])
+	resumeTarget := uploadutil.AnyString(state["target_name"])
+	resumeRequested := uploadutil.AnyString(state["requested_name"])
 	if resumeRequested == "" {
 		resumeRequested = resumeTarget
 	}

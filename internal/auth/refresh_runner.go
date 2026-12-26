@@ -26,14 +26,6 @@ func (s *Service) Refresh(ctx context.Context, accountID int64, caller driver.Re
 	if recentlyRefreshed(st, s.now()) {
 		return driver.RefreshSuccess, nil
 	}
-	return s.refreshUnlocked(ctx, accountID, caller)
-}
-
-func (s *Service) refreshUnlocked(ctx context.Context, accountID int64, caller driver.RefreshCaller) (driver.RefreshOutcome, error) {
-	st, err := s.loadState(ctx, accountID)
-	if err != nil {
-		return driver.RefreshRetryable, err
-	}
 	if s.drivers == nil {
 		err := domain.Errorf(domain.CodeInternal, "认证服务缺少驱动管理器")
 		return driver.RefreshRetryable, err

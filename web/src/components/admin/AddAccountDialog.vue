@@ -30,6 +30,7 @@ const formValues = ref<Record<string, unknown>>({});
 const submitting = ref(false);
 
 const selectedDriver = computed(() => store.driverOf(driverType.value));
+const hasVirtualAccount = computed(() => accounts.value.some((account) => account.driver_type === "virtual"));
 const fields = computed<FieldSchema[]>(() => selectedDriver.value?.fields ?? []);
 const isEdit = computed(() => props.editing !== null);
 const stepTitle = computed(() =>
@@ -109,6 +110,13 @@ function goStep2() {
   if (!driverType.value) {
     toast.warning("请选择驱动类型");
     return;
+  }
+  if (!isEdit.value && driverType.value === "virtual" && hasVirtualAccount.value) {
+    toast.warning("虚拟媒体源账号只能添加一个");
+    return;
+  }
+  if (!isEdit.value && driverType.value === "virtual" && !name.value.trim()) {
+    name.value = "虚拟媒体源";
   }
   initForm(fields.value);
   step.value = 2;
@@ -247,6 +255,7 @@ function handleClose() {
     />
 
     <div v-else class="form">
+      <p v-if="selectedDriver?.setup_hint" class="driver-setup-hint">{{ selectedDriver.setup_hint }}</p>
       <FormField label="账号名称" required>
         <AppInput v-model="name" placeholder="请输入账号名称" />
       </FormField>
@@ -318,6 +327,17 @@ function handleClose() {
   font-size: 18px;
   font-weight: 600;
   color: var(--text);
+}
+
+.driver-setup-hint {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.65;
 }
 
 .form {

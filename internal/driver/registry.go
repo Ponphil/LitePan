@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"reflect"
 	"sort"
 	"strings"
@@ -35,6 +36,7 @@ type DriverInfo struct {
 	Name                   string        `json:"name"`
 	DisplayName            string        `json:"display_name"`
 	Description            string        `json:"description,omitempty"`
+	SetupHint              string        `json:"setup_hint,omitempty"`
 	CardTags               []string      `json:"card_tags,omitempty"`
 	SortOrder              int           `json:"sort_order,omitempty"`
 	AuthLabel              string        `json:"auth_label,omitempty"`
@@ -50,6 +52,8 @@ type DriverInfo struct {
 	QRDevices              []FieldOption `json:"qr_devices,omitempty"`
 	QRDeviceField          string        `json:"qr_device_field,omitempty"`
 	InternalExperimental   bool          `json:"internal_experimental,omitempty"`
+	Available              bool          `json:"available"`
+	DirCacheDisabled       bool          `json:"-"`
 	Fields                 []FieldSchema `json:"fields"`
 }
 
@@ -73,6 +77,7 @@ func Register(c Constructor) {
 		Name:                   cfg.Name,
 		DisplayName:            cfg.DisplayName,
 		Description:            cfg.Description,
+		SetupHint:              cfg.SetupHint,
 		CardTags:               append([]string(nil), cfg.CardTags...),
 		SortOrder:              cfg.SortOrder,
 		AuthLabel:              cfg.AuthLabel,
@@ -88,6 +93,8 @@ func Register(c Constructor) {
 		QRDevices:              append([]FieldOption(nil), cfg.QRDevices...),
 		QRDeviceField:          cfg.QRDeviceField,
 		InternalExperimental:   cfg.InternalExperimental,
+		Available:              true,
+		DirCacheDisabled:       cfg.DirCacheDisabled,
 		Fields:                 buildSchema(d.GetAddition()),
 	}
 	regMu.Lock()
@@ -116,6 +123,27 @@ func List() []DriverInfo {
 		}
 		return out[i].Name < out[j].Name
 	})
+	return out
+}
+
+// Factories 只在装配时设置，未覆盖的驱动使用静态注册表。
+type Factories map[string]Constructor
+
+func (f Factories) New(name string) (Driver, bool) {
+	if ctor := f[name]; ctor != nil {
+		return ctor(), true
+	}
+	return New(name)
+}
+
+func (f Factories) ListAvailable(ctx context.Context) []DriverInfo {
+	out := List()
+	for i := range out {
+		d, _ := f.New(out[i].Name)
+		if check, ok := d.(interface{ Available(context.Context) bool }); ok {
+			out[i].Available = check.Available(ctx)
+		}
+	}
 	return out
 }
 

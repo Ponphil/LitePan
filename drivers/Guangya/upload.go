@@ -3,9 +3,6 @@ package guangya
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha1"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -23,7 +20,6 @@ import (
 	"litepan/internal/driver"
 	"litepan/internal/driver/uploadutil"
 	"litepan/internal/httpx"
-	"litepan/pkg/strutil"
 )
 
 var uploadTaskPollCodes = []int{145, 146, 147, 155, 163}
@@ -46,7 +42,7 @@ type guangyaResumeCtx struct {
 }
 
 func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequest) (*driver.LocalUploadResult, error) {
-	targetName := strings.TrimSpace(filepath.Base(strings.TrimSpace(req.FileName)))
+	targetName := filepath.Base(req.FileName)
 	if err := uploadutil.ValidateFileName(targetName); err != nil {
 		return nil, err
 	}
@@ -153,39 +149,12 @@ func (d *Driver) requestUploadTokenWithBody(ctx context.Context, path string, bo
 	return &out, code, nil
 }
 
-func (d *Driver) rawAPIRequestEnvelope(ctx context.Context, path, token string, body map[string]any, allowedCodes ...int) (int, json.RawMessage, error) {
-	req, err := httpx.NewJSONRequest(ctx, http.MethodPost, d.apiBase()+path, nil, body)
-	if err != nil {
-		return 0, nil, domain.Wrap(domain.CodeInternal, err)
-	}
-	httpx.SetHeaders(req, d.buildAPIHeaders(token))
-	resp, raw, err := httpx.Execute(d.client, req, httpx.DefaultReadLimit)
-	if err != nil {
-		return 0, nil, domain.Wrap(domain.CodeDriverError, err)
-	}
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return 0, nil, domain.Errf(domain.CodeAuthExpired)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return 0, nil, domain.Errorf(domain.CodeDriverError, "光鸭 HTTP %d: %s", resp.StatusCode, httpx.Truncate(raw, 500))
-	}
-	var env apiEnvelope
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return 0, nil, domain.Wrap(domain.CodeDriverError, err)
-	}
-	if env.Code != 0 && !containsInt(allowedCodes, env.Code) {
-		return env.Code, nil, mapAPIError(env.Code, strutil.FirstNonEmpty(env.Msg, "光鸭业务请求失败"))
-	}
-	return env.Code, env.Data, nil
-}
-
 func (d *Driver) waitUploadTaskInfo(ctx context.Context, taskID, parentID, fileName string, fileSize int64) (string, error) {
 	taskID = strings.TrimSpace(taskID)
 	if taskID == "" {
 		return "", nil
 	}
 	parentID = d.resolveParent(parentID)
-	fileName = strings.TrimSpace(fileName)
 	allowed := append([]int(nil), uploadTaskPollCodes...)
 	for attempt := 0; attempt < 300; attempt++ {
 		code, data, err := d.rawAPIRequestEnvelope(ctx, pathUploadTaskInfo, d.currentToken(), map[string]any{"taskId": taskID}, allowed...)
@@ -227,7 +196,6 @@ func (d *Driver) waitUploadTaskInfo(ctx context.Context, taskID, parentID, fileN
 
 func (d *Driver) findUploadedFile(ctx context.Context, parentID, fileName string, fileSize int64) (string, bool) {
 	parentID = d.resolveParent(parentID)
-	fileName = strings.TrimSpace(fileName)
 	if fileName == "" {
 		return "", false
 	}
@@ -236,7 +204,7 @@ func (d *Driver) findUploadedFile(ctx context.Context, parentID, fileName string
 		return "", false
 	}
 	for _, item := range items {
-		if item.IsDir || !strings.EqualFold(strings.TrimSpace(item.Name), fileName) {
+		if item.IsDir || !strings.EqualFold(item.Name, fileName) {
 			continue
 		}
 		if fileSize > 0 && item.Size != fileSize {
@@ -351,8 +319,8 @@ func (d *Driver) uploadToOSS(
 }
 
 func normalizeGuangyaResumeState(state map[string]any, parentID, requestedName string, fileSize int64) *guangyaResumeCtx {
-	if len(state) == 0 || strings.TrimSpace(uploadutil.AnyString(state["parent_id"])) != parentID ||
-		strings.TrimSpace(uploadutil.AnyString(state["requested_name"])) != requestedName {
+	if len(state) == 0 || uploadutil.AnyString(state["parent_id"]) != parentID ||
+		uploadutil.AnyString(state["requested_name"]) != requestedName {
 		return nil
 	}
 	resumeSize, sizeOK := uploadutil.MapInt64(state["file_size"])
@@ -360,7 +328,7 @@ func normalizeGuangyaResumeState(state map[string]any, parentID, requestedName s
 	resume := &guangyaResumeCtx{
 		parentID:      parentID,
 		requestedName: requestedName,
-		targetName:    strings.TrimSpace(uploadutil.AnyString(state["target_name"])),
+		targetName:    uploadutil.AnyString(state["target_name"]),
 		fileSize:      fileSize,
 		taskID:        strings.TrimSpace(uploadutil.AnyString(state["task_id"])),
 		objectPath:    strings.TrimSpace(uploadutil.AnyString(state["object_path"])),
@@ -572,83 +540,12 @@ func buildOSSHeaders(method, bucket, objectName string, token ossTokenData, sub 
 	if contentLength >= 0 {
 		h.Set("Content-Length", strconv.FormatInt(contentLength, 10))
 	}
-	auth, err := buildOSSAuthorization(method, bucket, objectName, token.AccessKeyID, token.AccessKeySecret, h, sub)
+	auth, err := uploadutil.OSSAuthorization(method, bucket, objectName, token.AccessKeyID, token.AccessKeySecret, h, sub)
 	if err != nil {
 		return nil, err
 	}
 	h.Set("Authorization", auth)
 	return h, nil
-}
-
-func buildOSSAuthorization(method, bucket, objectName, accessKeyID, accessKeySecret string, headers http.Header, sub map[string]string) (string, error) {
-	canonicalHeaders := buildCanonicalOSSHeaders(headers)
-	canonicalResource := buildCanonicalOSSResource(bucket, objectName, sub)
-	stringToSign := strings.Join([]string{
-		strings.ToUpper(method),
-		headers.Get("Content-MD5"),
-		headers.Get("Content-Type"),
-		headers.Get("Date"),
-		canonicalHeaders + canonicalResource,
-	}, "\n")
-	mac := hmac.New(sha1.New, []byte(accessKeySecret))
-	if _, err := mac.Write([]byte(stringToSign)); err != nil {
-		return "", domain.Wrap(domain.CodeInternal, err)
-	}
-	sig := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	return "OSS " + accessKeyID + ":" + sig, nil
-}
-
-func buildCanonicalOSSHeaders(headers http.Header) string {
-	type pair struct{ k, v string }
-	var ossHeaders []pair
-	for k, vs := range headers {
-		lower := strings.ToLower(strings.TrimSpace(k))
-		if !strings.HasPrefix(lower, "x-oss-") || len(vs) == 0 {
-			continue
-		}
-		normalized := strings.Join(strings.Fields(strings.TrimSpace(vs[0])), " ")
-		ossHeaders = append(ossHeaders, pair{lower, normalized})
-	}
-	sort.Slice(ossHeaders, func(i, j int) bool { return ossHeaders[i].k < ossHeaders[j].k })
-	var b strings.Builder
-	for _, p := range ossHeaders {
-		b.WriteString(p.k)
-		b.WriteByte(':')
-		b.WriteString(p.v)
-		b.WriteByte('\n')
-	}
-	return b.String()
-}
-
-func buildCanonicalOSSResource(bucket, objectName string, sub map[string]string) string {
-	objectKey := strings.TrimLeft(objectName, "/")
-	resource := "/" + bucket + "/" + objectKey
-	if len(sub) == 0 {
-		return resource
-	}
-	allowed := map[string]struct{}{
-		"uploads": {}, "uploadId": {}, "partNumber": {}, "sequential": {},
-	}
-	var keys []string
-	for k := range sub {
-		if _, ok := allowed[k]; ok {
-			keys = append(keys, k)
-		}
-	}
-	sort.Strings(keys)
-	if len(keys) == 0 {
-		return resource
-	}
-	var items []string
-	for _, k := range keys {
-		v := sub[k]
-		if v == "" {
-			items = append(items, k)
-		} else {
-			items = append(items, k+"="+v)
-		}
-	}
-	return resource + "?" + strings.Join(items, "&")
 }
 
 func tokenFromUploadData(data *uploadTokenData) ossTokenData {
@@ -854,7 +751,7 @@ func (d *Driver) RapidUploadByHash(ctx context.Context, req driver.RapidUploadRe
 		return &driver.RapidUploadResult{Reuse: false, Message: "无效的 MD5 指纹"}, nil
 	}
 	parentID := d.resolveParent(req.ParentID)
-	fileName := strings.TrimSpace(req.FileName)
+	fileName := req.FileName
 	if fileName == "" {
 		return nil, domain.Errorf(domain.CodeValidation, "文件名不能为空")
 	}

@@ -186,11 +186,11 @@ func (d *Driver) waitOperationDelay(ctx context.Context) error {
 	return driver.WaitRequestInterval(ctx, d.intervalGate, defaultOperationDelayMS)
 }
 
-func (d *Driver) apiRequest(ctx context.Context, path string, body map[string]any, out any, allowedCodes ...int) error {
+func (d *Driver) apiRequest(ctx context.Context, path string, body map[string]any, out any) error {
 	if err := d.waitOperationDelay(ctx); err != nil {
 		return err
 	}
-	err := d.rawAPIRequest(ctx, path, d.currentToken(), body, out, allowedCodes...)
+	err := d.rawAPIRequest(ctx, path, d.currentToken(), body, out)
 	if ae, ok := domain.AsAppError(err); ok && ae.Code == domain.CodeAuthExpired {
 		token, rerr := d.doRefresh(ctx)
 		if rerr != nil {
@@ -199,46 +199,54 @@ func (d *Driver) apiRequest(ctx context.Context, path string, body map[string]an
 		if err := d.waitOperationDelay(ctx); err != nil {
 			return err
 		}
-		return d.rawAPIRequest(ctx, path, token, body, out, allowedCodes...)
+		return d.rawAPIRequest(ctx, path, token, body, out)
 	}
 	return err
 }
 
-func (d *Driver) rawAPIRequest(ctx context.Context, path, token string, body map[string]any, out any, allowedCodes ...int) error {
+func (d *Driver) rawAPIRequest(ctx context.Context, path, token string, body map[string]any, out any) error {
+	_, data, err := d.rawAPIRequestEnvelope(ctx, path, token, body)
+	if err != nil {
+		return err
+	}
+	if out != nil && len(data) > 0 && string(data) != "null" {
+		if err := json.Unmarshal(data, out); err != nil {
+			return domain.Wrap(domain.CodeDriverError, err)
+		}
+	}
+	return nil
+}
+
+func (d *Driver) rawAPIRequestEnvelope(ctx context.Context, path, token string, body map[string]any, allowedCodes ...int) (int, json.RawMessage, error) {
 	req, err := httpx.NewJSONRequest(ctx, http.MethodPost, d.apiBase()+path, nil, body)
 	if err != nil {
-		return domain.Wrap(domain.CodeInternal, err)
+		return 0, nil, domain.Wrap(domain.CodeInternal, err)
 	}
 	httpx.SetHeaders(req, d.buildAPIHeaders(token))
 
 	resp, data, err := httpx.Execute(d.client, req, httpx.DefaultReadLimit)
 	if err != nil {
-		return domain.Wrap(domain.CodeDriverError, err)
+		return 0, nil, domain.Wrap(domain.CodeDriverError, err)
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return domain.Errf(domain.CodeAuthExpired)
+		return 0, nil, domain.Errf(domain.CodeAuthExpired)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return domain.Errorf(domain.CodeDriverError, "光鸭 HTTP %d: %s", resp.StatusCode, httpx.Truncate(data, 500))
+		return 0, nil, domain.Errorf(domain.CodeDriverError, "光鸭 HTTP %d: %s", resp.StatusCode, httpx.Truncate(data, 500))
 	}
 
 	var env apiEnvelope
 	if err := json.Unmarshal(data, &env); err != nil {
-		return domain.Wrap(domain.CodeDriverError, err)
+		return 0, nil, domain.Wrap(domain.CodeDriverError, err)
 	}
 	if env.Code != 0 && !containsInt(allowedCodes, env.Code) {
 		if path == pathDownloadURL && env.Code == downloadSizeLimitCode {
 			message := strutil.FirstNonEmpty(env.Msg, "文件大小超过当前账号的网页下载限制")
-			return domain.Errorf(domain.CodePermissionDenied, "光鸭下载受限(%d)：%s", env.Code, message)
+			return env.Code, nil, domain.Errorf(domain.CodePermissionDenied, "光鸭下载受限(%d)：%s", env.Code, message)
 		}
-		return mapAPIError(env.Code, strutil.FirstNonEmpty(env.Msg, "光鸭业务请求失败"))
+		return env.Code, nil, mapAPIError(env.Code, strutil.FirstNonEmpty(env.Msg, "光鸭业务请求失败"))
 	}
-	if out != nil && len(env.Data) > 0 && string(env.Data) != "null" {
-		if err := json.Unmarshal(env.Data, out); err != nil {
-			return domain.Wrap(domain.CodeDriverError, err)
-		}
-	}
-	return nil
+	return env.Code, env.Data, nil
 }
 
 func (d *Driver) accountGET(ctx context.Context, path string, out any) error {

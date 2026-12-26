@@ -1,11 +1,18 @@
 package api
 
 import (
+	"context"
 	"net/http"
 
 	"litepan/internal/driver"
 )
 
-func (h *Handler) listDrivers(w http.ResponseWriter, _ *http.Request) {
-	writeOK(w, driver.List())
+type driverLister func(context.Context) []driver.DriverInfo
+
+func (h *Handler) listDrivers(w http.ResponseWriter, r *http.Request) {
+	list := h.availableDrivers
+	if list == nil {
+		list = driver.Factories(nil).ListAvailable
+	}
+	writeOK(w, list(r.Context()))
 }

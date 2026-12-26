@@ -53,3 +53,8 @@ func LocalUploadEpochMillis(req LocalUploadRequest) (created, updated int64) {
 type LocalUploader interface {
 	UploadLocalFile(ctx context.Context, req LocalUploadRequest) (*LocalUploadResult, error)
 }
+
+// UploadStateCleaner 是可选能力：删除任务时清理该任务在目标端留下的断点临时文件。
+type UploadStateCleaner interface {
+	CleanupUploadState(ctx context.Context, state map[string]any) error
+}

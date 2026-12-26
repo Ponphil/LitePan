@@ -138,15 +138,15 @@ func (d *Driver) ListFiles(ctx context.Context, parentID string) ([]domain.FileI
 	parent := d.normalizeParent(parentID)
 	var items []domain.FileItem
 	offset := 0
-	fetched := 0
 	totalCount := int64(0)
 	pageNum := 0
+	retriedEmpty := false
 
 	for {
 		pageNum++
 		limit := listPageFirst
 		if pageNum > 1 {
-			remaining := totalCount - int64(fetched)
+			remaining := totalCount - int64(offset)
 			if totalCount > 0 && remaining <= 0 {
 				break
 			}
@@ -170,12 +170,21 @@ func (d *Driver) ListFiles(ctx context.Context, parentID string) ([]domain.FileI
 		if err := d.apiCallFull(ctx, http.MethodGet, pathList, query, nil, &page); err != nil {
 			return nil, err
 		}
-		if pageNum == 1 {
+		if totalCount <= 0 {
 			totalCount = page.Count
 		}
 		if len(page.Data) == 0 {
+			if totalCount > 0 && int64(offset) < totalCount {
+				if retriedEmpty {
+					return nil, domain.Errorf(domain.CodeDriverError, "115 Open 目录列表不完整：已读取 %d/%d", offset, totalCount)
+				}
+				retriedEmpty = true
+				pageNum--
+				continue
+			}
 			break
 		}
+		retriedEmpty = false
 		for _, f := range page.Data {
 			if isTrashed(f) {
 				continue
@@ -183,14 +192,13 @@ func (d *Driver) ListFiles(ctx context.Context, parentID string) ([]domain.FileI
 			d.rememberPickCode(f)
 			items = append(items, fileToItem(f))
 		}
-		fetched += len(page.Data)
-		if totalCount > 0 && int64(fetched) >= totalCount {
-			break
-		}
-		if len(page.Data) < limit {
-			break
-		}
 		offset += len(page.Data)
+		if totalCount > 0 && int64(offset) >= totalCount {
+			break
+		}
+		if totalCount <= 0 && len(page.Data) < limit {
+			break
+		}
 	}
 	return items, nil
 }

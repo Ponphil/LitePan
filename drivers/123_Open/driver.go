@@ -168,6 +168,7 @@ func (d *Driver) ListFiles(ctx context.Context, parentID string) ([]domain.FileI
 	parent := d.normalizeParent(parentID)
 	var items []domain.FileItem
 	lastFileID := ""
+	seen := make(map[string]struct{})
 
 	for {
 		params := url.Values{}
@@ -189,9 +190,13 @@ func (d *Driver) ListFiles(ctx context.Context, parentID string) ([]domain.FileI
 		}
 
 		next := resp.LastFileID.String()
-		if next == "" || next == "-1" || next == lastFileID {
+		if next == "" || next == "-1" {
 			break
 		}
+		if _, ok := seen[next]; ok {
+			return nil, domain.Errorf(domain.CodeDriverError, "123 网盘分页游标重复：%s", next)
+		}
+		seen[next] = struct{}{}
 		lastFileID = next
 	}
 	return items, nil

@@ -16,8 +16,7 @@ import (
 const downloadURLExpiration = 2 * time.Hour
 
 func (d *Driver) CreateFolder(ctx context.Context, parentID, name string) (*domain.FileItem, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return nil, domain.Errorf(domain.CodeValidation, "文件夹名称不能为空")
 	}
 	if name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
@@ -42,11 +41,11 @@ func (d *Driver) RenameFile(ctx context.Context, fileID, newName string) error {
 	if err != nil {
 		return err
 	}
-	name := strings.TrimSpace(newName)
+	name := newName
 	if p == d.rootPath() {
 		return domain.Errorf(domain.CodeValidation, "根目录不支持重命名")
 	}
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
+	if strings.TrimSpace(name) == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
 		return domain.Errorf(domain.CodeValidation, "新名称不能为空")
 	}
 	return d.apiRequest(ctx, http.MethodPost, "/fs/rename", renameReq{Path: p, Name: name}, nil, nil)

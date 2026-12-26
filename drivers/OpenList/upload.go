@@ -18,8 +18,8 @@ import (
 )
 
 func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequest) (*driver.LocalUploadResult, error) {
-	targetName := strings.TrimSpace(filepath.Base(strings.TrimSpace(req.FileName)))
-	if targetName == "" || targetName == "." {
+	targetName := filepath.Base(req.FileName)
+	if strings.TrimSpace(targetName) == "" || targetName == "." {
 		return nil, domain.Errorf(domain.CodeValidation, "上传文件名不能为空")
 	}
 	if err := uploadutil.ValidateFileName(targetName); err != nil {

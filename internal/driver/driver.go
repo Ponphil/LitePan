@@ -21,6 +21,7 @@ type Config struct {
 	Name        string   // 唯一标识，如 "localfs"/"123_open"
 	DisplayName string   // 前端展示名
 	Description string   // 前端驱动选择说明
+	SetupHint   string   // 添加账号时显示在配置表单上方的补充说明
 	CardTags    []string // 驱动卡片展示标签；未声明则前端不显示胶囊
 	SortOrder   int      // 驱动选择排序，0 表示使用默认靠后顺序
 	AuthLabel   string   // 前端展示的认证方式标签
@@ -42,9 +43,13 @@ type Config struct {
 	QRDevices []FieldOption
 	// QRDeviceField 是 Addition 中保存设备来源的 JSON 字段名，与 QRDevices 配套。
 	QRDeviceField string
+	// SingletonAccount 为 true 时只允许创建一个该驱动类型的账号。
+	SingletonAccount bool
 	// InternalExperimental 为内部实验性驱动：默认不展示在前端驱动列表，需解锁开发模式后可见。
 	InternalExperimental   bool
 	SupportsAccountProfile bool
+	// DirCacheDisabled 要求目录列表不做缓存，变更后必须立即可见（如虚拟媒体源）。
+	DirCacheDisabled bool
 }
 
 // Meta 是所有驱动必须实现的元信息与生命周期接口。
@@ -108,8 +113,19 @@ type Deleter interface {
 	DeleteFiles(ctx context.Context, fileIDs []string) error
 }
 
+// TrashDeleter 声明当前实例的删除模式，供延迟重试前确认不会升级为永久删除。
+type TrashDeleter interface {
+	Deleter
+	DeletesToTrash() bool
+}
+
 type Mover interface {
 	MoveFiles(ctx context.Context, fileIDs []string, targetParentID, sourceParentID string) error
+}
+
+// NamedMover 按指定名称一次完成移动，冲突时只能按要求覆盖或报错。
+type NamedMover interface {
+	MoveFileTo(ctx context.Context, fileID, targetParentID, newName string, overwrite bool) error
 }
 
 type Copier interface {

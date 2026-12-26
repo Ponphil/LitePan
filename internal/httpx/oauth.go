@@ -40,6 +40,33 @@ func PostOAuthProxyJSON(ctx context.Context, client *http.Client, fullURL string
 	return nil
 }
 
+// OAuthTokens 是 OAuth 代理刷新接口返回的访问令牌。
+type OAuthTokens struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+}
+
+// RefreshOAuthToken 通过统一 OAuth 代理换取新令牌；refresh_token 为空表示沿用旧值。
+func RefreshOAuthToken(ctx context.Context, client *http.Client, fullURL, driverType, refreshToken string) (OAuthTokens, error) {
+	var envelope struct {
+		Success bool        `json:"success"`
+		Message string      `json:"message"`
+		Data    OAuthTokens `json:"data"`
+	}
+	body := map[string]string{"driver_type": driverType, "refresh_token": refreshToken}
+	if err := PostOAuthProxyJSON(ctx, client, fullURL, body, &envelope); err != nil {
+		return OAuthTokens{}, err
+	}
+	if !envelope.Success || envelope.Data.AccessToken == "" {
+		message := envelope.Message
+		if message == "" {
+			message = "刷新访问令牌失败"
+		}
+		return OAuthTokens{}, OAuthProxyResponseError(message)
+	}
+	return envelope.Data, nil
+}
+
 func OAuthProxyHTTPError(status int, body string) error {
 	msg := "oauth 代理刷新失败 HTTP " + strconv.Itoa(status) + "：" + Truncate([]byte(body), 300)
 	if status == http.StatusUnauthorized || (status == http.StatusBadRequest && domain.TokenAuthFailureMessage(body)) {

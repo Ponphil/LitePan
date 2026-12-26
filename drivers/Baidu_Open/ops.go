@@ -19,8 +19,8 @@ const (
 )
 
 func (d *Driver) CreateFolder(ctx context.Context, parentID, name string) (*domain.FileItem, error) {
-	folderName := strings.TrimSpace(name)
-	if folderName == "" {
+	folderName := name
+	if strings.TrimSpace(folderName) == "" {
 		return nil, domain.Errorf(domain.CodeValidation, "文件夹名称不能为空")
 	}
 	targetPath := d.childPath(parentID, folderName)
@@ -46,11 +46,11 @@ func (d *Driver) CreateFolder(ctx context.Context, parentID, name string) (*doma
 
 func (d *Driver) RenameFile(ctx context.Context, fileID, newName string) error {
 	path := d.normalizePath(fileID)
-	name := strings.TrimSpace(newName)
+	name := newName
 	if path == d.rootPath() || path == "/" {
 		return domain.Errorf(domain.CodeValidation, "根目录不支持重命名")
 	}
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return domain.Errorf(domain.CodeValidation, "新名称不能为空")
 	}
 	payload, err := json.Marshal([]map[string]string{{"path": path, "newname": name}})
@@ -63,7 +63,16 @@ func (d *Driver) RenameFile(ctx context.Context, fileID, newName string) error {
 		"filelist": string(payload),
 	})
 	params := urlValues(map[string]string{"opera": "rename"})
-	return d.apiCall(ctx, http.MethodPost, opFileMgr, params, form, nil)
+	var result struct{ Info []map[string]json.RawMessage }
+	if err := d.apiCall(ctx, http.MethodPost, opFileMgr, params, form, &result); err != nil {
+		return err
+	}
+	for _, entry := range result.Info {
+		if err := checkBaiduSuccess(entry); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *Driver) DeleteFiles(ctx context.Context, fileIDs []string) error {
@@ -89,14 +98,26 @@ func (d *Driver) DeleteFiles(ctx context.Context, fileIDs []string) error {
 }
 
 func (d *Driver) MoveFiles(ctx context.Context, fileIDs []string, targetParentID, _ string) error {
-	return d.transferFiles(ctx, "move", fileIDs, targetParentID)
+	return d.transferFiles(ctx, "move", fileIDs, targetParentID, "", "newcopy")
+}
+
+// 普通文件操作可以另存，协议侧移动必须命中指定路径。
+func (d *Driver) MoveFileTo(ctx context.Context, fileID, targetParentID, newName string, overwrite bool) error {
+	if strings.TrimSpace(newName) == "" || newName == "." || newName == ".." || strings.Contains(newName, "/") {
+		return domain.Errorf(domain.CodeValidation, "目标名称无效")
+	}
+	ondup := "fail"
+	if overwrite {
+		ondup = "overwrite"
+	}
+	return d.transferFiles(ctx, "move", []string{fileID}, targetParentID, newName, ondup)
 }
 
 func (d *Driver) CopyFiles(ctx context.Context, fileIDs []string, targetParentID string) error {
-	return d.transferFiles(ctx, "copy", fileIDs, targetParentID)
+	return d.transferFiles(ctx, "copy", fileIDs, targetParentID, "", "newcopy")
 }
 
-func (d *Driver) transferFiles(ctx context.Context, opera string, fileIDs []string, targetParentID string) error {
+func (d *Driver) transferFiles(ctx context.Context, opera string, fileIDs []string, targetParentID, newName, ondup string) error {
 	paths := normalizePaths(d, fileIDs)
 	if len(paths) == 0 {
 		return nil
@@ -110,10 +131,14 @@ func (d *Driver) transferFiles(ctx context.Context, opera string, fileIDs []stri
 		if opera == "copy" && d.parentPath(path) == target {
 			return domain.Errorf(domain.CodeValidation, "百度网盘不支持复制到同一目录")
 		}
+		name := newName
+		if name == "" {
+			name = baseName(path)
+		}
 		filelist = append(filelist, map[string]string{
 			"path":    path,
 			"dest":    target,
-			"newname": baseName(path),
+			"newname": name,
 		})
 	}
 	payload, err := json.Marshal(filelist)
@@ -122,11 +147,20 @@ func (d *Driver) transferFiles(ctx context.Context, opera string, fileIDs []stri
 	}
 	form := urlValues(map[string]string{
 		"async":    "0",
-		"ondup":    "newcopy",
+		"ondup":    ondup,
 		"filelist": string(payload),
 	})
 	params := urlValues(map[string]string{"opera": opera})
-	return d.apiCall(ctx, http.MethodPost, opFileMgr, params, form, nil)
+	var result struct{ Info []map[string]json.RawMessage }
+	if err := d.apiCall(ctx, http.MethodPost, opFileMgr, params, form, &result); err != nil {
+		return err
+	}
+	for _, entry := range result.Info {
+		if err := checkBaiduSuccess(entry); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *Driver) ResolveDownload(ctx context.Context, req driver.DownloadRequest) (*domain.DownloadInfo, error) {
@@ -255,8 +289,8 @@ func (d *Driver) getDownloadMetaByFsID(ctx context.Context, fsID string) (fileEn
 func normalizePaths(d *Driver, ids []string) []string {
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if s := strings.TrimSpace(id); s != "" {
-			out = append(out, d.normalizePath(s))
+		if strings.TrimSpace(id) != "" {
+			out = append(out, d.normalizePath(id))
 		}
 	}
 	return out
@@ -270,8 +304,8 @@ func rootName(path string) string {
 }
 
 func baseName(path string) string {
-	p := strings.TrimRight(strings.TrimSpace(path), "/")
-	if p == "" || p == "/" {
+	p := strings.TrimRight(path, "/")
+	if strings.TrimSpace(p) == "" || p == "/" {
 		return "根目录"
 	}
 	if idx := strings.LastIndex(p, "/"); idx >= 0 {

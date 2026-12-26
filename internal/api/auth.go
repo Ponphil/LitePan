@@ -129,6 +129,11 @@ func (h *Handler) adminUpdateCredentials(w http.ResponseWriter, r *http.Request)
 		writeErr(w, err)
 		return
 	}
+	if h.settings != nil {
+		if err := h.settings.Reload(r.Context()); err != nil && h.log != nil {
+			h.log.Warn("刷新设置缓存失败", "err", err)
+		}
+	}
 	writeOK(w, map[string]any{})
 }
 

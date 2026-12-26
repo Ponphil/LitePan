@@ -96,7 +96,7 @@ type WebDAVConfigRequest struct {
 }
 
 type UpdateCredentialsRequest struct {
-	AdminUsername              string   `json:"admin_username"`
+	AdminUsername              *string  `json:"admin_username"`
 	AdminPassword              string   `json:"admin_password"`
 	SessionTimeout             *float64 `json:"session_timeout"`
 	PublicIndexEnabled         *bool    `json:"public_index_enabled"`
@@ -506,10 +506,31 @@ type configUpdate struct {
 	value string
 }
 
+type configBatchWriter interface {
+	SetMany(ctx context.Context, values map[string]string) error
+}
+
 func (s *Service) UpdateCredentials(ctx context.Context, r *http.Request, w http.ResponseWriter, req UpdateCredentialsRequest, sess *Session) error {
 	username, updates, err := s.prepareCredentialUpdates(ctx, req)
 	if err != nil {
 		return err
+	}
+	if writer, ok := s.configs.(configBatchWriter); ok && len(updates) > 0 {
+		values := make(map[string]string, len(updates))
+		for _, update := range updates {
+			values[update.key] = update.value
+		}
+		if err := writer.SetMany(ctx, values); err != nil {
+			return domain.Wrap(domain.CodeInternal, err)
+		}
+		s.configMu.Lock()
+		if s.configLoaded {
+			for key, value := range values {
+				s.configValues[key] = value
+			}
+		}
+		s.configMu.Unlock()
+		return s.refreshSession(ctx, r, w, username, sess)
 	}
 	for _, update := range updates {
 		if err := s.setConfig(ctx, update.key, update.value); err != nil {
@@ -520,14 +541,23 @@ func (s *Service) UpdateCredentials(ctx context.Context, r *http.Request, w http
 }
 
 func (s *Service) prepareCredentialUpdates(ctx context.Context, req UpdateCredentialsRequest) (string, []configUpdate, error) {
-	username := strings.TrimSpace(req.AdminUsername)
+	username := ""
+	usernameProvided := req.AdminUsername != nil
+	if usernameProvided {
+		username = strings.TrimSpace(*req.AdminUsername)
+	}
 	password := strings.TrimSpace(req.AdminPassword)
-	if err := validateAdminUsername(username); err != nil {
-		return "", nil, err
+	if usernameProvided {
+		if err := validateAdminUsername(username); err != nil {
+			return "", nil, err
+		}
 	}
 	currentUsername, currentPassword, err := s.adminCredentials(ctx)
 	if err != nil {
 		return "", nil, err
+	}
+	if !usernameProvided {
+		username = currentUsername
 	}
 	currentState := security.AssessAdminCredentialState(username, currentPassword)
 	if req.SessionTimeout != nil {
@@ -542,7 +572,10 @@ func (s *Service) prepareCredentialUpdates(ctx context.Context, req UpdateCreden
 		return "", nil, domain.Errorf(domain.CodeValidation, "密码长度至少6位")
 	}
 
-	updates := []configUpdate{{key: KeyAdminUsername, value: username}}
+	updates := make([]configUpdate, 0, 8)
+	if usernameProvided {
+		updates = append(updates, configUpdate{key: KeyAdminUsername, value: username})
+	}
 	if password != "" {
 		updates = append(updates,
 			configUpdate{key: KeyAdminPassword, value: security.HashPassword(password)},
@@ -550,7 +583,7 @@ func (s *Service) prepareCredentialUpdates(ctx context.Context, req UpdateCreden
 			configUpdate{key: KeyAdminTempPasswordExpiresAt, value: "0"},
 		)
 	}
-	if password != "" || username != currentUsername {
+	if password != "" || (usernameProvided && username != currentUsername) {
 		updates = append(updates, configUpdate{key: KeyAdminSessionGeneration, value: randomPassword(24)})
 	}
 	if req.SessionTimeout != nil {
@@ -772,6 +805,14 @@ func (s *Service) configBool(ctx context.Context, key string, fallback bool) boo
 	default:
 		return fallback
 	}
+}
+
+// InvalidateConfigCache 在设置服务直接写入共享配置后清缓存。
+func (s *Service) InvalidateConfigCache() {
+	s.configMu.Lock()
+	s.configLoaded = false
+	s.configValues = map[string]string{}
+	s.configMu.Unlock()
 }
 
 func (s *Service) configValue(ctx context.Context, key string) (string, bool, error) {

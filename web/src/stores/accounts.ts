@@ -5,6 +5,7 @@ import { publicApi } from "@/api/public";
 import { driversApi } from "@/api/drivers";
 import { useAuthStore } from "@/stores/auth";
 import { useDeveloperUnlock } from "@/composables/useDeveloperUnlock";
+import { toast } from "@/composables/useToast";
 import type { Account, AccountPayload, DriverInfo } from "@/api/types";
 
 export const useAccountsStore = defineStore("accounts", () => {
@@ -13,7 +14,9 @@ export const useAccountsStore = defineStore("accounts", () => {
   const { unlocked: devUnlocked, init: devUnlockInit } = useDeveloperUnlock();
   // 可选驱动列表：内部实验性驱动需解锁开发模式后才展示。
   const visibleDrivers = computed(() =>
-    devUnlocked.value ? drivers.value : drivers.value.filter((d) => !d.internal_experimental),
+    drivers.value.filter(
+      (d) => (devUnlocked.value || !d.internal_experimental) && d.available !== false,
+    ),
   );
   const loading = ref(false);
   // 进行中去重：多个面板同时挂载时共享同一次 /accounts 请求，避免并发重复拉取。
@@ -38,7 +41,6 @@ export const useAccountsStore = defineStore("accounts", () => {
 
   async function loadDrivers() {
     void devUnlockInit();
-    if (drivers.value.length) return;
     drivers.value = await driversApi.list();
   }
 
@@ -53,8 +55,15 @@ export const useAccountsStore = defineStore("accounts", () => {
   }
 
   async function remove(id: number) {
-    await accountsApi.remove(id);
-    await loadAccounts();
+    try {
+      const result = await accountsApi.remove(id);
+      if (result.warnings?.length) {
+        toast.warning(`账号已删除，但部分关联清理失败：${result.warnings.join("；")}`);
+      }
+    } finally {
+      // 数据库删除已提交但后续清理失败时也会返回错误；刷新一次，避免界面保留已删除账号。
+      await loadAccounts();
+    }
   }
 
   async function toggle(id: number) {

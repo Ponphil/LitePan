@@ -40,8 +40,8 @@ type cloud139ResumeCtx struct {
 }
 
 func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequest) (*driver.LocalUploadResult, error) {
-	requestedName := filepath.Base(strings.TrimSpace(req.FileName))
-	if requestedName == "" || requestedName == "." {
+	requestedName := filepath.Base(req.FileName)
+	if strings.TrimSpace(requestedName) == "" || requestedName == "." {
 		return nil, domain.Errorf(domain.CodeValidation, "上传文件名不能为空")
 	}
 	if err := uploadutil.ValidateFileName(requestedName); err != nil {
@@ -191,12 +191,12 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 }
 
 func normalize139ResumeState(state map[string]any, parentID, requestedName string, fileSize int64, contentHash string, totalParts int) *cloud139ResumeCtx {
-	if len(state) == 0 || strings.TrimSpace(uploadutil.AnyString(state["parent_id"])) != parentID ||
-		strings.TrimSpace(uploadutil.AnyString(state["requested_name"])) != requestedName {
+	if len(state) == 0 || uploadutil.AnyString(state["parent_id"]) != parentID ||
+		uploadutil.AnyString(state["requested_name"]) != requestedName {
 		return nil
 	}
 	resumeSize, ok := uploadutil.MapInt64(state["file_size"])
-	targetName := strings.TrimSpace(uploadutil.AnyString(state["target_name"]))
+	targetName := uploadutil.AnyString(state["target_name"])
 	resumeHash := strings.ToLower(strings.TrimSpace(uploadutil.AnyString(state["content_hash"])))
 	fileID := strings.TrimSpace(uploadutil.AnyString(state["file_id"]))
 	uploadID := strings.TrimSpace(uploadutil.AnyString(state["upload_id"]))

@@ -369,7 +369,7 @@ func TestUpdateCredentialsPreservesSessionCreatedAt(t *testing.T) {
 	timeout := 0.5
 	updateRec := httptest.NewRecorder()
 	if err := svc.UpdateCredentials(ctx, updateReq, updateRec, UpdateCredentialsRequest{
-		AdminUsername:  "admin",
+		AdminUsername:  stringPointerForTest("admin"),
 		SessionTimeout: &timeout,
 	}, sess); err != nil {
 		t.Fatalf("update credentials: %v", err)
@@ -409,7 +409,7 @@ func TestUpdateCredentialsClearsMustChangePassword(t *testing.T) {
 	}
 	updateRec := httptest.NewRecorder()
 	if err := svc.UpdateCredentials(ctx, updateReq, updateRec, UpdateCredentialsRequest{
-		AdminUsername: "admin",
+		AdminUsername: stringPointerForTest("admin"),
 		AdminPassword: "new-secret",
 	}, sess); err != nil {
 		t.Fatalf("update credentials: %v", err)
@@ -443,7 +443,7 @@ func TestUpdateCredentialsValidationFailureDoesNotPersistAnySetting(t *testing.T
 		httptest.NewRequest(http.MethodPost, "/api/admin/update-credentials", nil),
 		httptest.NewRecorder(),
 		UpdateCredentialsRequest{
-			AdminUsername:         "changed_admin",
+			AdminUsername:         stringPointerForTest("changed_admin"),
 			PublicIndexEnabled:    &publicIndexEnabled,
 			UploadTaskConcurrency: &invalidConcurrency,
 		},
@@ -466,6 +466,26 @@ func TestUpdateCredentialsValidationFailureDoesNotPersistAnySetting(t *testing.T
 	}
 	if !ok || publicIndex != "true" {
 		t.Fatalf("public index changed after rejected update: got %q, ok=%v", publicIndex, ok)
+	}
+}
+
+func TestPrepareCredentialUpdatesWithoutUsernamePreservesAdminUsername(t *testing.T) {
+	svc, configs, ctx := newTestAuth(t)
+	if err := configs.Set(ctx, KeyAdminSessionGeneration, "stable-generation"); err != nil {
+		t.Fatal(err)
+	}
+	compact := true
+	username, updates, err := svc.prepareCredentialUpdates(ctx, UpdateCredentialsRequest{CompactHomeEnabled: &compact})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if username != "admin" {
+		t.Fatalf("未传用户名时应继续返回当前用户名，得到 %q", username)
+	}
+	for _, update := range updates {
+		if update.key == KeyAdminUsername || update.key == KeyAdminSessionGeneration {
+			t.Fatalf("首页设置保存不应重写用户名或会话版本：%+v", update)
+		}
 	}
 }
 
@@ -519,5 +539,27 @@ func TestTemporaryPasswordCannotUseBootstrapRestoreEndpoints(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/admin/backups/import", nil)
 	if err := svc.EnsureAdminAccess(ctx, req, sess); err == nil {
 		t.Fatal("temporary password session must not use bootstrap restore endpoints")
+	}
+}
+
+func stringPointerForTest(value string) *string {
+	return &value
+}
+
+func TestInvalidateConfigCacheLoadsExternalSetting(t *testing.T) {
+	svc, configs, ctx := newBareTestAuth(t)
+	if _, err := svc.SystemConfig(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := configs.Set(ctx, domain.SettingOAuthServerURL, "https://settings.example.test"); err != nil {
+		t.Fatal(err)
+	}
+	svc.InvalidateConfigCache()
+	cfg, err := svc.SystemConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OAuthServerURL != "https://settings.example.test" {
+		t.Fatalf("失效后应读到新设置，得到 %q", cfg.OAuthServerURL)
 	}
 }

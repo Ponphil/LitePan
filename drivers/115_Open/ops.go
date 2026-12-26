@@ -138,16 +138,18 @@ func (d *Driver) cachedPickCode(fileID string) string {
 	return pc
 }
 
+func (d *Driver) DeletesToTrash() bool { return d.deleteMode() != "delete" }
+
 func (d *Driver) DeleteFiles(ctx context.Context, fileIDs []string) error {
 	ids := normalizeIDs(fileIDs)
 	if len(ids) == 0 {
 		return nil
 	}
 	var err error
-	if d.deleteMode() == "delete" {
-		err = d.permanentDelete(ctx, ids)
-	} else {
+	if d.DeletesToTrash() {
 		err = d.trashFiles(ctx, ids)
+	} else {
+		err = d.permanentDelete(ctx, ids)
 	}
 	if err == nil {
 		d.pickMu.Lock()

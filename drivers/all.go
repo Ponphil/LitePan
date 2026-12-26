@@ -13,5 +13,6 @@ import (
 	_ "litepan/drivers/OneDrive"
 	_ "litepan/drivers/OpenList"
 	_ "litepan/drivers/Quark"
+	_ "litepan/drivers/VirtualMedia"
 	_ "litepan/drivers/WebDAV"
 )

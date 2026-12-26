@@ -2,8 +2,10 @@ package httpx
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -67,5 +69,61 @@ func TestPostOAuthProxyJSONCarriesUserAgent(t *testing.T) {
 	}
 	if tr.ua != DefaultUserAgent {
 		t.Fatalf("User-Agent = %q，期望 %q", tr.ua, DefaultUserAgent)
+	}
+}
+
+func TestRefreshOAuthTokenSuccessAndRequestShape(t *testing.T) {
+	var requestBody map[string]string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/oauth/refresh" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		_ = json.NewDecoder(r.Body).Decode(&requestBody)
+		_, _ = io.WriteString(w, `{"success":true,"data":{"access_token":"new-access","refresh_token":"new-refresh"}}`)
+	}))
+	defer server.Close()
+
+	tokens, err := RefreshOAuthToken(context.Background(), server.Client(), server.URL+"/api/oauth/refresh", "123云盘Open", "old-refresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tokens.AccessToken != "new-access" || tokens.RefreshToken != "new-refresh" {
+		t.Fatalf("tokens = %+v", tokens)
+	}
+	if requestBody["driver_type"] != "123云盘Open" || requestBody["refresh_token"] != "old-refresh" {
+		t.Fatalf("request body = %+v", requestBody)
+	}
+}
+
+func TestRefreshOAuthTokenErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		wantCode   domain.ErrorCode
+		wantText   string
+	}{
+		{"business failure", `{"success":false,"message":"刷新失败"}`, http.StatusOK, domain.CodeDriverError, "刷新失败"},
+		{"success missing access token", `{"success":true,"data":{"refresh_token":"new-refresh"}}`, http.StatusOK, domain.CodeDriverError, "刷新访问令牌失败"},
+		{"empty failure message", `{"success":false}`, http.StatusOK, domain.CodeDriverError, "刷新访问令牌失败"},
+		{"invalid json", `not-json`, http.StatusOK, domain.CodeDriverError, "网盘服务异常"},
+		{"unauthorized", `{"error":"invalid_token"}`, http.StatusUnauthorized, domain.CodeAuthExpired, "invalid_token"},
+		{"forbidden", `unauthorized`, http.StatusForbidden, domain.CodePermissionDenied, "拒绝"},
+		{"rate limited", `{"error":"refresh token failed"}`, http.StatusTooManyRequests, domain.CodeRateLimited, "频繁"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			_, err := RefreshOAuthToken(context.Background(), server.Client(), server.URL, "百度网盘Open", "old-refresh")
+			if err == nil {
+				t.Fatal("期望刷新失败")
+			}
+			appErr, ok := domain.AsAppError(err)
+			if !ok || appErr.Code != tc.wantCode || !strings.Contains(appErr.Message, tc.wantText) {
+				t.Fatalf("error = %v, code=%v, want %s / %q", err, appErr, tc.wantCode, tc.wantText)
+			}
+		})
 	}
 }

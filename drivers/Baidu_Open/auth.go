@@ -45,30 +45,15 @@ func (d *Driver) exchangeToken(ctx context.Context) (string, error) {
 		return "", domain.Errorf(domain.CodeAuthExpired, "缺少 refresh_token，无法刷新访问令牌")
 	}
 
-	reqBody := map[string]string{"driver_type": config.OAuthName, "refresh_token": refresh}
-	var env struct {
-		Success bool   `json:"success"`
-		Message string `json:"message"`
-		Data    struct {
-			AccessToken  string `json:"access_token"`
-			RefreshToken string `json:"refresh_token"`
-		} `json:"data"`
-	}
-	if err := httpx.PostOAuthProxyJSON(ctx, d.client, d.oauthServer()+oauthRefreshPath, reqBody, &env); err != nil {
+	tokens, err := httpx.RefreshOAuthToken(ctx, d.client, d.oauthServer()+oauthRefreshPath, config.OAuthName, refresh)
+	if err != nil {
 		return "", err
-	}
-	if !env.Success || env.Data.AccessToken == "" {
-		msg := env.Message
-		if msg == "" {
-			msg = "刷新访问令牌失败"
-		}
-		return "", httpx.OAuthProxyResponseError(msg)
 	}
 
 	d.mu.Lock()
-	d.token = env.Data.AccessToken
-	if env.Data.RefreshToken != "" {
-		d.refresh = env.Data.RefreshToken
+	d.token = tokens.AccessToken
+	if tokens.RefreshToken != "" {
+		d.refresh = tokens.RefreshToken
 	}
 	token := d.token
 	refreshTok := d.refresh

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -36,6 +37,8 @@ func Test115OpenRefreshErrors(t *testing.T) {
 		{40110000, 200, driver.RefreshRetryable, domain.AuthCooldown},
 		{40140137, 429, driver.RefreshRetryable, domain.AuthCooldown},
 		{40140137, 503, driver.RefreshRetryable, domain.AuthCooldown},
+		{0, 200, driver.RefreshRetryable, domain.AuthCooldown},
+		{987654, 200, driver.RefreshRetryable, domain.AuthCooldown},
 	}
 	for _, tc := range tests {
 		t.Run(fmt.Sprintf("%d/HTTP%d", tc.code, tc.status), func(t *testing.T) {
@@ -46,7 +49,11 @@ func Test115OpenRefreshErrors(t *testing.T) {
 					t.Error("刷新请求路径或凭据不正确")
 				}
 				w.WriteHeader(tc.status)
-				fmt.Fprintf(w, `{"state":0,"code":%d,"message":"upstream error"}`, tc.code)
+				if tc.code == 0 {
+					_, _ = io.WriteString(w, "非 JSON 响应 mock-secret-echo")
+					return
+				}
+				fmt.Fprintf(w, `{"state":0,"code":%d,"message":"mock-secret-echo"}`, tc.code)
 			})
 			ctx := context.Background()
 			db, err := store.Open(ctx, store.Options{Memory: true})
@@ -85,10 +92,20 @@ func Test115OpenRefreshErrors(t *testing.T) {
 			if err == nil || outcome != tc.wantOutcome || refreshes.Load() != 1 {
 				t.Fatalf("首次刷新结果 = %v, %v，调用 %d 次", outcome, err, refreshes.Load())
 			}
+			refreshErr := err.Error()
 			st, err := repos.AuthStates.Get(ctx, id)
 			terminal := tc.wantOutcome == driver.RefreshTokenRejected
 			if err != nil || st.Status != tc.wantState || st.RequiresNewRefreshToken() != terminal || st.NextRetryAt.IsZero() != terminal {
 				t.Fatalf("刷新后状态 = %+v, %v", st, err)
+			}
+			if strings.Contains(refreshErr, "mock-secret-echo") || strings.Contains(st.LastError, "mock-secret-echo") {
+				t.Fatal("刷新错误或账号状态回显上游响应")
+			}
+			if tc.code == 987654 {
+				if st.ActiveAttempts != 1 || !strings.Contains(st.LastError, strconv.Itoa(tc.code)) {
+					t.Fatal("未知业务错误应保留业务码和原有认证失败计数")
+				}
+				return
 			}
 			if !terminal {
 				if st.ActiveAttempts != 0 || st.PassiveAttempts != 0 {
@@ -208,6 +225,45 @@ func Test115OpenRejectedAccessToken(t *testing.T) {
 			saved, err := repo.Get(ctx, 1)
 			if err != nil || saved.AccessToken != tc.newToken || saved.RefreshToken != "new-refresh" {
 				t.Fatalf("刷新未保存预期的凭据：%+v, %v", saved, err)
+			}
+		})
+	}
+}
+
+func Test115DeleteBusyScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, response string
+		want                 domain.ErrorCode
+	}{
+		{"回收站", "trash", `{"state":0,"code":990019,"message":"mock"}`, domain.CodeTrashBusy},
+		{"永久删除", "delete", `{"state":0,"code":990019,"message":"mock"}`, domain.CodeDriverError},
+		{"其他错误", "trash", `{"state":0,"code":500,"message":"990019"}`, domain.CodeDriverError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock115Open(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/open/ufile/delete" {
+					t.Errorf("非预期的请求：%s %s", r.Method, r.URL.Path)
+				}
+				fmt.Fprint(w, tc.response)
+			})
+			d, ok := driver.New("115_open")
+			if !ok {
+				t.Fatal("驱动未注册")
+			}
+			if err := json.Unmarshal([]byte(fmt.Sprintf(`{"access_token":"mock","delete_mode":%q}`, tc.mode)), d.GetAddition()); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.Init(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = d.Drop(t.Context()) }()
+			trash := d.(driver.TrashDeleter)
+			if trash.DeletesToTrash() != (tc.mode == "trash") {
+				t.Fatal("删除模式声明错误")
+			}
+			err := trash.DeleteFiles(t.Context(), []string{"1", "2"})
+			if ae, ok := domain.AsAppError(err); !ok || ae.Code != tc.want {
+				t.Fatalf("错误=%v，期望=%s", err, tc.want)
 			}
 		})
 	}

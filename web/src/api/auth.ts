@@ -37,7 +37,7 @@ export interface SystemConfig {
 }
 
 export interface UpdateCredentialsRequest {
-  admin_username: string;
+  admin_username?: string;
   admin_password?: string;
   session_timeout?: number;
   public_index_enabled?: boolean;

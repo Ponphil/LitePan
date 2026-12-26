@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 
@@ -155,11 +156,10 @@ func (d *Driver) CreateFolder(ctx context.Context, parentID, name string) (*doma
 	if err != nil {
 		return nil, err
 	}
-	folderName := strings.TrimSpace(name)
-	if folderName == "" {
+	if strings.TrimSpace(name) == "" {
 		return nil, domain.Errorf(domain.CodeValidation, "文件夹名称不能为空")
 	}
-	target := d.childPath(parentID, folderName)
+	target := d.childPath(parentID, name)
 	_ = ctx
 	// gowebdav 的 Mkdir 会把 405（已存在）改写成 201 误判成功，故先 Stat 探测。
 	if _, err := c.Stat(target); err == nil {
@@ -172,7 +172,7 @@ func (d *Driver) CreateFolder(ctx context.Context, parentID, name string) (*doma
 	}
 	return &domain.FileItem{
 		ID:     target,
-		Name:   folderName,
+		Name:   name,
 		IsDir:  true,
 		IDKind: domain.IDPath,
 	}, nil
@@ -209,7 +209,7 @@ func (d *Driver) MoveFiles(ctx context.Context, fileIDs []string, targetParentID
 		}
 		dst := d.childPath(target, baseName(src))
 		_ = ctx
-		if err := c.Rename(src, dst, true); err != nil {
+		if err := c.Rename(src, dst, false); err != nil {
 			return mapError(err)
 		}
 	}
@@ -222,6 +222,7 @@ func (d *Driver) CopyFiles(ctx context.Context, fileIDs []string, targetParentID
 		return err
 	}
 	target := d.normalizePath(targetParentID)
+	targetPrefix := path.Clean(target) + "/"
 	for _, id := range fileIDs {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -229,6 +230,9 @@ func (d *Driver) CopyFiles(ctx context.Context, fileIDs []string, targetParentID
 		src := d.normalizePath(id)
 		if src == d.rootPath() {
 			return domain.Errorf(domain.CodeValidation, "根目录不支持复制")
+		}
+		if strings.HasPrefix(targetPrefix, path.Clean(src)+"/") {
+			return domain.Errorf(domain.CodeValidation, "不能复制到自身或其子目录")
 		}
 		dst := d.childPath(target, baseName(src))
 		if err := d.copyOne(ctx, c, src, dst); err != nil {
@@ -242,9 +246,15 @@ func (d *Driver) copyOne(ctx context.Context, c *gowebdav.Client, src, dst strin
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := c.Copy(src, dst, true); err == nil {
+	if err := c.Copy(src, dst, false); err == nil {
 		return nil
 	} else if !shouldFallbackCopy(err) {
+		return err
+	}
+	// 部分服务端不支持条件 PUT，先确认目标不存在，也避免合并同名目录。
+	if _, err := c.Stat(dst); err == nil {
+		return gowebdav.NewPathError("COPY", dst, http.StatusPreconditionFailed)
+	} else if !gowebdav.IsErrNotFound(err) {
 		return err
 	}
 	fi, err := c.Stat(src)
@@ -280,7 +290,7 @@ func (d *Driver) copyDirByStream(ctx context.Context, c *gowebdav.Client, src, d
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := d.ensureRemoteDir(c, dst); err != nil {
+	if err := c.Mkdir(dst, 0o755); err != nil {
 		return err
 	}
 	children, err := c.ReadDir(src)
@@ -335,31 +345,21 @@ func (r *ctxReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func (d *Driver) ensureRemoteDir(c *gowebdav.Client, path string) error {
-	if _, err := c.Stat(path); err == nil {
-		return nil
-	} else if !gowebdav.IsErrNotFound(err) {
-		return err
-	}
-	return c.MkdirAll(path, 0o755)
-}
-
 func (d *Driver) RenameFile(ctx context.Context, fileID, newName string) error {
 	src := d.normalizePath(fileID)
-	name := strings.TrimSpace(newName)
 	if src == d.rootPath() {
 		return domain.Errorf(domain.CodeValidation, "根目录不支持重命名")
 	}
-	if name == "" {
+	if strings.TrimSpace(newName) == "" {
 		return domain.Errorf(domain.CodeValidation, "新名称不能为空")
 	}
-	dst := d.childPath(parentPath(src), name)
+	dst := d.childPath(parentPath(src), newName)
 	c, err := d.ensureClient()
 	if err != nil {
 		return err
 	}
 	_ = ctx
-	if err := c.Rename(src, dst, true); err != nil {
+	if err := c.Rename(src, dst, false); err != nil {
 		return mapError(err)
 	}
 	return nil

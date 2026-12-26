@@ -48,14 +48,14 @@ type uploadCompleteData struct {
 }
 
 func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequest) (*driver.LocalUploadResult, error) {
-	targetName := strings.TrimSpace(req.FileName)
-	if targetName == "" {
+	targetName := req.FileName
+	if strings.TrimSpace(targetName) == "" {
 		return nil, domain.Errorf(domain.CodeValidation, "上传文件名不能为空")
 	}
 	if err := uploadutil.ValidateFileName(targetName); err != nil {
 		return nil, err
 	}
-	localPath := strings.TrimSpace(req.LocalPath)
+	localPath := req.LocalPath
 	localFile, err := uploadutil.StatLocalFile(localPath)
 	if err != nil {
 		return nil, err
@@ -676,8 +676,8 @@ func normalizePan123ResumeState(
 	if len(state) == 0 {
 		return nil
 	}
-	resumeParent := strings.TrimSpace(uploadutil.AnyString(state["parent_id"]))
-	resumeName := strings.TrimSpace(uploadutil.AnyString(state["target_name"]))
+	resumeParent := uploadutil.AnyString(state["parent_id"])
+	resumeName := uploadutil.AnyString(state["target_name"])
 	resumeMD5 := strings.ToLower(strings.TrimSpace(uploadutil.AnyString(state["file_md5"])))
 	resumeSize, _ := uploadutil.MapInt64(state["file_size"])
 	preuploadID := strings.TrimSpace(uploadutil.AnyString(state["preupload_id"]))
@@ -799,8 +799,8 @@ type sha1ReuseData struct {
 func (d *Driver) RapidUploadByHash(ctx context.Context, req driver.RapidUploadRequest) (*driver.RapidUploadResult, error) {
 	parentID := d.normalizeParent(req.ParentID)
 	method := strings.ToLower(strings.TrimSpace(req.Method))
-	fileName := strings.TrimSpace(req.FileName)
-	if fileName == "" {
+	fileName := req.FileName
+	if strings.TrimSpace(fileName) == "" {
 		return nil, domain.Errorf(domain.CodeValidation, "文件名不能为空")
 	}
 

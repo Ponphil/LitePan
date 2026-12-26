@@ -6,6 +6,7 @@ import { fetchAuthStatus, login, resetPassword } from "@/api/auth";
 import { useAuthStore } from "@/stores/auth";
 import { confirm, showConfirm } from "@/composables/useConfirm";
 import { toast } from "@/composables/useToast";
+import { APP_URL, APP_VERSION } from "@/version";
 
 const router = useRouter();
 const route = useRoute();
@@ -151,9 +152,6 @@ onMounted(async () => {
 <template>
   <div class="login-container">
     <div class="left-panel">
-      <div class="brand-row">
-        <img src="/static/img/logo.png" alt="LitePan" class="brand-logo" />
-      </div>
       <div class="characters-area">
         <AnimatedCharacters
           :is-typing="isTyping"
@@ -169,21 +167,22 @@ onMounted(async () => {
 
     <div class="right-panel">
       <div class="form-card">
-        <p class="form-tag">管理员登录</p>
-        <div class="mobile-logo"><span>LitePan 控制台</span></div>
-
         <div class="form-header">
-          <h1 class="form-title">{{ needsTwoFactor ? "两步验证" : "欢迎回来" }}</h1>
-          <p class="form-subtitle">
-            {{ needsTwoFactor ? "请输入验证器生成的 6 位动态码，或使用恢复码" : "轻量级多网盘聚合管理系统" }}
-          </p>
+          <span class="brand-badge" aria-hidden="true">
+            <img src="/static/img/logo-l.png" alt="" class="brand-badge__logo" />
+          </span>
+          <div class="form-heading">
+            <h1 class="form-title">{{ needsTwoFactor ? "两步验证" : "欢迎回来" }}</h1>
+            <p v-if="needsTwoFactor" class="form-subtitle">请输入验证器生成的 6 位动态码，或使用恢复码</p>
+          </div>
         </div>
 
         <form class="login-form" @submit.prevent="handleLogin">
           <template v-if="!needsTwoFactor">
-          <div class="field-label">用户名</div>
+          <label class="field-label" for="login-username">用户名</label>
           <div class="field-block">
             <input
+              id="login-username"
               v-model="loginData.username"
               class="login-input"
               placeholder="请输入用户名"
@@ -195,7 +194,7 @@ onMounted(async () => {
             <p v-if="errors.username" class="field-error">{{ errors.username }}</p>
           </div>
 
-          <div class="field-label">密码</div>
+          <label class="field-label" for="login-password">密码</label>
           <div class="field-block">
             <div class="input-wrapper input-password-wrapper">
               <input
@@ -252,9 +251,10 @@ onMounted(async () => {
           </template>
 
           <template v-else>
-            <div class="field-label">验证码</div>
+            <label class="field-label" for="login-verification">验证码</label>
             <div class="field-block">
               <input
+                id="login-verification"
                 v-model="verificationCode"
                 class="login-input verification-input"
                 placeholder="6 位动态码 / 恢复码"
@@ -274,8 +274,13 @@ onMounted(async () => {
           </button>
         </form>
 
-        <p class="footer-hint">首次使用请查阅文档了解初始配置</p>
       </div>
+      <footer class="login-footer">
+        <a class="login-footer__docs" :href="APP_URL" target="_blank" rel="noopener noreferrer">
+          首次使用请查阅文档了解初始配置 <span class="login-footer__arrow" aria-hidden="true">↗</span>
+        </a>
+        <span class="login-footer__version">{{ APP_VERSION }}</span>
+      </footer>
     </div>
   </div>
 </template>
@@ -284,7 +289,7 @@ onMounted(async () => {
 .login-container {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 42% minmax(0, 1fr);
 }
 
 @media (max-width: 1024px) {
@@ -293,11 +298,18 @@ onMounted(async () => {
   }
 }
 
+/* 左栏 42% 在中等宽度放不下 550px 的角色坐标，回退到原来的 50/50 以保证完整。 */
+@media (min-width: 1025px) and (max-width: 1199px) {
+  .login-container {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
 .left-panel {
   position: relative;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-end;
   padding: 48px;
   background: linear-gradient(145deg, #0f172a 0%, #1e3a8a 50%, #1e40af 100%);
   overflow: hidden;
@@ -309,27 +321,13 @@ onMounted(async () => {
   }
 }
 
-.brand-row {
-  position: relative;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.brand-logo {
-  height: 34px;
-  width: auto;
-  display: block;
-}
-
 .characters-area {
   position: relative;
   z-index: 20;
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  height: 500px;
+  height: 600px;
 }
 
 .decor-blur1,
@@ -371,10 +369,11 @@ onMounted(async () => {
 }
 
 .right-panel {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 48px;
+  padding: 48px 48px 68px;
   background:
     linear-gradient(to right, rgba(30, 58, 138, 0.18) 0%, transparent 18%),
     radial-gradient(circle at 20% 0%, rgba(241, 245, 255, 0.9), transparent 35%),
@@ -384,59 +383,56 @@ onMounted(async () => {
 
 .form-card {
   width: 100%;
-  max-width: 430px;
-  border-radius: 24px;
-  background: rgba(255, 255, 255, 0.86);
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  box-shadow: 0 24px 50px rgba(30, 41, 59, 0.12);
-  backdrop-filter: blur(14px);
-  padding: 36px 32px 30px;
-}
-
-.form-tag {
-  margin: 0 0 16px;
-  text-align: center;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  color: #1e40af;
-}
-
-.mobile-logo {
-  display: none;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  font-size: 18px;
-  font-weight: 700;
-  color: #0f172a;
-  margin-bottom: 24px;
-}
-
-@media (max-width: 1024px) {
-  .mobile-logo {
-    display: flex;
-  }
+  max-width: 378px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .form-header {
-  text-align: center;
-  margin-bottom: 28px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 30px;
+  text-align: left;
+}
+
+.brand-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #1e40af;
+}
+
+.brand-badge__logo {
+  display: block;
+  width: auto;
+  height: 24px;
+}
+
+.form-heading {
+  min-width: 0;
 }
 
 .form-title {
-  font-size: 28px;
+  margin: 0;
+  font-size: 30px;
   font-weight: 700;
   letter-spacing: -0.03em;
   color: #0b1220;
-  margin: 0 0 8px;
-  line-height: 1.3;
+  line-height: 1.2;
 }
 
 .form-subtitle {
-  font-size: 14px;
+  margin: 6px 0 0;
+  font-size: 13px;
   color: #64748b;
-  margin: 0;
   line-height: 1.6;
 }
 
@@ -445,11 +441,12 @@ onMounted(async () => {
 }
 
 .field-label {
-  font-size: 13px;
+  display: block;
+  margin: 0 0 7px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #334155;
-  margin-bottom: 6px;
-  letter-spacing: 0.3px;
+  letter-spacing: 0.01em;
   text-transform: uppercase;
 }
 
@@ -466,13 +463,13 @@ onMounted(async () => {
 
 .login-input {
   width: 100%;
-  height: 50px;
-  padding: 0 15px;
+  height: 48px;
+  padding: 0 14px;
   font-size: 14px;
   color: #111827;
   background: rgba(248, 250, 252, 0.95);
   border: 1px solid #d8dee8;
-  border-radius: var(--radius-card);
+  border-radius: 12px;
   outline: none;
   box-sizing: border-box;
   transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
@@ -490,7 +487,7 @@ onMounted(async () => {
 .login-input:focus {
   border-color: #1e40af;
   background: #fff;
-  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.15);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
 }
 
 .verification-input {
@@ -506,19 +503,24 @@ onMounted(async () => {
 
 .eye-toggle {
   position: absolute;
-  right: 14px;
+  right: 7px;
   top: 50%;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
   transform: translateY(-50%);
-  color: #64748b;
+  color: #748399;
   cursor: pointer;
   display: flex;
   align-items: center;
-  transition: color 0.2s;
+  justify-content: center;
+  transition: color 0.2s, background-color 0.2s;
   z-index: 1;
 }
 
 .eye-toggle:hover {
   color: #1e40af;
+  background: #edf3ff;
 }
 
 .login-options {
@@ -551,10 +553,10 @@ onMounted(async () => {
 
 .submit-btn {
   width: 100%;
-  height: 52px;
+  height: 50px;
   font-size: 15px;
   font-weight: 600;
-  border-radius: var(--radius-card);
+  border-radius: 12px;
   border: none;
   color: #fff;
   letter-spacing: 0.5px;
@@ -588,11 +590,86 @@ onMounted(async () => {
   color: #1e40af;
 }
 
-.footer-hint {
-  text-align: center;
-  font-size: 12px;
-  color: #64748b;
-  margin: 20px 6px 0;
+.login-footer {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  max-width: calc(100% - 32px);
+  color: #8c9bb0;
+  font-size: 11px;
   line-height: 1.6;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.login-footer__docs {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: inherit;
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.login-footer__docs:hover {
+  color: #516a96;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.login-footer__arrow {
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.72;
+}
+
+.login-footer__version {
+  color: #a1adbd;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1024px) {
+  .right-panel {
+    padding: 44px 28px 62px;
+  }
+}
+
+@media (max-width: 560px) {
+  .right-panel {
+    align-items: flex-start;
+    padding: 68px 18px 38px;
+  }
+
+  .form-header {
+    gap: 11px;
+    margin-bottom: 27px;
+  }
+
+  .brand-badge {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+  }
+
+  .brand-badge__logo {
+    height: 21px;
+  }
+
+  .form-title {
+    font-size: 27px;
+  }
+
+  .login-footer {
+    bottom: 14px;
+    gap: 12px;
+    font-size: 10.5px;
+  }
 }
 </style>

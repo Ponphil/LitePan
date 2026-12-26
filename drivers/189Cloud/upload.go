@@ -47,8 +47,8 @@ type cloud189ResumeCtx struct {
 }
 
 func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequest) (*driver.LocalUploadResult, error) {
-	requestedName := filepath.Base(strings.TrimSpace(req.FileName))
-	if requestedName == "" || requestedName == "." {
+	requestedName := filepath.Base(req.FileName)
+	if strings.TrimSpace(requestedName) == "" || requestedName == "." {
 		return nil, domain.Errorf(domain.CodeValidation, "上传文件名不能为空")
 	}
 	if err := uploadutil.ValidateFileName(requestedName); err != nil {
@@ -308,13 +308,13 @@ func normalize189ResumeState(state map[string]any, space, parentID, requestedNam
 		stateSpace = "personal"
 	}
 	if len(state) == 0 || stateSpace != space ||
-		strings.TrimSpace(uploadutil.AnyString(state["parent_id"])) != parentID ||
-		strings.TrimSpace(uploadutil.AnyString(state["requested_name"])) != requestedName {
+		uploadutil.AnyString(state["parent_id"]) != parentID ||
+		uploadutil.AnyString(state["requested_name"]) != requestedName {
 		return nil
 	}
 	resumeSize, ok := uploadutil.MapInt64(state["file_size"])
 	resumePartSize, partOK := uploadutil.MapInt64(state["part_size"])
-	targetName := strings.TrimSpace(uploadutil.AnyString(state["target_name"]))
+	targetName := uploadutil.AnyString(state["target_name"])
 	uploadFileID := strings.TrimSpace(uploadutil.AnyString(state["upload_file_id"]))
 	fileMD5 := strings.ToUpper(strings.TrimSpace(uploadutil.AnyString(state["file_md5"])))
 	sliceMD5 := strings.ToUpper(strings.TrimSpace(uploadutil.AnyString(state["slice_md5"])))
@@ -819,7 +819,7 @@ func (d *Driver) createRapidUpload(ctx context.Context, req driver.RapidUploadRe
 	if hash == "" {
 		return rapidCreateResp{}, "", domain.Errorf(domain.CodeValidation, "无效的 MD5 指纹")
 	}
-	fileName := strings.TrimSpace(req.FileName)
+	fileName := req.FileName
 	if err := uploadutil.ValidateFileName(fileName); err != nil {
 		return rapidCreateResp{}, "", err
 	}

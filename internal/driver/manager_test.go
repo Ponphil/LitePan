@@ -125,3 +125,17 @@ func TestCapabilityDetection(t *testing.T) {
 		t.Fatal("test driver should satisfy InfoGetter via type assertion")
 	}
 }
+
+func TestManagerGetForMaintenanceAllowsInactiveAccount(t *testing.T) {
+	ctx := context.Background()
+	mgr, st := newMgr(t)
+	acc := testAccount()
+	acc.IsActive = false
+	id, _ := st.Accounts.Create(ctx, &acc)
+	if _, err := mgr.Get(ctx, id); err == nil {
+		t.Fatal("普通获取应继续拒绝停用账号")
+	}
+	if _, err := mgr.GetForMaintenance(ctx, id); err != nil {
+		t.Fatalf("删除账号前的本地状态清理应能取得驱动：%v", err)
+	}
+}

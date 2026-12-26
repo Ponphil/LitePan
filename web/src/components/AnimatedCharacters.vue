@@ -1,5 +1,5 @@
 <template>
-  <div ref="containerRef" :style="{ position: 'relative', width: '550px', height: '400px' }">
+  <div ref="containerRef" :style="{ position: 'relative', width: '550px', height: '600px' }">
     <div ref="purpleRef" :style="purpleStyle">
       <div ref="purpleFaceRef" :style="purpleFaceStyle">
         <div class="eyeball" data-max-distance="5" :style="smallEyeStyle">
@@ -39,42 +39,78 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import gsap from 'gsap'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { CSSProperties } from 'vue'
 
-const props = defineProps({
-  isTyping: { type: Boolean, default: false },
-  showPassword: { type: Boolean, default: false },
-  passwordLength: { type: Number, default: 0 },
-  isPasswordGuardMode: { type: Boolean, default: false },
+type QuickToFn = ReturnType<typeof gsap.quickTo>
+
+interface QuickToMap {
+  purpleSkew: QuickToFn
+  blackSkew: QuickToFn
+  orangeSkew: QuickToFn
+  yellowSkew: QuickToFn
+  purpleX: QuickToFn
+  blackX: QuickToFn
+  purpleHeight: QuickToFn
+  purpleFaceLeft: QuickToFn
+  purpleFaceTop: QuickToFn
+  blackFaceLeft: QuickToFn
+  blackFaceTop: QuickToFn
+  orangeFaceX: QuickToFn
+  orangeFaceY: QuickToFn
+  yellowFaceX: QuickToFn
+  yellowFaceY: QuickToFn
+  mouthX: QuickToFn
+  mouthY: QuickToFn
+}
+
+interface CharacterState {
+  isTyping: boolean
+  isHidingPassword: boolean
+  isShowingPassword: boolean
+  isLooking: boolean
+  isPasswordGuardMode: boolean
+}
+
+const props = withDefaults(defineProps<{
+  isTyping?: boolean
+  showPassword?: boolean
+  passwordLength?: number
+  isPasswordGuardMode?: boolean
+}>(), {
+  isTyping: false,
+  showPassword: false,
+  passwordLength: 0,
+  isPasswordGuardMode: false,
 })
 
-const containerRef = ref(null)
+const containerRef = ref<HTMLElement | null>(null)
 const mouseRef = ref({ x: 0, y: 0 })
 const rafIdRef = ref(0)
 
-const purpleRef = ref(null)
-const blackRef = ref(null)
-const yellowRef = ref(null)
-const orangeRef = ref(null)
+const purpleRef = ref<HTMLElement | null>(null)
+const blackRef = ref<HTMLElement | null>(null)
+const yellowRef = ref<HTMLElement | null>(null)
+const orangeRef = ref<HTMLElement | null>(null)
 
-const purpleFaceRef = ref(null)
-const blackFaceRef = ref(null)
-const yellowFaceRef = ref(null)
-const orangeFaceRef = ref(null)
-const yellowMouthRef = ref(null)
+const purpleFaceRef = ref<HTMLElement | null>(null)
+const blackFaceRef = ref<HTMLElement | null>(null)
+const yellowFaceRef = ref<HTMLElement | null>(null)
+const orangeFaceRef = ref<HTMLElement | null>(null)
+const yellowMouthRef = ref<HTMLElement | null>(null)
 
-const purpleBlinkTimerRef = ref()
-const blackBlinkTimerRef = ref()
-const purplePeekTimerRef = ref()
-const lookingTimerRef = ref()
+const purpleBlinkTimerRef = ref<ReturnType<typeof setTimeout> | undefined>()
+const blackBlinkTimerRef = ref<ReturnType<typeof setTimeout> | undefined>()
+const purplePeekTimerRef = ref<ReturnType<typeof setTimeout> | undefined>()
+const lookingTimerRef = ref<ReturnType<typeof setTimeout> | undefined>()
 
 const isLookingRef = ref(false)
 const isHidingPassword = computed(() => props.passwordLength > 0 && !props.showPassword)
 const isShowingPassword = computed(() => props.passwordLength > 0 && props.showPassword)
 
-const stateRef = ref({
+const stateRef = ref<CharacterState>({
   isTyping: props.isTyping,
   isHidingPassword: isHidingPassword.value,
   isShowingPassword: isShowingPassword.value,
@@ -82,53 +118,53 @@ const stateRef = ref({
   isPasswordGuardMode: props.isPasswordGuardMode,
 })
 
-const quickToRef = ref(null)
+const quickToRef = ref<QuickToMap | null>(null)
 
-const purpleStyle = {
-  position: 'absolute', bottom: 0, left: '70px', width: '180px', height: '400px',
+const purpleStyle: CSSProperties = {
+  position: 'absolute', bottom: 0, left: '70px', width: '180px', height: '600px',
   backgroundColor: '#6C3FF5', borderRadius: '10px 10px 0 0', zIndex: 1,
   transformOrigin: 'bottom center', willChange: 'transform',
 }
 
-const blackStyle = {
-  position: 'absolute', bottom: 0, left: '240px', width: '120px', height: '310px',
+const blackStyle: CSSProperties = {
+  position: 'absolute', bottom: 0, left: '240px', width: '120px', height: '465px',
   backgroundColor: '#2D2D2D', borderRadius: '8px 8px 0 0', zIndex: 2,
   transformOrigin: 'bottom center', willChange: 'transform',
 }
 
-const orangeStyle = {
-  position: 'absolute', bottom: 0, left: 0, width: '240px', height: '200px',
+const orangeStyle: CSSProperties = {
+  position: 'absolute', bottom: 0, left: 0, width: '240px', height: '300px',
   backgroundColor: '#FF9B6B', borderRadius: '120px 120px 0 0', zIndex: 3,
   transformOrigin: 'bottom center', willChange: 'transform',
 }
 
-const yellowStyle = {
-  position: 'absolute', bottom: 0, left: '310px', width: '140px', height: '230px',
+const yellowStyle: CSSProperties = {
+  position: 'absolute', bottom: 0, left: '310px', width: '140px', height: '345px',
   backgroundColor: '#E8D754', borderRadius: '70px 70px 0 0', zIndex: 4,
   transformOrigin: 'bottom center', willChange: 'transform',
 }
 
-const purpleFaceStyle = { position: 'absolute', display: 'flex', gap: '32px', left: '45px', top: '40px' }
-const blackFaceStyle = { position: 'absolute', display: 'flex', gap: '24px', left: '26px', top: '32px' }
-const orangeFaceStyle = { position: 'absolute', display: 'flex', gap: '32px', left: '82px', top: '90px' }
-const yellowFaceStyle = { position: 'absolute', display: 'flex', gap: '24px', left: '52px', top: '40px' }
-const yellowMouthStyle = {
+const purpleFaceStyle: CSSProperties = { position: 'absolute', display: 'flex', gap: '32px', left: '45px', top: '40px' }
+const blackFaceStyle: CSSProperties = { position: 'absolute', display: 'flex', gap: '24px', left: '26px', top: '32px' }
+const orangeFaceStyle: CSSProperties = { position: 'absolute', display: 'flex', gap: '32px', left: '82px', top: '90px' }
+const yellowFaceStyle: CSSProperties = { position: 'absolute', display: 'flex', gap: '24px', left: '52px', top: '40px' }
+const yellowMouthStyle: CSSProperties = {
   position: 'absolute', width: '80px', height: '4px', backgroundColor: '#2D2D2D',
   borderRadius: '9999px', left: '40px', top: '88px',
 }
 
-const eyeBase = {
+const eyeBase: CSSProperties = {
   borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
   overflow: 'hidden', willChange: 'height',
 }
 
-const smallEyeStyle = { ...eyeBase, width: '18px', height: '18px', backgroundColor: 'white' }
-const blackEyeStyle = { ...eyeBase, width: '16px', height: '16px', backgroundColor: 'white' }
-const smallPupilStyle = { width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#2D2D2D', willChange: 'transform' }
-const blackPupilStyle = { width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#2D2D2D', willChange: 'transform' }
-const dotPupilStyle = { width: '12px', height: '12px', borderRadius: '50%', backgroundColor: '#2D2D2D', willChange: 'transform' }
+const smallEyeStyle: CSSProperties = { ...eyeBase, width: '18px', height: '18px', backgroundColor: 'white' }
+const blackEyeStyle: CSSProperties = { ...eyeBase, width: '16px', height: '16px', backgroundColor: 'white' }
+const smallPupilStyle: CSSProperties = { width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#2D2D2D', willChange: 'transform' }
+const blackPupilStyle: CSSProperties = { width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#2D2D2D', willChange: 'transform' }
+const dotPupilStyle: CSSProperties = { width: '12px', height: '12px', borderRadius: '50%', backgroundColor: '#2D2D2D', willChange: 'transform' }
 
-const calcPos = (el) => {
+const calcPos = (el: Element) => {
   const rect = el.getBoundingClientRect()
   const cx = rect.left + rect.width / 2
   const cy = rect.top + rect.height / 3
@@ -141,7 +177,7 @@ const calcPos = (el) => {
   }
 }
 
-const calcEyePos = (el, maxDist) => {
+const calcEyePos = (el: Element, maxDist: number) => {
   const r = el.getBoundingClientRect()
   const cx = r.left + r.width / 2
   const cy = r.top + r.height / 2
@@ -181,7 +217,7 @@ const applyShowPassword = () => {
   if (qt) {
     qt.purpleSkew(0); qt.blackSkew(0); qt.orangeSkew(0); qt.yellowSkew(0)
     qt.purpleX(0); qt.blackX(0)
-    qt.purpleHeight(400)
+    qt.purpleHeight(600)
     qt.purpleFaceLeft(20); qt.purpleFaceTop(35)
     qt.blackFaceLeft(10); qt.blackFaceTop(28)
     qt.orangeFaceX(50 - 82); qt.orangeFaceY(85 - 90)
@@ -207,7 +243,7 @@ const applyPasswordGuardMode = () => {
   if (qt) {
     qt.purpleSkew(0); qt.blackSkew(0); qt.orangeSkew(0); qt.yellowSkew(0)
     qt.purpleX(0); qt.blackX(0)
-    qt.purpleHeight(400)
+    qt.purpleHeight(600)
     qt.purpleFaceLeft(24); qt.purpleFaceTop(22)
     qt.blackFaceLeft(14); qt.blackFaceTop(20)
     qt.orangeFaceX(22 - 82); qt.orangeFaceY(72 - 90)
@@ -276,11 +312,11 @@ onMounted(() => {
       if (isTyping || isHidingPassword) {
         qt.purpleSkew(pp.bodySkew - 12)
         qt.purpleX(40)
-        qt.purpleHeight(440)
+        qt.purpleHeight(660)
       } else {
         qt.purpleSkew(pp.bodySkew)
         qt.purpleX(0)
-        qt.purpleHeight(400)
+        qt.purpleHeight(600)
       }
     }
 
@@ -328,7 +364,7 @@ onMounted(() => {
     }
 
     if (!isShowingPassword) {
-      container.querySelectorAll('.pupil').forEach((p) => {
+      container.querySelectorAll<HTMLElement>('.pupil').forEach((p) => {
         const el = p
         const maxDist = Number(el.dataset.maxDistance) || 5
         const ePos = calcEyePos(el, maxDist)
@@ -336,7 +372,7 @@ onMounted(() => {
       })
 
       if (!isLooking) {
-        container.querySelectorAll('.eyeball').forEach((eb) => {
+        container.querySelectorAll<HTMLElement>('.eyeball').forEach((eb) => {
           const el = eb
           const maxDist = Number(el.dataset.maxDistance) || 10
           const pupil = el.querySelector('.eyeball-pupil')
@@ -350,15 +386,15 @@ onMounted(() => {
     rafIdRef.value = requestAnimationFrame(tick)
   }
 
-  const onMove = (e) => {
+  const onMove = (e: MouseEvent) => {
     mouseRef.value = { x: e.clientX, y: e.clientY }
   }
 
   window.addEventListener('mousemove', onMove, { passive: true })
   rafIdRef.value = requestAnimationFrame(tick)
 
-  const purpleEyeballs = purpleRef.value.querySelectorAll('.eyeball')
-  const blackEyeballs = blackRef.value.querySelectorAll('.eyeball')
+  const purpleEyeballs = purpleRef.value.querySelectorAll<HTMLElement>('.eyeball')
+  const blackEyeballs = blackRef.value.querySelectorAll<HTMLElement>('.eyeball')
 
   const schedulePurpleBlink = () => {
     purpleBlinkTimerRef.value = setTimeout(() => {

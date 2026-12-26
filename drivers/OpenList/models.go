@@ -153,10 +153,11 @@ func (d *Driver) rootPath() string {
 
 // OpenList 文件 ID 是路径，必须限制在配置的根目录内。
 func (d *Driver) normalizePath(id string) (string, error) {
-	p := strings.TrimSpace(id)
-	if p == "" || p == "/" || p == "0" || strings.EqualFold(p, "root") {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" || trimmed == "/" || trimmed == "0" || strings.EqualFold(trimmed, "root") {
 		return d.rootPath(), nil
 	}
+	p := id
 	root := d.rootPath()
 	if !strings.HasPrefix(p, "/") {
 		p = joinPath(root, p)

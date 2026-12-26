@@ -260,21 +260,32 @@ func (d *Driver) listAllPages(ctx context.Context, pageSize int, fetch func(cont
 		pageSize = listPageSize
 	}
 	var items []domain.FileItem
+	expectedTotal := 0
 	for page := 0; ; page++ {
 		data, err := fetch(ctx, page)
 		if err != nil {
 			return nil, err
 		}
+		// 后续页有时不再携带总数，首页给出的总数要跨页保留用于完整性检查。
+		if data.Total > expectedTotal {
+			expectedTotal = data.Total
+		}
 		if len(data.List) == 0 {
+			if expectedTotal > 0 && len(items) < expectedTotal {
+				return nil, domain.Errorf(domain.CodeDriverError, "光鸭分页返回不完整：已有 %d 项，应为 %d 项", len(items), expectedTotal)
+			}
 			break
 		}
 		for _, entry := range data.List {
 			items = append(items, entry.toFileItem())
 		}
-		if data.Total > 0 && len(items) >= data.Total {
+		if expectedTotal > 0 && len(items) >= expectedTotal {
 			break
 		}
 		if len(data.List) < pageSize {
+			if expectedTotal > 0 && len(items) < expectedTotal {
+				return nil, domain.Errorf(domain.CodeDriverError, "光鸭分页返回不完整：已有 %d 项，应为 %d 项", len(items), expectedTotal)
+			}
 			break
 		}
 	}

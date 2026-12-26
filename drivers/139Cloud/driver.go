@@ -103,6 +103,7 @@ func (d *Driver) ListFiles(ctx context.Context, parentID string) ([]domain.FileI
 	parent := d.normalizeParent(parentID)
 	items := make([]domain.FileItem, 0)
 	cursor := ""
+	seen := make(map[string]struct{})
 	for {
 		var data listData
 		if err := d.apiRequest(ctx, pathFileList, map[string]any{
@@ -127,6 +128,10 @@ func (d *Driver) ListFiles(ctx context.Context, parentID string) ([]domain.FileI
 		if cursor == "" {
 			break
 		}
+		if _, ok := seen[cursor]; ok {
+			return nil, domain.Errorf(domain.CodeDriverError, "移动云盘分页游标重复：%s", cursor)
+		}
+		seen[cursor] = struct{}{}
 	}
 	return items, nil
 }

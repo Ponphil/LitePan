@@ -41,8 +41,8 @@ type fileEntry struct {
 }
 
 func (e fileEntry) itemID() string {
-	if path := strings.TrimSpace(e.Path); path != "" {
-		return path
+	if strings.TrimSpace(e.Path) != "" {
+		return e.Path
 	}
 	if id := strings.TrimSpace(e.FsID.String()); id != "" {
 		return id
@@ -52,11 +52,11 @@ func (e fileEntry) itemID() string {
 
 func (e fileEntry) entryName() string {
 	for _, s := range []string{e.ServerFilename, e.Filename} {
-		if v := strings.TrimSpace(s); v != "" {
-			return v
+		if strings.TrimSpace(s) != "" {
+			return s
 		}
 	}
-	if p := strings.TrimRight(strings.TrimSpace(e.Path), "/"); p != "" {
+	if p := strings.TrimRight(e.Path, "/"); strings.TrimSpace(p) != "" {
 		if idx := strings.LastIndex(p, "/"); idx >= 0 {
 			return p[idx+1:]
 		}

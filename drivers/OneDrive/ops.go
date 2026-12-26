@@ -24,7 +24,12 @@ func (d *Driver) ListFiles(ctx context.Context, parentID string) ([]domain.FileI
 	query.Set("$top", "200")
 	query.Set("$select", itemSelect)
 	items := make([]domain.FileItem, 0)
+	seen := make(map[string]struct{})
 	for path != "" {
+		if _, ok := seen[path]; ok {
+			return nil, domain.Errorf(domain.CodeDriverError, "OneDrive 分页链接重复")
+		}
+		seen[path] = struct{}{}
 		var page graphList
 		if err := d.apiRequest(ctx, http.MethodGet, path, query, nil, &page); err != nil {
 			return nil, err

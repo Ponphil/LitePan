@@ -160,6 +160,9 @@ func (d *Driver) rawRequest(ctx context.Context, method, path, token string, que
 		return domain.Errorf(domain.CodeDriverError, "115 返回非 JSON 内容: %s", httpx.Truncate(data, 300))
 	}
 	if !isSuccessState(env.State) || isRejectedAccessTokenCode(env.Code) {
+		if env.Code == 990019 && method == http.MethodPost && path == pathDelete && d.DeletesToTrash() {
+			return domain.Errorf(domain.CodeTrashBusy, "115 API 错误(%d)：%s", env.Code, env.Message)
+		}
 		return mapResponseError(env.Code, env.Message)
 	}
 	if out != nil {
@@ -210,17 +213,18 @@ func (d *Driver) postPassport(ctx context.Context, rawURL string, form url.Value
 		}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return domain.Errorf(domain.CodeDriverError, "115 token 刷新失败 HTTP %d：%s", resp.StatusCode, httpx.Truncate(data, 300))
+		// 上游可能回显凭据，刷新错误只记录状态码和业务码。
+		return domain.Errorf(domain.CodeDriverError, "115 刷新访问令牌失败（HTTP %d，业务码 %d）", resp.StatusCode, env.Code)
 	}
 	if decodeErr != nil {
-		return domain.Errorf(domain.CodeDriverError, "115 token 刷新返回非 JSON：%s", httpx.Truncate(data, 300))
+		return domain.Errorf(domain.CodeDriverError, "115 刷新访问令牌响应格式错误")
 	}
 	if len(env.State) == 0 || !isSuccessState(env.State) || len(env.Data) == 0 {
-		return mapRefreshError(env.Code, env.Message)
+		return domain.Errorf(domain.CodeAuthExpired, "115 刷新访问令牌失败（业务码 %d）", env.Code)
 	}
 	if out != nil {
 		if err := json.Unmarshal(env.Data, out); err != nil {
-			return httpx.OAuthProxyDecodeError(err)
+			return domain.Errorf(domain.CodeDriverError, "115 刷新访问令牌数据格式错误")
 		}
 	}
 	return nil
@@ -299,17 +303,6 @@ func knownRefreshError(code int64) error {
 	default:
 		return nil
 	}
-}
-
-func mapRefreshError(code int64, msg string) error {
-	if msg == "" {
-		msg = "刷新访问令牌失败"
-	}
-	err := domain.Errorf(domain.CodeAuthExpired, "%s", msg)
-	if code != 0 {
-		err = domain.Errorf(domain.CodeAuthExpired, "115 刷新失败(%d)：%s", code, msg)
-	}
-	return err
 }
 
 func parseDownloadURL(raw json.RawMessage, fileID string) (url string, size int64, name string, err error) {

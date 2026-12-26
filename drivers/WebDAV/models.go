@@ -32,6 +32,8 @@ func mapError(err error) error {
 		return domain.Errorf(domain.CodePermissionDenied, "WebDAV 权限不足：%s", msg)
 	case gowebdav.IsErrNotFound(err):
 		return domain.Errf(domain.CodeNotFound)
+	case gowebdav.IsErrCode(err, 412):
+		return domain.Errorf(domain.CodeValidation, "WebDAV 目标已存在同名条目")
 	case gowebdav.IsErrCode(err, 429):
 		return domain.Errorf(domain.CodeRateLimited, "WebDAV 限流：%s", msg)
 	default:
@@ -39,12 +41,7 @@ func mapError(err error) error {
 	}
 }
 
-// trimSlash 清理路径首尾空白与多余斜杠，保留单个前导斜杠。
+// trimSlash 只规范斜杠，空格是路径名的一部分。
 func trimSlash(p string) string {
-	s := strings.TrimSpace(p)
-	s = strings.Trim(s, "/")
-	if s == "" {
-		return "/"
-	}
-	return "/" + s
+	return "/" + strings.Trim(p, "/")
 }

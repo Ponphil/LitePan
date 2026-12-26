@@ -23,15 +23,14 @@ func buildTransport(add Addition) http.RoundTripper {
 
 // rootPath 返回归一化后的根目录路径。
 func (d *Driver) rootPath() string {
-	if p := strings.TrimSpace(d.add.RootPath); p != "" {
+	if p := d.add.RootPath; strings.TrimSpace(p) != "" {
 		return trimSlash(p)
 	}
 	return "/"
 }
 
 // 空串/"/"/"0"/"root" 视为根目录。
-func (d *Driver) normalizePath(parentID string) string {
-	p := strings.TrimSpace(parentID)
+func (d *Driver) normalizePath(p string) string {
 	if p == "" || p == "/" || p == "0" || strings.EqualFold(p, "root") {
 		return d.rootPath()
 	}
@@ -41,7 +40,7 @@ func (d *Driver) normalizePath(parentID string) string {
 // childPath 拼接父目录与子名，保证唯一前导斜杠。
 func (d *Driver) childPath(parent, name string) string {
 	base := strings.TrimSuffix(d.normalizePath(parent), "/")
-	return base + "/" + strings.TrimSpace(name)
+	return base + "/" + name
 }
 
 // resourceURL 拼接 WebDAV 服务地址与资源路径，得到完整 GET URL。
@@ -55,7 +54,7 @@ func (d *Driver) resourceURL(p string) string {
 
 // baseName 取路径最后一段作为文件名。
 func baseName(path string) string {
-	p := strings.TrimRight(strings.TrimSpace(path), "/")
+	p := strings.TrimRight(path, "/")
 	if p == "" || p == "/" {
 		return "根目录"
 	}
@@ -67,7 +66,7 @@ func baseName(path string) string {
 
 // parentPath 取路径的父目录。
 func parentPath(path string) string {
-	p := strings.TrimRight(strings.TrimSpace(path), "/")
+	p := strings.TrimRight(path, "/")
 	if p == "" || p == "/" {
 		return "/"
 	}
