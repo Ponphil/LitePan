@@ -31,3 +31,8 @@ web/*.tsbuildinfo
 **/*_test.go
 *.md
 docs
+
+# 官方插件源码、构建入口和打包产物不进入镜像构建上下文
+plugins
+scripts/build-*-lpp.sh
+web/vite.*-ui.config.ts

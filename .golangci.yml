@@ -47,9 +47,12 @@ linters:
           deny:
             - pkg: litepan/internal
               desc: domain 不得 import internal/*
+        # 这条规则约束的是网盘驱动的供应商差异；虚拟媒体源这类基础设施驱动
+        # 目前由 internal/app 启动装配层接线，不受本规则限制。
         no-driver-leak:
           files:
             - "**/internal/**"
+            - "!**/internal/app/**" # app 是启动装配层，可注入具体驱动
             - "!**/*_test.go"
           deny:
             - pkg: litepan/drivers

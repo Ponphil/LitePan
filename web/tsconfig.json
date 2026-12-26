@@ -15,8 +15,9 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "vue": ["./node_modules/vue"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.vue", "env.d.ts", "vite.config.ts"]
+  "include": ["src/**/*.ts", "src/**/*.vue", "env.d.ts", "vite.config.ts", "../plugins/local-cleanup/ui/src/**/*.ts", "../plugins/internal/coverdraft/**/*.ts", "../plugins/local-cleanup/ui/src/**/*.vue", "../plugins/cover-extract/ui/src/**/*.ts", "../plugins/cover-extract/ui/src/**/*.vue", "../plugins/local-upload/ui/src/**/*.ts", "../plugins/local-upload/ui/src/**/*.vue", "../plugins/playback-diagnosis/ui/src/**/*.ts", "../plugins/subtitle-search/ui/app.ts"]
 }

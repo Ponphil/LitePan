@@ -77,7 +77,7 @@
 
 ## ▎ 快速开始
 
-**Docker Compose 部署** · 镜像标签：`v1.0.0`
+**Docker Compose 部署** · 镜像标签：`v1.0.1`
 
 ```yaml
 services:
@@ -141,7 +141,7 @@ services:
 
 交流请到 <a href="https://space.bilibili.com/1501989416">B 站主页</a>。  
 暂不接受公开 PR；有维护意愿请私信。
-外部贡献致谢见 [ACKNOWLEDGEMENTS.md](./ACKNOWLEDGEMENTS.md)。
+外部贡献与设计参考见 [ACKNOWLEDGEMENTS.md](./ACKNOWLEDGEMENTS.md)。
 
 ---
 
@@ -151,7 +151,7 @@ services:
 第三方依赖见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。请遵守各网盘服务条款与当地法规。
 
 [docker-pulls-shield]: https://img.shields.io/docker/pulls/ponphil/litepan?logo=docker&logoColor=white&style=flat-square
-[version-shield]: https://img.shields.io/badge/Version-v1.0.0-6C63FF?style=flat-square
+[version-shield]: https://img.shields.io/badge/Version-v1.0.1-6C63FF?style=flat-square
 [license-shield]: https://img.shields.io/badge/License-PolyForm%20NC-red?style=flat-square
 [docker-url]: https://hub.docker.com/r/ponphil/litepan
 [license-url]: ./LICENSE

@@ -34,6 +34,16 @@ assert.equal(resolved.find((p) => p.key === "tasks")?.hidden, true);
 assert.equal(resolved.find((p) => p.key === "settings")?.hidden, false);
 assert.equal(resolved.at(-1)?.key, "accounts");
 
+// 移动草稿行时保留原 order，保存应采用当前行序。
+const moved = defaults.map((page) => ({ ...page }));
+moved.unshift(moved.pop());
+assert.deepEqual(
+  resolveAdminPages(buildAdminMenuOverrides(moved)).map((page) => page.key),
+  moved.map((page) => page.key),
+);
+moved.push(moved.shift());
+assert.deepEqual(buildAdminMenuOverrides(moved), emptyAdminMenuOverrides());
+
 const edited = resolved.map((page, index) => ({ ...page, order: index }));
 const defaultAppearance = { selection: "cut-owl", size: "standard" };
 assert.deepEqual(resolveAdminMenuAppearance(overrides), defaultAppearance);

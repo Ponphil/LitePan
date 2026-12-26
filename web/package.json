@@ -1,11 +1,16 @@
 {
   "name": "litepan-web",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build && node scripts/compress-build.mjs",
+    "build:cleanup-ui": "vite build --config vite.cleanup-ui.config.ts",
+    "build:playback-ui": "vite build --config vite.playback-ui.config.ts",
+    "build:local-upload-ui": "vite build --config vite.local-upload-ui.config.ts",
+    "build:cover-extract-ui": "vite build --config vite.cover-extract-ui.config.ts",
+    "build:subtitle-ui": "vite build --config vite.subtitle-ui.config.ts",
     "preview": "vite preview",
     "type-check": "vue-tsc -b",
     "test:upload": "node scripts/test-upload-dispatcher.mjs",
