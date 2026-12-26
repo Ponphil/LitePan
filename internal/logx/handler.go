@@ -4,8 +4,64 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"reflect"
+	"regexp"
+	"strings"
 	"time"
 )
+
+const sensitiveKeys = `(?:access_token|refresh_token|token|auth_key|signature|api_?key)`
+
+var sensitiveQueryRe = regexp.MustCompile(`(?i)((?:^|[?&])` + sensitiveKeys + `=)[^&\s"'<>]+`)
+var sensitiveFieldRe = regexp.MustCompile(`(?i)^` + sensitiveKeys + `$`)
+
+func redactLogText(text string) string {
+	if !strings.Contains(text, "=") {
+		return text
+	}
+	return sensitiveQueryRe.ReplaceAllString(text, "${1}***")
+}
+
+// 日志会异步写盘，脱敏时不能修改调用方的 map 或切片。
+func redactAny(value any, depth int) any {
+	if depth > 32 {
+		return "***"
+	}
+	if err, ok := value.(error); ok {
+		return redactLogText(err.Error())
+	}
+	// slog.Any 也会接收 []map[string]string、http.Header 等具体容器类型。
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.String:
+		return redactLogText(v.String())
+	case reflect.Map:
+		if v.Type().Key().Kind() != reflect.String || v.IsNil() {
+			return value
+		}
+		out := make(map[string]any, v.Len())
+		iter := v.MapRange()
+		for iter.Next() {
+			key := iter.Key().String()
+			if sensitiveFieldRe.MatchString(key) {
+				out[key] = "***"
+			} else {
+				out[key] = redactAny(iter.Value().Interface(), depth+1)
+			}
+		}
+		return out
+	case reflect.Slice, reflect.Array:
+		if v.Type().Elem().Kind() == reflect.Uint8 || (v.Kind() == reflect.Slice && v.IsNil()) {
+			return value
+		}
+		out := make([]any, v.Len())
+		for i := range out {
+			out[i] = redactAny(v.Index(i).Interface(), depth+1)
+		}
+		return out
+	}
+	return value
+}
 
 type multiHandler struct {
 	stdout slog.Handler
@@ -87,7 +143,7 @@ func recordToEntry(r slog.Record, baseAttrs []slog.Attr, groups []string) Entry 
 		Timestamp: r.Time.Format(time.RFC3339),
 		Level:     LevelToInt(r.Level),
 		Module:    string(ModuleSystem),
-		Message:   r.Message,
+		Message:   redactLogText(r.Message),
 		Details:   map[string]any{},
 	}
 
@@ -98,16 +154,11 @@ func recordToEntry(r slog.Record, baseAttrs []slog.Attr, groups []string) Entry 
 		}
 		switch key {
 		case "module":
-			e.Module = attrString(a)
+			e.Module = redactLogText(a.Value.String())
 		case "account_id":
 			e.AccountID = attrAny(a)
 		case "driver_name", "driver":
 			e.DriverName = attrAny(a)
-		case "account", "account_name":
-			if e.Details == nil {
-				e.Details = map[string]any{}
-			}
-			e.Details[key] = attrAny(a)
 		default:
 			e.Details[key] = attrAny(a)
 		}
@@ -118,26 +169,19 @@ func recordToEntry(r slog.Record, baseAttrs []slog.Attr, groups []string) Entry 
 	return e
 }
 
-func attrString(a slog.Attr) string {
-	return a.Value.String()
-}
-
 func attrAny(a slog.Attr) any {
+	a = redactSlogAttr(a)
 	switch a.Value.Kind() {
-	case slog.KindString:
-		return a.Value.String()
-	case slog.KindInt64:
-		return a.Value.Int64()
-	case slog.KindUint64:
-		return a.Value.Uint64()
-	case slog.KindFloat64:
-		return a.Value.Float64()
-	case slog.KindBool:
-		return a.Value.Bool()
 	case slog.KindDuration:
 		return a.Value.Duration().String()
 	case slog.KindTime:
 		return a.Value.Time().Format(time.RFC3339)
+	case slog.KindGroup:
+		fields := map[string]any{}
+		for _, a := range a.Value.Group() {
+			fields[a.Key] = attrAny(a)
+		}
+		return fields
 	default:
 		return a.Value.Any()
 	}
@@ -146,11 +190,28 @@ func attrAny(a slog.Attr) any {
 func newStdoutHandler(w io.Writer, lv *slog.LevelVar) slog.Handler {
 	return slog.NewTextHandler(w, &slog.HandlerOptions{
 		Level: lv,
-		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if a.Key == slog.TimeKey {
 				return slog.String("time", a.Value.Time().Format("15:04:05"))
 			}
-			return a
+			if len(groups) == 0 && a.Key == slog.MessageKey {
+				return slog.String(slog.MessageKey, redactLogText(a.Value.String()))
+			}
+			return redactSlogAttr(a)
 		},
 	})
+}
+
+func redactSlogAttr(a slog.Attr) slog.Attr {
+	if sensitiveFieldRe.MatchString(a.Key) {
+		return slog.String(a.Key, "***")
+	}
+	a.Value = a.Value.Resolve()
+	switch a.Value.Kind() {
+	case slog.KindString:
+		a.Value = slog.StringValue(redactLogText(a.Value.String()))
+	case slog.KindAny:
+		a.Value = slog.AnyValue(redactAny(a.Value.Any(), 0))
+	}
+	return a
 }

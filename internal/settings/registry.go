@@ -4,6 +4,10 @@ import "litepan/internal/domain"
 
 // 全局设置：默认值在代码，DB 仅存用户改过的项。
 
+const DefaultStrmExtensions = "mp4;mkv;avi;mov;wmv;flv;ts;m2ts;mpg;mpeg;webm;m4v;iso;rmvb;mp3;flac;aac;wav;m4a"
+
+const DefaultStrmMetadataExtensions = "srt;ass;ssa;sub;sup;idx;vtt;nfo;jpg;jpeg;png;webp;bmp;gif"
+
 // 设置键。oauth 复用 domain 常量，保证与驱动层读取一致。
 const (
 	KeyOAuthServerURL              = domain.SettingOAuthServerURL
@@ -54,10 +58,7 @@ const (
 	KeyStrmMetadataParentEnabled   = "strm_metadata_parent_enabled"
 	KeyStrmMetadataSyncMode        = "strm_metadata_sync_mode"
 	KeyStrmTool115TreeEnabled      = "strm_tool_115_tree_enabled"
-	KeyLocalUploadEnabled          = "local_upload_enabled"
 	KeyLocalUploadMappings         = "local_upload_mappings"
-	KeyCoverExtractEnabled         = "cover_extract_enabled"
-	KeyCoverExtractStyle           = "cover_extract_style"
 	KeyQuarkTVEnabled              = "quark_tv_enabled"
 	KeyQuarkTVPlayMode             = "quark_tv_play_mode"
 	KeyQuarkTVClientListMode       = "quark_tv_client_list_mode"
@@ -87,9 +88,6 @@ const (
 	KeyMOOverwriteExisting     = "mo_overwrite_existing"
 	KeyAIOrganizeEnabled       = "ai_organize_enabled"
 	KeyAIOrganizeInstances     = "ai_organize_instances"
-	KeyAIOrganizeBaseURL       = "ai_organize_base_url"
-	KeyAIOrganizeAPIKey        = "ai_organize_api_key"
-	KeyAIOrganizeModel         = "ai_organize_model"
 	KeyMOClassificationEnabled = "mo_classification_enabled"
 	KeyMOClassificationConfig  = "mo_classification_config"
 	// 界面偏好：信息条（仪表带）在各页的开合状态，随备份一起导入导出。
@@ -203,12 +201,12 @@ func defaultSpecs() []Spec {
 		stringSpec(KeyStrmBaseURL, "strm", "STRM 基础地址", "生成本地 .strm 时使用的站点基址（例如 https://example.com）。留空时使用当前服务监听地址。", ""),
 		boolSpec(KeyStrmSignatureEnabled, "strm", "启用 STRM 路径签名", "开启后 STRM 播放地址必须携带有效签名。", "false"),
 		intSpec(KeyStrmDefaultScanInterval, "strm", "STRM 默认扫描间隔", "新建任务未指定扫描间隔时使用。", "360", "分钟", 1, 1440),
-		stringSpec(KeyStrmDefaultExtensions, "strm", "默认同步文件类型", "STRM 任务未单独指定扩展名时使用，英文分号分隔。", "mp4;mkv;avi;mov;wmv;flv;ts;m2ts;mpg;mpeg;webm;m4v;iso;rmvb;mp3;flac;aac;wav;m4a"),
+		stringSpec(KeyStrmDefaultExtensions, "strm", "默认同步文件类型", "STRM 任务未单独指定扩展名时使用，英文分号分隔。", DefaultStrmExtensions),
 		boolSpec(KeyStrmISOFilenameEnabled, "strm", "ISO 使用 .iso.strm 文件名", "开启后网盘 .iso 文件生成“文件名.iso.strm”，方便 Infuse 识别 ISO。关闭时保持现有“文件名.strm”命名。", "false"),
 		intSpec(KeyStrmMinFileSizeMB, "strm", "小文件过滤", "忽略小于该大小的媒体文件，0 表示不过滤。", "0", "MB", 0, 10240),
 		stringSpec(KeyStrmConflictPolicy, "strm", "同名冲突策略", "同目录同名不同后缀时保留哪一个：size_desc / size_asc / name_asc。", "size_desc"),
 		intSpec(KeyStrmTaskConcurrency, "strm", "STRM 任务并发", "同时运行的 STRM 扫描任务上限。", "3", "", 1, 10),
-		stringSpec(KeyStrmMetadataExtensions, "strm", "元数据扩展名", "任务开启同步元数据时使用的扩展名，英文分号分隔。", "srt;ass;ssa;sub;sup;idx;vtt;nfo;jpg;jpeg;png;webp;bmp;gif"),
+		stringSpec(KeyStrmMetadataExtensions, "strm", "元数据扩展名", "任务开启同步元数据时使用的扩展名，英文分号分隔。", DefaultStrmMetadataExtensions),
 		stringSpec(KeyStrmMetadataSubdirectories, "strm", "元数据子目录", "同步媒体所在目录的直接子目录，名称用分号分隔，不区分大小写；留空关闭，不支持路径。", "Subs;Subtitles"),
 		intSpec(KeyStrmMetadataMaxSizeMB, "strm", "元数据大小上限", "同步元数据时忽略超过该大小的文件。", "10", "MB", 1, 1024),
 		boolSpec(KeyStrmMetadataParentEnabled, "strm", "父目录元数据同步", "子目录有影片时，也同步父目录下的海报、nfo 等元数据。", "true"),
@@ -259,25 +257,6 @@ func defaultSpecs() []Spec {
 			Hidden:    true,
 		},
 		{
-			Key:     KeyAIOrganizeBaseURL,
-			Type:    TypeString,
-			Default: "https://api.deepseek.com",
-			Hidden:  true,
-		},
-		{
-			Key:       KeyAIOrganizeAPIKey,
-			Type:      TypeString,
-			Default:   "",
-			Sensitive: true,
-			Hidden:    true,
-		},
-		{
-			Key:     KeyAIOrganizeModel,
-			Type:    TypeString,
-			Default: "deepseek-chat",
-			Hidden:  true,
-		},
-		{
 			Key:     KeyMOClassificationEnabled,
 			Type:    TypeBool,
 			Default: "false",
@@ -311,28 +290,9 @@ func defaultSpecs() []Spec {
 			Hidden:  true,
 		},
 		{
-			Key:     KeyLocalUploadEnabled,
-			Type:    TypeBool,
-			Default: "false",
-			Hidden:  true,
-		},
-		{
 			Key:     KeyLocalUploadMappings,
 			Type:    TypeString,
 			Default: "[]",
-			Hidden:  true,
-		},
-		{
-			Key:     KeyCoverExtractEnabled,
-			Type:    TypeBool,
-			Default: "false",
-			Hidden:  true,
-		},
-		{
-			// 海报默认样式（JSON）：shape/height/panel_color/opacity/text_color/packaged
-			Key:     KeyCoverExtractStyle,
-			Type:    TypeString,
-			Default: "",
 			Hidden:  true,
 		},
 		{

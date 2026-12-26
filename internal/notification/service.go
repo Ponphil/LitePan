@@ -218,7 +218,9 @@ func (s *Service) persist(ctx context.Context, level, category, title, message s
 	if s.repo == nil {
 		return
 	}
-	_, err := s.repo.Create(ctx, &domain.Notification{
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	_, err := s.repo.Create(persistCtx, &domain.Notification{
 		Level:     level,
 		Category:  category,
 		Title:     title,

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"litepan/internal/cache"
 	"litepan/internal/domain"
 	"litepan/internal/store"
 )
@@ -75,6 +76,21 @@ func (e *testEnv) close(t *testing.T) {
 	}
 }
 
+func (e *testEnv) applyAndReopen(t *testing.T, wantState string) *store.Store {
+	t.Helper()
+	e.close(t)
+	status, err := ApplyPending(e.ctx, ApplyOptions{DataDir: e.dataDir, DBPath: e.dbPath})
+	if err != nil || status.State != wantState {
+		t.Fatalf("restore = %+v, err = %v, want %s", status, err, wantState)
+	}
+	db, err := store.Open(e.ctx, store.Options{Path: e.dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return store.New(db)
+}
+
 func createAccount(t *testing.T, env *testEnv, name string) int64 {
 	t.Helper()
 	id, err := env.store.Accounts.Create(env.ctx, &domain.Account{Name: name, DriverType: "localfs", Config: `{}`, IsActive: true})
@@ -86,11 +102,7 @@ func createAccount(t *testing.T, env *testEnv, name string) int64 {
 
 func TestSettingsRestoreKeepsCurrentAccountsAndAdmin(t *testing.T) {
 	env := newTestEnv(t)
-	t.Cleanup(func() {
-		if env.db != nil {
-			_ = env.db.Close()
-		}
-	})
+	defer env.close(t)
 	createAccount(t, env, "backup-account")
 	if err := env.store.Configs.Set(env.ctx, "cache_ttl", "15"); err != nil {
 		t.Fatal(err)
@@ -111,35 +123,32 @@ func TestSettingsRestoreKeepsCurrentAccountsAndAdmin(t *testing.T) {
 	if err := env.store.Configs.Set(env.ctx, "cache_ttl", "99"); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.store.Configs.Set(env.ctx, "admin_username", "current-admin"); err != nil {
-		t.Fatal(err)
-	}
-	if err := env.store.Configs.Set(env.ctx, "admin_password", "current-hash"); err != nil {
-		t.Fatal(err)
-	}
-	createAccount(t, env, "current-account")
-
 	if _, err := env.service.PrepareRestore(env.ctx, record.ID, RestoreRequest{Password: testPassword}); err != nil {
 		t.Fatal(err)
 	}
 	if status := env.service.Status(); status.State != StateWaitingRestart {
 		t.Fatalf("status = %+v", status)
 	}
-	env.close(t)
-	status, err := ApplyPending(env.ctx, ApplyOptions{DataDir: env.dataDir, DBPath: env.dbPath})
-	if err != nil {
-		t.Fatal(err)
+	plan, ok := env.service.readPending()
+	if !ok {
+		t.Fatal("missing pending plan")
 	}
-	if status.State != StateRestoreSuccess {
-		t.Fatalf("restore status = %+v", status)
+	if _, err := os.Stat(filepath.Join(env.service.restoreDir, "staging", plan.StageDir, "database", "litepan.db")); !os.IsNotExist(err) {
+		t.Errorf("unexpected staged database, stat error = %v", err)
 	}
 
-	db, err := store.Open(env.ctx, store.Options{Path: env.dbPath})
-	if err != nil {
+	// 等待重启期间，管理员和网盘账号仍可能变化。
+	if err := env.store.Configs.Set(env.ctx, "admin_username", "current-admin"); err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	st := store.New(db)
+	if err := env.store.Configs.Set(env.ctx, "admin_password", "current-hash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.Configs.Set(env.ctx, "admin_session_generation", "current-session"); err != nil {
+		t.Fatal(err)
+	}
+	createAccount(t, env, "current-account")
+	st := env.applyAndReopen(t, StateRestoreSuccess)
 	configs, err := st.Configs.All(env.ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +156,7 @@ func TestSettingsRestoreKeepsCurrentAccountsAndAdmin(t *testing.T) {
 	if configs["cache_ttl"] != "15" {
 		t.Fatalf("cache_ttl = %q", configs["cache_ttl"])
 	}
-	if configs["admin_username"] != "current-admin" || configs["admin_password"] != "current-hash" {
+	if configs["admin_username"] != "current-admin" || configs["admin_password"] != "current-hash" || configs["admin_session_generation"] != "current-session" {
 		t.Fatalf("current admin was overwritten: %+v", configs)
 	}
 	accounts, err := st.Accounts.List(env.ctx)
@@ -159,13 +168,69 @@ func TestSettingsRestoreKeepsCurrentAccountsAndAdmin(t *testing.T) {
 	}
 }
 
+func TestSettingsRestoreIgnoresLegacyStagedDatabase(t *testing.T) {
+	for _, wantState := range []string{StateRestoreSuccess, StateRestoreRollback} {
+		t.Run(wantState, func(t *testing.T) {
+			env := newTestEnv(t)
+			defer env.close(t)
+			if err := env.store.Configs.Set(env.ctx, "admin_password", "backup-hash"); err != nil {
+				t.Fatal(err)
+			}
+			record, err := env.service.Create(env.ctx, CreateRequest{Password: testPassword})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := env.service.PrepareRestore(env.ctx, record.ID, RestoreRequest{Password: testPassword, RestoreAdmin: true}); err != nil {
+				t.Fatal(err)
+			}
+			plan, ok := env.service.readPending()
+			if !ok {
+				t.Fatal("missing pending plan")
+			}
+			// 旧版设置恢复除 configs.json 外还留下了一份准备时的整库快照。
+			stageDir := filepath.Join(env.service.restoreDir, "staging", plan.StageDir)
+			if err := env.db.SnapshotTo(env.ctx, filepath.Join(stageDir, "database", "litepan.db")); err != nil {
+				t.Fatal(err)
+			}
+			if wantState == StateRestoreRollback {
+				if err := os.Remove(filepath.Join(stageDir, "settings", "configs.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id := createAccount(t, env, "late-account")
+			for key, value := range map[string]string{"admin_password": "new-hash", "admin_session_generation": "new-session", "strm_token": "new-token"} {
+				if err := env.store.Configs.Set(env.ctx, key, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st := env.applyAndReopen(t, wantState)
+			if _, err := st.Accounts.Get(env.ctx, id); err != nil {
+				t.Fatal(err)
+			}
+			configs, err := st.Configs.All(env.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if configs["strm_token"] != "new-token" {
+				t.Fatal("strm_token was overwritten")
+			}
+			if wantState == StateRestoreRollback {
+				if configs["admin_password"] != "new-hash" || configs["admin_session_generation"] != "new-session" {
+					t.Fatalf("rollback lost current admin: %+v", configs)
+				}
+				return
+			}
+			generation := configs["admin_session_generation"]
+			if configs["admin_password"] != "backup-hash" || generation == "" || generation == "new-session" {
+				t.Fatalf("failed to restore admin and rotate session: %+v", configs)
+			}
+		})
+	}
+}
+
 func TestFullRestoreReplacesAccountsButKeepsCurrentAdminByDefault(t *testing.T) {
 	env := newTestEnv(t)
-	t.Cleanup(func() {
-		if env.db != nil {
-			_ = env.db.Close()
-		}
-	})
+	defer env.close(t)
 	createAccount(t, env, "backup-account")
 	_ = env.store.Configs.Set(env.ctx, "admin_username", "backup-admin")
 	_ = env.store.Configs.Set(env.ctx, "admin_password", "backup-hash")
@@ -190,17 +255,10 @@ func TestFullRestoreReplacesAccountsButKeepsCurrentAdminByDefault(t *testing.T) 
 	if summary.AccountCount != 1 || summary.RestoreAdmin {
 		t.Fatalf("summary = %+v", summary)
 	}
-	env.close(t)
-	if _, err := ApplyPending(env.ctx, ApplyOptions{DataDir: env.dataDir, DBPath: env.dbPath}); err != nil {
-		t.Fatal(err)
+	st := env.applyAndReopen(t, StateRestoreSuccess)
+	if _, err := os.Stat(cache.SnapshotDiscardMarkerPath(env.dataDir)); err != nil {
+		t.Fatalf("完整恢复成功必须先留下缓存快照清理标记：%v", err)
 	}
-
-	db, err := store.Open(env.ctx, store.Options{Path: env.dbPath})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	st := store.New(db)
 	accounts, err := st.Accounts.List(env.ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -272,5 +330,140 @@ func TestBackupTamperIsDetected(t *testing.T) {
 	_ = file.Close()
 	if _, err := env.service.PrepareRestore(env.ctx, record.ID, RestoreRequest{Password: testPassword}); err == nil || !strings.Contains(err.Error(), "校验失败") {
 		t.Fatalf("tamper error = %v", err)
+	}
+}
+
+func seedAdminTwoFactor(t *testing.T, env *testEnv) {
+	t.Helper()
+	for i, value := range []string{"true", "encrypted-totp-secret", `["recovery-hash"]`} {
+		if err := env.store.Configs.Set(env.ctx, adminTwoFactorKeys[i], value); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func assertNoAdminTwoFactor(t *testing.T, all map[string]string) {
+	t.Helper()
+	for _, key := range adminTwoFactorKeys {
+		if _, ok := all[key]; ok {
+			t.Fatalf("不应保留 2FA 配置 %s", key)
+		}
+	}
+}
+
+func TestSettingsBackupDropsTwoFactorAndRestoreClearsIt(t *testing.T) {
+	env := newTestEnv(t)
+	defer env.close(t)
+	seedAdminTwoFactor(t, env)
+	record, err := env.service.Create(env.ctx, CreateRequest{Note: "settings", Password: testPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	extractDir := t.TempDir()
+	if _, _, err := env.service.inspectBackup(env.ctx, env.service.backupPath(record.ID), testPassword, extractDir); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := readSettingsPayload(filepath.Join(extractDir, "settings", "configs.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoAdminTwoFactor(t, payload.Configs)
+	if _, err := env.service.PrepareRestore(env.ctx, record.ID, RestoreRequest{Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	st := env.applyAndReopen(t, StateRestoreSuccess)
+	all, err := st.Configs.All(env.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoAdminTwoFactor(t, all)
+}
+
+func TestFullBackupDropsTwoFactorAndRestoreClearsIt(t *testing.T) {
+	env := newTestEnv(t)
+	defer env.close(t)
+	seedAdminTwoFactor(t, env)
+	createAccount(t, env, "backup-account")
+	record, err := env.service.Create(env.ctx, CreateRequest{Note: "full", Password: testPassword, IncludeAccounts: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	extractDir := t.TempDir()
+	if _, _, err := env.service.inspectBackup(env.ctx, env.service.backupPath(record.ID), testPassword, extractDir); err != nil {
+		t.Fatal(err)
+	}
+	backupDB, err := store.Open(env.ctx, store.Options{Path: filepath.Join(extractDir, "database", "litepan.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := store.New(backupDB).Configs.All(env.ctx)
+	if closeErr := backupDB.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoAdminTwoFactor(t, all)
+	if _, err := env.service.PrepareRestore(env.ctx, record.ID, RestoreRequest{Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	st := env.applyAndReopen(t, StateRestoreSuccess)
+	all, err = st.Configs.All(env.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoAdminTwoFactor(t, all)
+}
+
+func TestPrepareFullRestoreDropsOldTwoFactor(t *testing.T) {
+	env := newTestEnv(t)
+	defer env.close(t)
+	stageDir := t.TempDir()
+	dbPath := filepath.Join(stageDir, "database", "litepan.db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(env.ctx, store.Options{Path: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(env.ctx); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	for i, value := range []string{"true", "old-encrypted-totp", `["old-recovery-hash"]`} {
+		if err := store.New(db).Configs.Set(env.ctx, adminTwoFactorKeys[i], value); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.service.prepareFullDatabase(env.ctx, stageDir, false); err != nil {
+		t.Fatal(err)
+	}
+	check, err := store.Open(env.ctx, store.Options{Path: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer check.Close()
+	all, err := store.New(check).Configs.All(env.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoAdminTwoFactor(t, all)
+}
+
+func TestFilterSettingsConfigsDropsTwoFactor(t *testing.T) {
+	got := filterSettingsConfigs(map[string]string{
+		"cache_ttl":           "15",
+		adminTwoFactorKeys[0]: "true",
+		adminTwoFactorKeys[1]: "old-secret",
+		adminTwoFactorKeys[2]: "[]",
+	})
+	assertNoAdminTwoFactor(t, got)
+	if got["cache_ttl"] != "15" {
+		t.Fatalf("普通设置不应被过滤：%#v", got)
 	}
 }

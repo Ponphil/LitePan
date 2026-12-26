@@ -13,7 +13,7 @@ import type { MediaOrganizeTask } from "@/api/mediaOrganize";
 import type { NotificationItem } from "@/api/notifications";
 import type { Account } from "@/api/types";
 import type { StrmTask } from "@/api/strm";
-import SectionTabBar from "@/components/admin/SectionTabBar.vue";
+import AppTabBar from "@/components/base/AppTabBar.vue";
 import AppCardActionButton from "@/components/base/AppCardActionButton.vue";
 // 日志面板非默认 tab，按需加载,减小仪表盘首包。
 const SystemLogs = defineAsyncComponent(() => import("@/components/admin/SystemLogs.vue"));
@@ -417,7 +417,7 @@ onMounted(() => {
 
 <template>
   <div class="dashboard-page admin-tabbed-page">
-    <SectionTabBar :model-value="activeTab" :tabs="tabs" @update:model-value="setActiveTab" />
+    <AppTabBar :model-value="activeTab" :tabs="tabs" @update:model-value="setActiveTab" />
 
     <div v-if="activeTab === OVERVIEW_TAB && !loading" class="dashboard-overview">
       <section class="ov-board" aria-label="运行概况" :class="`ov-board--${systemStatus.tone}`">

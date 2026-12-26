@@ -14,10 +14,10 @@ const RECONNECT_MS = 10_000;
 
 let source: EventSource | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
-let pollInterval = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let mountedConsumers = 0;
 let authDenied = false;
+let unreadRequestSeq = 0;
 
 function isAdminAuthError(error: unknown) {
   return error instanceof ApiError && error.status === 401 && error.errorType === "ADMIN_AUTH_REQUIRED";
@@ -27,18 +27,16 @@ function applyCount(next: number) {
   unreadCount.value = Number.isFinite(next) && next > 0 ? Math.floor(next) : 0;
 }
 
-/** 本地已读/删除后的乐观更新；服务端推送到达时会覆盖成权威值。 */
-export function setUnreadCount(next: number) {
-  applyCount(next);
-}
-
 export async function refreshUnread() {
   if (authDenied) return;
+  const seq = ++unreadRequestSeq;
   try {
     const data = await fetchUnreadCount();
+    if (seq !== unreadRequestSeq) return;
     authDenied = false;
     applyCount(data.count ?? 0);
   } catch (error) {
+    if (seq !== unreadRequestSeq) return;
     if (isAdminAuthError(error)) {
       authDenied = true;
       stopBadgeRuntime();
@@ -46,11 +44,9 @@ export async function refreshUnread() {
   }
 }
 
-function startPolling(interval: number) {
-  if (pollTimer && pollInterval === interval) return;
-  if (pollTimer) clearInterval(pollTimer);
-  pollInterval = interval;
-  pollTimer = setInterval(() => void refreshUnread(), interval);
+function startPolling() {
+  if (pollTimer !== null) return;
+  pollTimer = setInterval(() => void refreshUnread(), OFFLINE_POLL_MS);
 }
 
 function stopPolling() {
@@ -76,7 +72,7 @@ function scheduleReconnect() {
 function connectStream() {
   if (authDenied || source) return;
   if (typeof EventSource === "undefined") {
-    startPolling(OFFLINE_POLL_MS);
+    startPolling();
     return;
   }
   const es = new EventSource(STREAM_URL);
@@ -84,6 +80,7 @@ function connectStream() {
   es.addEventListener("unread", (ev) => {
     try {
       const payload = JSON.parse((ev as MessageEvent).data || "{}") as { count?: number };
+      unreadRequestSeq += 1;
       applyCount(Number(payload.count ?? 0));
       unreadRevision.value += 1;
     } catch {
@@ -95,7 +92,7 @@ function connectStream() {
     // 自己接管重连，避免 EventSource 默认重连策略不可控。
     disconnectStream();
     if (authDenied) return;
-    startPolling(OFFLINE_POLL_MS);
+    startPolling();
     scheduleReconnect();
   };
 }

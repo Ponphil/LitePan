@@ -238,3 +238,23 @@ func TestSubscribeUnsubscribeUnderPublish(t *testing.T) {
 		t.Fatal("并发订阅/退订下发布阻塞")
 	}
 }
+
+type contextCheckingRepo struct{ *fakeRepo }
+
+func (r *contextCheckingRepo) Create(ctx context.Context, n *domain.Notification) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.fakeRepo.Create(ctx, n)
+}
+
+func TestPersistSurvivesCanceledContext(t *testing.T) {
+	repo := &contextCheckingRepo{fakeRepo: newFakeRepo()}
+	svc := NewService(Options{Repo: repo})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	svc.persist(ctx, "info", "auth", "标题", "正文", 0, 0)
+	if got := len(repo.items); got != 1 {
+		t.Fatalf("取消后的请求上下文不应丢掉异步通知，得到 %d 条", got)
+	}
+}

@@ -620,7 +620,7 @@ func (s *Storage) CleanupOldLogs(retentionDays int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	threshold := time.Now().Local().Truncate(24*time.Hour).AddDate(0, 0, -(retentionDays - 1))
+	threshold := logRetentionThreshold(time.Now().Local(), retentionDays)
 	deleted := 0
 	for _, name := range files {
 		if name == fallbackFileName {
@@ -649,6 +649,10 @@ func (s *Storage) CleanupOldLogs(retentionDays int) (int, error) {
 		deleted++
 	}
 	return deleted, nil
+}
+
+func logRetentionThreshold(now time.Time, retentionDays int) time.Time {
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -(retentionDays - 1))
 }
 
 // CleanupOutsideToday 删除今天之外的按天日志文件，保留当天日志。

@@ -12,7 +12,6 @@ import { saveAdminMenuConfig } from "@/api/adminMenu";
 import {
   buildAdminMenuOverrides,
   emptyAdminMenuOverrides,
-  normalizeAdminMenuOverrides,
   type AdminMenuAppearance,
   type AdminMenuOverrides,
   type ResolvedAdminPage,
@@ -31,25 +30,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: []; saved: [AdminMenuOverrides] }>();
 
-interface DraftPage {
-  key: string;
-  label: string;
-  hidden: boolean;
-  lockVisible: boolean;
-  icon: string;
-}
-
-const draft = ref<DraftPage[]>(
-  [...props.pages]
-    .sort((a, b) => a.order - b.order || a.defaultOrder - b.defaultOrder)
-    .map((page) => ({
-      key: page.key,
-      label: page.label,
-      hidden: page.hidden,
-      lockVisible: Boolean(page.lockVisible),
-      icon: page.icon,
-    })),
-);
+const draft = ref(props.pages.map((page) => ({ ...page })));
 const draftAppearance = ref({ ...props.appearance });
 const sizePosition = computed({
   get: () => sizes.findIndex(({ value }) => value === draftAppearance.value.size),
@@ -57,7 +38,6 @@ const sizePosition = computed({
 });
 const saving = ref(false);
 const resetting = ref(false);
-const errors = ref<Record<string, string>>({});
 
 const visibleDraft = computed(() => draft.value.filter((page) => !page.hidden));
 const previewActiveKey = computed(() =>
@@ -65,24 +45,16 @@ const previewActiveKey = computed(() =>
 );
 const visibleCount = computed(() => visibleDraft.value.length);
 const hiddenCount = computed(() => draft.value.length - visibleCount.value);
-const canSave = computed(
-  () =>
-    !saving.value &&
-    !resetting.value &&
-    draft.value.every((page) => page.label.trim().length > 0) &&
-    Object.keys(errors.value).length === 0,
-);
-
-function validate() {
+const errors = computed(() => {
   const next: Record<string, string> = {};
   for (const page of draft.value) {
     const label = page.label.trim();
     if (!label) next[page.key] = "名称不能为空";
     else if (label.length > 6) next[page.key] = "不能超过 6 个字";
   }
-  errors.value = next;
-  return Object.keys(next).length === 0;
-}
+  return next;
+});
+const canSave = computed(() => !saving.value && !resetting.value && Object.keys(errors.value).length === 0);
 
 function move(index: number, delta: number) {
   const target = index + delta;
@@ -99,25 +71,12 @@ function toggleHidden(index: number) {
   page.hidden = !page.hidden;
 }
 
-function buildConfig(): AdminMenuOverrides {
-  const pages = draft.value.map((page, index) => {
-    const source = props.pages.find((item) => item.key === page.key);
-    return {
-      ...(source as ResolvedAdminPage),
-      label: page.label.trim(),
-      hidden: page.lockVisible ? false : page.hidden,
-      order: index,
-    } as ResolvedAdminPage;
-  });
-  return buildAdminMenuOverrides(pages, draftAppearance.value);
-}
-
 async function save() {
-  if (!validate() || !canSave.value) return;
+  if (!canSave.value) return;
   saving.value = true;
   try {
-    const saved = await saveAdminMenuConfig(buildConfig());
-    emit("saved", normalizeAdminMenuOverrides(saved));
+    const saved = await saveAdminMenuConfig(buildAdminMenuOverrides(draft.value, draftAppearance.value));
+    emit("saved", saved);
   } catch (error) {
     toast.error(getApiErrorMessage(error, "保存菜单失败"));
   } finally {
@@ -137,7 +96,7 @@ async function resetDefault() {
   resetting.value = true;
   try {
     const saved = await saveAdminMenuConfig(emptyAdminMenuOverrides());
-    emit("saved", normalizeAdminMenuOverrides(saved));
+    emit("saved", saved);
   } catch (error) {
     toast.error(getApiErrorMessage(error, "恢复默认菜单失败"));
   } finally {
@@ -242,8 +201,6 @@ async function resetDefault() {
                   type="text"
                   maxlength="6"
                   :aria-invalid="Boolean(errors[page.key])"
-                  @input="validate"
-                  @blur="validate"
                 />
                 <span v-if="errors[page.key]" class="menu-row__error">{{ errors[page.key] }}</span>
               </div>
@@ -745,17 +702,6 @@ async function resetDefault() {
   flex: 1;
 }
 
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
 
 @media (max-width: 640px) {
   .appearance {

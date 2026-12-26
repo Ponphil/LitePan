@@ -321,7 +321,7 @@ async function acknowledgeStatus() {
   }
 }
 
-defineExpose({ openCreate, openImport });
+defineExpose({ openImport });
 
 onMounted(() => {
   if (!props.bootstrap) void load();
@@ -404,7 +404,8 @@ onActivated(() => {
         <FormField label="备份备注">
           <AppInput v-model="createForm.note" maxlength="200" placeholder="可选，例如：升级前" />
         </FormField>
-        <p class="backup-form__help">由于备份可能包含管理员登录信息、API 密钥、网盘账号数据等敏感信息，必须使用密码加密。</p>
+        <p class="backup-form__help">由于备份可能包含管理员用户名和密码、API 密钥、网盘账号数据等敏感信息，必须使用密码加密。</p>
+        <p class="backup-form__help">备份不保存管理员两步验证，恢复后需要重新开启。</p>
         <FormField label="备份密码" required>
           <AppInput v-model="createForm.password" type="password" autocomplete="new-password" placeholder="至少 8 位；忘记后无法恢复" />
         </FormField>
@@ -456,13 +457,13 @@ onActivated(() => {
         <label v-if="!bootstrap" class="backup-option">
           <input v-model="restoreAdmin" type="checkbox" />
           <span>
-            <strong>同时恢复备份中的管理员登录信息</strong>
-            <small>默认保留当前管理员用户名和密码；勾选后，恢复完成需使用备份中的账号重新登录。</small>
+            <strong>同时恢复备份中的管理员用户名和密码</strong>
+            <small>默认保留当前管理员用户名和密码；勾选后，恢复完成需使用备份中的账号重新登录。备份不保存两步验证，恢复后会关闭，需重新开启。</small>
           </span>
         </label>
         <div v-else class="bootstrap-admin-note">
           <SvgIcon name="circle-info" :size="18" />
-          <span>恢复时会一并带回备份中的管理员登录信息，完成后请使用原账号登录。</span>
+          <span>恢复时会一并带回备份中的管理员用户名和密码，完成后请使用原账号登录。备份不保存两步验证，恢复后会关闭，需重新开启。</span>
         </div>
       </div>
       <template #footer>

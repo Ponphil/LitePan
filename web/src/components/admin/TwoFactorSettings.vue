@@ -406,7 +406,6 @@ function downloadRecoveryCodes() {
 
 @media (max-width: 640px) {
   .two-factor { align-items: flex-start; flex-wrap: wrap; }
-  .two-factor__desc { flex: 1 1 100%; order: 3; }
   .factor-steps { flex-wrap: wrap; }
   .factor-recovery__grid { grid-template-columns: 1fr; }
 }

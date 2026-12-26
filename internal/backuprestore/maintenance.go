@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -44,7 +43,7 @@ func (s *Service) CleanupOrphanTempCandidates(_ context.Context, paths []string,
 		allowed[filepath.Clean(item.Path)] = item
 	}
 	for _, path := range paths {
-		path = filepath.Clean(strings.TrimSpace(path))
+		path = filepath.Clean(path)
 		item, ok := allowed[path]
 		if !ok {
 			continue

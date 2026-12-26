@@ -34,6 +34,9 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if h.adminAuth != nil {
+		h.adminAuth.InvalidateConfigCache()
+	}
 	if h.logs != nil {
 		if lv, ok := in[settings.KeyLogLevel]; ok {
 			h.logs.SetLevel(lv)

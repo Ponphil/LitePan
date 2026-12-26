@@ -29,7 +29,7 @@ import {
 } from "@/api/cacheRetention";
 import AppButton from "@/components/base/AppButton.vue";
 import TaskTileDialog from "@/components/admin/TaskTileDialog.vue";
-import TaskAccountLogo from "@/components/admin/TaskAccountLogo.vue";
+import TaskSourceTile from "@/components/admin/TaskSourceTile.vue";
 import AppSelect from "@/components/base/AppSelect.vue";
 import TimeWindowField from "@/components/base/TimeWindowField.vue";
 import AdminEmptyState from "@/components/admin/AdminEmptyState.vue";
@@ -42,7 +42,6 @@ import AdminRowActions from "@/components/admin/AdminRowActions.vue";
 import type { AdminRunStatusVariant } from "@/components/admin/adminRunStatus";
 import { normalizeRunStatusVariant } from "@/components/admin/adminRunStatus";
 import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
-import { useAccountPathLabel } from "@/composables/useAccountPathLabel";
 import { useAdminPageLoading } from "@/composables/useAdminLoadingBar";
 import { useConditionalPolling } from "@/composables/useConditionalPolling";
 import { findDustTarget, useDustRemoval } from "@/composables/useDustRemoval";
@@ -95,9 +94,6 @@ watch(
 );
 
 const activeAccounts = computed(() => accounts.value.filter((a) => a.is_active));
-const selectedSourceAccount = computed(
-  () => accounts.value.find((account) => account.id === form.account_id) ?? null,
-);
 
 const dialogOpen = ref(false);
 const editingId = ref<number | null>(null);
@@ -134,12 +130,6 @@ const scanDepthOptions = SCAN_DEPTH_OPTIONS.map((o) => ({
   label: o.label,
   description: o.value === 1 ? "仅扫描所选目录" : `含所选目录及其下方 ${o.value - 1} 层`,
 }));
-
-const { display: sourceDirDisplay, title: sourceDirTitle } = useAccountPathLabel({
-  accountId: computed(() => form.account_id),
-  path: computed(() => form.path),
-  accounts,
-});
 
 const { timeWindowDisplay, onTimeWheelConfirm } = useTimeWindowSchedule(form);
 
@@ -664,27 +654,7 @@ defineExpose({
       @close="dialogOpen = false"
     >
       <div class="task-tile-form">
-        <div class="task-tile task-tile--source" @click="pickerOpen = true">
-          <span class="task-tile__icon" aria-hidden="true">
-            <TaskAccountLogo v-if="selectedSourceAccount" :account="selectedSourceAccount" />
-            <svg v-else viewBox="0 0 16 16">
-              <path d="M1.8 4.2h4l1.3 1.5h7.1v6.5c0 .6-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.5-1.1-1.1V4.2Z" />
-              <path d="M1.8 4.2V3.1c0-.6.5-1.1 1.1-1.1h3.3l1.3 1.5h5.2c.6 0 1.1.5 1.1 1.1v1.1" />
-            </svg>
-          </span>
-          <span class="task-tile__main">
-            <span class="task-tile__label">数据来源</span>
-            <button
-              type="button"
-              class="task-tile__source"
-              :title="sourceDirTitle || '选择账号及目录'"
-              @click="pickerOpen = true"
-            >
-              {{ sourceDirDisplay || "选择账号及目录" }}
-            </button>
-          </span>
-          <button type="button" class="task-tile__change" @click="pickerOpen = true">更改</button>
-        </div>
+        <TaskSourceTile :account-id="form.account_id" :path="form.path" @pick="pickerOpen = true" />
 
         <div class="task-tile">
           <span class="task-tile__label">扫描层级</span>
@@ -705,7 +675,7 @@ defineExpose({
           </span>
         </label>
 
-        <div class="task-tile task-tile--clickable">
+        <div class="task-tile">
           <span class="task-tile__label">执行计划</span>
           <TimeWindowField
             :display="timeWindowDisplay"

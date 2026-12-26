@@ -22,3 +22,18 @@ func (s *Service) RemoveTasksByAccount(ctx context.Context, accountID int64) (in
 	}
 	return removed, nil
 }
+
+// CleanupDeletedAccountTasks 清理已随账号删除任务的调度和运行态快照。
+func (s *Service) CleanupDeletedAccountTasks(taskIDs []int64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range taskIDs {
+		s.forceStopLocked(id)
+		delete(s.nextRun, id)
+		delete(s.pendingRun, id)
+		delete(s.liveStats, id)
+	}
+}

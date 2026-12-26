@@ -35,8 +35,7 @@ var dashboardOverviewPaths = map[string]struct{}{
 	"/api/logs/stats":                       {},
 }
 
-// logSlowDashboardRequests 记录后台概况相关接口里偏慢的请求，仅写入 Debug 级别：
-// 这些接口慢一点通常不影响使用，属于排查信息，不该出现在用户日常看的日志里。
+// logSlowDashboardRequests 以 Debug 级别记录后台概况慢请求，避免混入常规日志。
 func (h *Handler) logSlowDashboardRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || !isDashboardOverviewPath(r.URL.Path) {
@@ -55,9 +54,6 @@ func (h *Handler) logSlowDashboardRequests(next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
-		// 降为 Debug：这是给排查用的诊断信息，不是用户该关心的状态。
-		// 接口慢一点但页面照常加载时，报在常规日志里只会让人焦虑；
-		// 把日志级别调到 Debug 就能看到是哪个接口、慢了多少。
 		requestLogger(r.Context()).Debug(
 			slowRequestLogMessage(r.URL.Path, elapsed),
 			"method", r.Method,

@@ -22,7 +22,6 @@ import {
 } from "@/api/notifications";
 import {
   refreshUnread,
-  setUnreadCount,
   startNotificationBadge,
   stopNotificationBadge,
   useNotificationBadge,
@@ -136,8 +135,8 @@ async function toggleOpen() {
 async function handleMarkAll() {
   try {
     await markAllNotificationsRead();
-    setUnreadCount(0);
     items.value = items.value.map((it) => ({ ...it, is_read: true }));
+    await refreshUnread();
   } catch {}
 }
 
@@ -157,7 +156,7 @@ async function handleClearAll() {
   try {
     await deleteAllNotifications();
     items.value = [];
-    setUnreadCount(0);
+    await refreshUnread();
     if (detailOpen.value) closeDetail();
   } catch {}
 }
@@ -175,17 +174,13 @@ async function openDetail(item: NotificationItem) {
     try {
       await markNotificationRead(item.id);
       item.is_read = true;
-      setUnreadCount(unreadCount.value - 1);
+      await refreshUnread();
     } catch {}
   }
 }
 
 function removeItem(id: number) {
-  const wasUnread = items.value.find((it) => it.id === id && !it.is_read);
   items.value = items.value.filter((it) => it.id !== id);
-  if (wasUnread) {
-    setUnreadCount(unreadCount.value - 1);
-  }
   if (detailItem.value?.id === id) {
     closeDetail();
   }
@@ -207,6 +202,7 @@ async function handleDeleteItem(item: NotificationItem, e?: Event) {
   try {
     await deleteNotification(item.id);
     removeItem(item.id);
+    await refreshUnread();
   } catch {}
 }
 
@@ -227,6 +223,7 @@ async function handleDetailDelete() {
   try {
     await deleteNotification(detailItem.value.id);
     removeItem(detailItem.value.id);
+    await refreshUnread();
   } catch {
     detailBusy.value = false;
   }

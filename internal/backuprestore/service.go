@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"litepan/internal/adminauth"
 	"litepan/internal/domain"
 	"litepan/internal/store"
 )
@@ -28,13 +29,23 @@ const (
 	maxPasswordBytes       = 256
 )
 
+// adminTwoFactorKeys 不写入备份；任何恢复都清除目标环境中的 2FA，由用户重新开启。
+var adminTwoFactorKeys = []string{
+	adminauth.KeyAdminTwoFactorEnabled,
+	adminauth.KeyAdminTwoFactorSecret,
+	adminauth.KeyAdminTwoFactorRecoveryCodes,
+}
+
 var neverRestoreConfigKeys = map[string]struct{}{
-	"admin_temp_password_hash":          {},
-	"admin_temp_password_expires_at":    {},
-	"admin_temp_password_last_reset_at": {},
-	"admin_session_generation":          {},
-	"log_error_ack_at":                  {},
-	"strm_token":                        {},
+	"admin_temp_password_hash":               {},
+	"admin_temp_password_expires_at":         {},
+	"admin_temp_password_last_reset_at":      {},
+	"admin_session_generation":               {},
+	"log_error_ack_at":                       {},
+	"strm_token":                             {},
+	adminauth.KeyAdminTwoFactorEnabled:       {},
+	adminauth.KeyAdminTwoFactorSecret:        {},
+	adminauth.KeyAdminTwoFactorRecoveryCodes: {},
 }
 
 var adminCredentialKeys = []string{"admin_username", "admin_password"}
@@ -211,6 +222,9 @@ func (s *Service) buildFullSources(ctx context.Context, workDir string, payload 
 	if err := rawDB.SanitizePortableBackup(ctx); err != nil {
 		return nil, payload, domain.Wrap(domain.CodeInternal, err)
 	}
+	if err := rawDB.ReplaceConfigs(ctx, adminTwoFactorKeys, nil); err != nil {
+		return nil, payload, domain.Wrap(domain.CodeInternal, err)
+	}
 	counts, err := rawDB.BackupCounts(ctx)
 	if err != nil {
 		return nil, payload, domain.Wrap(domain.CodeInternal, err)
@@ -380,8 +394,10 @@ func (s *Service) PrepareRestore(ctx context.Context, id string, req RestoreRequ
 	if err != nil {
 		return Summary{}, err
 	}
-	if err := s.prepareStagedDatabase(ctx, manifest.Scope, stageDir, req.RestoreAdmin); err != nil {
-		return Summary{}, err
+	if manifest.Scope == ScopeFull {
+		if err := s.prepareFullDatabase(ctx, stageDir, req.RestoreAdmin); err != nil {
+			return Summary{}, err
+		}
 	}
 	plan := pendingPlan{
 		Version:       1,
@@ -411,16 +427,8 @@ func (s *Service) PrepareRestore(ctx context.Context, id string, req RestoreRequ
 	}, nil
 }
 
-func (s *Service) prepareStagedDatabase(ctx context.Context, scope, stageDir string, restoreAdmin bool) error {
+func (s *Service) prepareFullDatabase(ctx context.Context, stageDir string, restoreAdmin bool) error {
 	dbPath := filepath.Join(stageDir, "database", "litepan.db")
-	if scope == ScopeSettings {
-		if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
-			return domain.Wrap(domain.CodeInternal, err)
-		}
-		if err := s.db.SnapshotTo(ctx, dbPath); err != nil {
-			return domain.Wrap(domain.CodeInternal, err)
-		}
-	}
 	staged, err := store.Open(ctx, store.Options{Path: dbPath})
 	if err != nil {
 		return domain.Errorf(domain.CodeValidation, "备份数据库无法打开：%v", err)
@@ -429,50 +437,33 @@ func (s *Service) prepareStagedDatabase(ctx context.Context, scope, stageDir str
 	if err := staged.Migrate(ctx); err != nil {
 		return domain.Errorf(domain.CodeValidation, "备份数据库迁移失败：%v", err)
 	}
-	if scope == ScopeSettings {
-		payload, err := readSettingsPayload(filepath.Join(stageDir, "settings", "configs.json"))
-		if err != nil {
-			return err
-		}
-		values := filterSettingsConfigs(payload.Configs)
-		if !restoreAdmin {
-			for _, key := range adminCredentialKeys {
-				delete(values, key)
-			}
-		} else {
-			values["admin_session_generation"] = randomHex(16)
-		}
-		if err := staged.ReplaceConfigs(ctx, nil, values); err != nil {
-			return domain.Wrap(domain.CodeInternal, err)
-		}
+	remove := []string{
+		"admin_temp_password_hash",
+		"admin_temp_password_expires_at",
+		"admin_temp_password_last_reset_at",
+		"admin_session_generation",
+	}
+	remove = append(remove, adminTwoFactorKeys...)
+	values := map[string]string{}
+	if restoreAdmin {
+		values["admin_session_generation"] = randomHex(16)
 	} else {
-		remove := []string{
-			"admin_temp_password_hash",
-			"admin_temp_password_expires_at",
-			"admin_temp_password_last_reset_at",
-			"admin_session_generation",
-		}
-		values := map[string]string{}
-		if restoreAdmin {
-			values["admin_session_generation"] = randomHex(16)
-		} else {
-			current, err := s.configs.All(ctx)
-			if err != nil {
-				return domain.Wrap(domain.CodeInternal, err)
-			}
-			remove = append(remove, adminCredentialKeys...)
-			for _, key := range adminCredentialKeys {
-				if value, exists := current[key]; exists {
-					values[key] = value
-				}
-			}
-			if generation, exists := current["admin_session_generation"]; exists {
-				values["admin_session_generation"] = generation
-			}
-		}
-		if err := staged.ReplaceConfigs(ctx, remove, values); err != nil {
+		current, err := s.configs.All(ctx)
+		if err != nil {
 			return domain.Wrap(domain.CodeInternal, err)
 		}
+		remove = append(remove, adminCredentialKeys...)
+		for _, key := range adminCredentialKeys {
+			if value, exists := current[key]; exists {
+				values[key] = value
+			}
+		}
+		if generation, exists := current["admin_session_generation"]; exists {
+			values["admin_session_generation"] = generation
+		}
+	}
+	if err := staged.ReplaceConfigs(ctx, remove, values); err != nil {
+		return domain.Wrap(domain.CodeInternal, err)
 	}
 	if err := staged.IntegrityCheck(ctx); err != nil {
 		return domain.Errorf(domain.CodeValidation, "备份数据库完整性校验失败：%v", err)

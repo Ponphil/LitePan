@@ -1,10 +1,6 @@
 package cacheretention
 
-import (
-	"time"
-
-	"litepan/internal/domain"
-)
+import "time"
 
 func (s *Service) queuePendingRun(id int64) {
 	s.mu.Lock()
@@ -34,8 +30,4 @@ func (s *Service) pendingIDs() []int64 {
 		out = append(out, id)
 	}
 	return out
-}
-
-func (s *Service) startTaskImmediate(task *domain.CacheRetentionTask) bool {
-	return s.runTaskAsync(task)
 }

@@ -43,15 +43,7 @@ func TestSnapshotBusyAccountsMergesStrmAndOrganize(t *testing.T) {
 }
 
 func TestScheduleOnceCrossBusyCheckNoDeadlock(t *testing.T) {
-	svc := &Service{
-		running:         make(map[int64]bool),
-		runningAccounts: make(map[int64]struct{}),
-		runningTaskAcct: make(map[int64]int64),
-		taskCancels:     make(map[int64]context.CancelFunc),
-		nextRun:         make(map[int64]time.Time),
-		pendingRun:      make(map[int64]struct{}),
-		liveStats:       make(map[int64]scanStats),
-	}
+	svc := NewService(Options{})
 	svc.strmBusy = reciprocalBusy{other: svc}
 
 	done := make(chan struct{})
@@ -142,18 +134,10 @@ func TestNotifyLargeScopeThresholdAndMessage(t *testing.T) {
 
 func TestPickScheduledTaskLockedAllowsOtherAccountWhileOneAccountRunning(t *testing.T) {
 	now := time.Now()
-	svc := &Service{
-		running:         make(map[int64]bool),
-		runningAccounts: map[int64]struct{}{1: {}},
-		runningTaskAcct: make(map[int64]int64),
-		taskCancels:     make(map[int64]context.CancelFunc),
-		nextRun: map[int64]time.Time{
-			1: now.Add(-time.Minute),
-			2: now.Add(-time.Minute),
-		},
-		pendingRun: make(map[int64]struct{}),
-		liveStats:  make(map[int64]scanStats),
-	}
+	svc := NewService(Options{})
+	svc.runningAccounts[1] = struct{}{}
+	svc.nextRun[1] = now.Add(-time.Minute)
+	svc.nextRun[2] = now.Add(-time.Minute)
 
 	tasks := []*domain.CacheRetentionTask{
 		{ID: 1, AccountID: 1, Status: domain.RetentionStatusRunning},
@@ -167,18 +151,9 @@ func TestPickScheduledTaskLockedAllowsOtherAccountWhileOneAccountRunning(t *test
 
 func TestPickScheduledTaskLockedAllowsDueSiblingTask(t *testing.T) {
 	now := time.Now()
-	svc := &Service{
-		running:         make(map[int64]bool),
-		runningAccounts: make(map[int64]struct{}),
-		runningTaskAcct: make(map[int64]int64),
-		taskCancels:     make(map[int64]context.CancelFunc),
-		nextRun: map[int64]time.Time{
-			1: now.Add(time.Hour),
-			2: now.Add(-time.Minute),
-		},
-		pendingRun: make(map[int64]struct{}),
-		liveStats:  make(map[int64]scanStats),
-	}
+	svc := NewService(Options{})
+	svc.nextRun[1] = now.Add(time.Hour)
+	svc.nextRun[2] = now.Add(-time.Minute)
 
 	tasks := []*domain.CacheRetentionTask{
 		{ID: 1, AccountID: 9, Status: domain.RetentionStatusRunning},
@@ -192,15 +167,9 @@ func TestPickScheduledTaskLockedAllowsDueSiblingTask(t *testing.T) {
 
 func TestPickScheduledTaskLockedSerializesSameAccount(t *testing.T) {
 	now := time.Now()
-	svc := &Service{
-		running:         make(map[int64]bool),
-		runningAccounts: map[int64]struct{}{9: {}},
-		runningTaskAcct: make(map[int64]int64),
-		taskCancels:     make(map[int64]context.CancelFunc),
-		nextRun:         map[int64]time.Time{2: now.Add(-time.Minute)},
-		pendingRun:      make(map[int64]struct{}),
-		liveStats:       make(map[int64]scanStats),
-	}
+	svc := NewService(Options{})
+	svc.runningAccounts[9] = struct{}{}
+	svc.nextRun[2] = now.Add(-time.Minute)
 
 	got := svc.pickScheduledTaskLocked(context.Background(), []*domain.CacheRetentionTask{{
 		ID: 2, AccountID: 9, Status: domain.RetentionStatusRunning,

@@ -10,7 +10,6 @@ import {
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import AdminShell from "@/components/admin/AdminShell.vue";
 import WarningBanner from "@/components/admin/WarningBanner.vue";
-import AdminEmptyState from "@/components/admin/AdminEmptyState.vue";
 import AdminAnnouncementModal from "@/components/admin/AdminAnnouncementModal.vue";
 import { useAnnouncement } from "@/composables/useAnnouncement";
 import AdminMenuEditor from "@/components/admin/AdminMenuEditor.vue";
@@ -18,7 +17,6 @@ import { fetchAdminMenuConfig } from "@/api/adminMenu";
 import {
   ADMIN_PAGE_KEYS,
   emptyAdminMenuOverrides,
-  getAdminPage,
   normalizeAdminMenuOverrides,
   resolveAdminMenuAppearance,
   resolveAdminPages,
@@ -86,17 +84,15 @@ const nav = computed(() =>
     .map((item) => ({ key: item.key, label: item.label, icon: item.icon })),
 );
 const firstVisiblePageKey = computed(
-  () => menuPages.value.find((item) => !item.hidden)?.key ?? "dashboard",
+  () => nav.value[0]?.key ?? "dashboard",
 );
-const homePageKey = computed(() => firstVisiblePageKey.value);
 function navigateCrumb(to?: { page: string; tab?: string }) {
   if (!to) return;
   void router.push({ query: to });
 }
 
 function normalize(value: unknown): string {
-  const raw = String(value ?? "").trim();
-  const v = raw;
+  const v = String(value ?? "").trim();
   if (mustChangePassword.value && v !== "settings") return "settings";
   return navKeys.includes(v) ? v : "dashboard";
 }
@@ -108,20 +104,20 @@ const currentPageMeta = computed(() =>
   menuPages.value.find((item) => item.key === page.value),
 );
 
+const pageTitle = computed(() => currentPageMeta.value?.label ?? "后台");
+
 const crumbs = computed(() => {
   const pageMeta = currentPageMeta.value;
-  const pageLabel = pageMeta?.label ?? getAdminPage(page.value)?.label ?? page.value;
-  const tabCfg = getAdminPage(page.value);
   const queryTab = String(route.query.tab ?? "");
-  const tabLabel = tabCfg?.tabs.find((tab) => tab.key === queryTab)?.label;
+  const tabLabel = pageMeta?.tabs.find((tab) => tab.key === queryTab)?.label;
   const items: { label: string; to?: { page: string; tab?: string } }[] = [
-    { label: "后台", to: { page: homePageKey.value } },
+    { label: "后台", to: { page: firstVisiblePageKey.value } },
   ];
-  if (tabCfg && tabLabel) {
-    items.push({ label: pageLabel, to: { page: page.value, tab: tabCfg.defaultTab } });
+  if (pageMeta && tabLabel) {
+    items.push({ label: pageTitle.value, to: { page: page.value, tab: pageMeta.defaultTab } });
     items.push({ label: tabLabel });
   } else {
-    items.push({ label: pageLabel });
+    items.push({ label: pageTitle.value });
   }
   return items;
 });
@@ -135,10 +131,6 @@ const cachedPageComponents: Record<string, Component> = {
 };
 const cachedPageComponent = computed(() => cachedPageComponents[page.value] ?? null);
 
-const pageTitle = computed(
-  () => currentPageMeta.value?.label ?? getAdminPage(page.value)?.label ?? "后台",
-);
-
 function pageIsVisible(key: string): boolean {
   return menuPages.value.some((item) => item.key === key && !item.hidden);
 }
@@ -146,7 +138,6 @@ function pageIsVisible(key: string): boolean {
 async function redirectToFirstVisiblePage() {
   const target = firstVisiblePageKey.value;
   if (!target || target === page.value) return;
-  page.value = target;
   await router.replace({ query: buildPageQuery(target) });
 }
 
@@ -349,11 +340,6 @@ onMounted(async () => {
       @close="announcement.dismiss()"
     />
 
-    <AdminEmptyState
-      v-if="!cachedPageComponent && !['settings', 'cross-transfer', 'share'].includes(page)"
-      icon="screwdriver-wrench"
-      :title="`「${pageTitle}」功能开发中`"
-    />
     <KeepAlive>
       <SystemSettings
         v-if="page === 'settings'"

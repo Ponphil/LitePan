@@ -1,7 +1,10 @@
 package logx
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -267,5 +270,103 @@ func TestFallbackLogIsListedAndCleanedByAge(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("过期的兜底日志应被删除, err=%v", err)
+	}
+}
+
+func TestRecordToEntryConvertsErrorDetailToString(t *testing.T) {
+	record := slog.NewRecord(time.Now(), slog.LevelError, "操作失败", 0)
+	record.AddAttrs(slog.Any("err", errors.New("连接源盘超时")))
+	entry := recordToEntry(record, nil, nil)
+	got, ok := entry.Details["err"].(string)
+	if !ok || got != "连接源盘超时" {
+		t.Fatalf("日志错误详情应为可读文本：%#v", entry.Details["err"])
+	}
+}
+
+func TestRecordToEntryRedactsSensitiveQuery(t *testing.T) {
+	raw := `Get "https://open-api-drive.quark.cn/file?access_token=secret-access&refresh_token=secret-refresh&app_ver=1": context canceled`
+	record := slog.NewRecord(time.Now(), slog.LevelError, "操作失败", 0)
+	record.AddAttrs(slog.Any("err", errors.New(raw)), slog.String("url", raw))
+	entry := recordToEntry(record, nil, nil)
+	got, _ := entry.Details["err"].(string)
+	for _, secret := range []string{"secret-access", "secret-refresh"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("日志错误详情泄露了敏感参数：%s", got)
+		}
+	}
+	if !strings.Contains(got, "access_token=***") || !strings.Contains(got, "app_ver=1") {
+		t.Fatalf("日志应只遮蔽敏感参数并保留其它查询参数：%s", got)
+	}
+	if field, _ := entry.Details["url"].(string); strings.Contains(field, "secret-access") {
+		t.Fatalf("普通字符串字段也不能写入敏感参数：%s", field)
+	}
+}
+
+func TestStdoutAlsoRedactsSensitiveQuery(t *testing.T) {
+	var out bytes.Buffer
+	m, err := New(Options{DisableFile: true, Stdout: &out, Level: "info"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Root().Warn(
+		"请求失败?access_token=message-secret",
+		"err", errors.New(`Get "https://example.test/file?refresh_token=error-secret"`),
+		"url", "https://example.test/file?token=url-secret",
+		slog.Group("request", "url", "https://example.test/file?signature=group-secret"),
+	)
+	got := out.String()
+	for _, secret := range []string{"message-secret", "error-secret", "url-secret", "group-secret"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("stdout 日志泄露了敏感参数 %q：%s", secret, got)
+		}
+	}
+	if !strings.Contains(got, "access_token=***") || !strings.Contains(got, "refresh_token=***") {
+		t.Fatalf("stdout 日志没有保留脱敏后的字段：%s", got)
+	}
+}
+
+func TestRedactNestedQueryAndAPIKeys(t *testing.T) {
+	const raw = "https://example.test/info?page=3&api_key=test-secret&lang=zh"
+	nested := map[string]string{"url": "https://example.test/?access_token=test-secret", "ApiKey": "test-secret"}
+	r := slog.NewRecord(time.Now(), slog.LevelWarn, "模拟", 0)
+	r.Add("query", "api_key=test-secret&language=zh", "only", "Token=test-secret", "safe", "other_api_key=keep")
+	r.AddAttrs(slog.Any("err", errors.New(raw)), slog.Any("meta", map[string]any{"items": []map[string]string{nested}}), slog.Group("group", "url", raw, "apiKey", "test-secret"))
+	var out bytes.Buffer
+	if err := newStdoutHandler(&out, new(slog.LevelVar)).Handle(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(recordToEntry(r, nil, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{out.String(), string(data)} {
+		if strings.Contains(text, "test-secret") || !strings.Contains(text, "language=zh") || !strings.Contains(text, "other_api_key=keep") || !strings.Contains(text, "api_key=***") || !strings.Contains(text, "access_token=***") || !strings.Contains(text, "lang=zh") {
+			t.Fatalf("日志脱敏异常 %s", text)
+		}
+	}
+	if nested["ApiKey"] != "test-secret" || !strings.Contains(nested["url"], "test-secret") {
+		t.Fatal("日志脱敏修改了原数据")
+	}
+}
+
+func TestRecordToEntryKeepsStructuredAnyDetail(t *testing.T) {
+	meta := map[string]any{"season": 1}
+	record := slog.NewRecord(time.Now(), slog.LevelInfo, "操作完成", 0)
+	record.AddAttrs(slog.Any("meta", meta))
+	entry := recordToEntry(record, nil, nil)
+	got, ok := entry.Details["meta"].(map[string]any)
+	if !ok || got["season"] != 1 {
+		t.Fatalf("非 error 的结构化字段不应被改写：%#v", entry.Details["meta"])
+	}
+}
+
+func TestLogRetentionThresholdUsesLocalCalendarDay(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2026, 12, 22, 9, 30, 0, 0, loc)
+	if got, want := logRetentionThreshold(now, 1), time.Date(2026, 12, 22, 0, 0, 0, 0, loc); !got.Equal(want) {
+		t.Fatalf("保留 1 天的截止点 = %v，期望本地零点 %v", got, want)
+	}
+	if got, want := logRetentionThreshold(now, 3), time.Date(2026, 12, 20, 0, 0, 0, 0, loc); !got.Equal(want) {
+		t.Fatalf("保留 3 天的截止点 = %v，期望本地零点 %v", got, want)
 	}
 }
