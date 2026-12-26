@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>直播源管理</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <main id="view" class="view">
+      <header class="page-head">
+        <div class="page-copy">
+          <div class="eyebrow">LIVE SOURCES</div>
+          <h1>直播源管理</h1>
+          <p>管理自己的 M3U / 频道列表 JSON 订阅，也可手动添加频道。</p>
+        </div>
+      </header>
+      <div id="account" class="virtual-warning" hidden></div>
+      <nav class="tabs" aria-label="直播源分类">
+        <button id="tab-subscriptions" class="is-on" type="button">我的订阅<span id="subscription-count" class="n">0</span></button>
+        <button id="tab-manual" type="button">手动频道<span id="manual-count" class="n">0</span></button>
+      </nav>
+      <div id="panel-subscriptions">
+        <section class="panel">
+          <div class="panel-head">
+            <h2>我的订阅</h2>
+            <span id="subscription-summary" class="count"></span>
+            <span class="spacer"></span>
+            <button id="focus-subscription" class="btn" type="button">＋ 添加订阅</button>
+          </div>
+          <div id="sources"><p class="empty">正在读取…</p></div>
+        </section>
+        <section class="form">
+          <div class="form-title"><h2>添加订阅</h2><span>支持 M3U 地址或频道列表 JSON</span></div>
+          <div class="form-row">
+            <label class="field" for="name">订阅名称
+              <input id="name" placeholder="例如：家庭频道" maxlength="100" autocomplete="off">
+            </label>
+            <label class="field" for="url">M3U / 频道列表 JSON 地址
+              <input type="url" id="url" placeholder="https://…" autocomplete="off" spellcheck="false">
+            </label>
+            <div class="actions">
+              <button id="preview" class="btn primary" type="button">预览频道</button>
+              <button id="save" class="btn" type="button" hidden>保存订阅</button>
+            </div>
+            <p id="status" class="status" role="status" aria-live="polite"></p>
+          </div>
+        </section>
+      </div>
+      <div id="panel-manual" hidden>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>手动频道</h2>
+            <span id="manual-summary" class="count"></span>
+          </div>
+          <div id="manual"><p class="empty">正在读取…</p></div>
+        </section>
+        <section class="form">
+          <div class="form-title"><h2>添加频道</h2><span>固定放在「手动频道」目录下</span></div>
+          <div class="form-row">
+            <label class="field" for="channel-name">频道名称
+              <input id="channel-name" placeholder="例如：CCTV-1" maxlength="195" autocomplete="off">
+            </label>
+            <label class="field" for="channel-group">分组（可留空）
+              <input id="channel-group" placeholder="例如：央视" maxlength="200" autocomplete="off">
+            </label>
+            <label class="field" for="channel-url">播放地址
+              <input type="url" id="channel-url" placeholder="https://…/channel.m3u8" autocomplete="off" spellcheck="false">
+            </label>
+            <div class="actions">
+              <button id="add-channel" class="btn primary" type="button">添加频道</button>
+            </div>
+            <p id="channel-status" class="status" role="status" aria-live="polite"></p>
+          </div>
+        </section>
+      </div>
+    </main>
+    <p class="footnote">直播源由外部提供，实际可播取决于源站；只添加可信订阅。</p>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">虚拟媒体源</title>
+  <desc id="desc">M3U8 播放标识</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#18b6a6"/>
+      <stop offset=".58" stop-color="#0e8b81"/>
+      <stop offset="1" stop-color="#0a615b"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".15" cy="0" r="1">
+      <stop stop-color="#fff" stop-opacity=".26"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <rect width="512" height="512" fill="url(#glow)"/>
+  <path d="M0 512L512 282v230z" fill="#063d3a" opacity=".2"/>
+  <circle cx="416" cy="82" r="46" fill="#ffd166"/>
+  <path d="M402 59l38 23-38 23z" fill="#093f3b"/>
+  <text x="256" y="341" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="168" font-weight="800" letter-spacing="-8" fill="#fff">M3U8</text>
+  <rect x="150" y="372" width="212" height="10" rx="5" fill="#ffd166"/>
+</svg>

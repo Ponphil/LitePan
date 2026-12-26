@@ -1,0 +1,861 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>在线片库</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <main id="view"><p class="empty-box">正在加载…</p></main>
+    <p class="footnote">加入片库后，可在「虚拟媒体源 → 在线片库」查看；首次使用请先添加「虚拟媒体源」账号。</p>
+  </div>
+  <script>
+    (() => {
+      // 宿主通过 ?theme= 传当前主题；同源时跟随宿主 data-theme 变化，无需重开弹窗。
+      const queryTheme = new URLSearchParams(location.search).get('theme');
+      if (queryTheme === 'dark' || queryTheme === 'light') document.documentElement.dataset.theme = queryTheme;
+      else document.documentElement.dataset.theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+      try {
+        if (window.parent !== window) {
+          const parentRoot = window.parent.document.documentElement;
+          const syncTheme = () => {
+            const theme = parentRoot.dataset.theme;
+            if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
+          };
+          syncTheme();
+          new MutationObserver(syncTheme).observe(parentRoot, { attributes: true, attributeFilter: ['data-theme'] });
+        }
+      } catch (error) { /* cross-origin embed: fall back to query/system theme */ }
+      const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+      const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
+      const viewEl = document.getElementById('view');
+      const pending = new Map();
+      let seq = 0;
+      let state = { sources: [], library: [] };
+      let tab = 'search';
+      let libraryFilter = '全部';
+      let settingsOpen = false;
+      let settingsPanel = 'list';
+      let moveItemId = null;
+      let movePath = '';
+      let virtualAccountState = 'unknown';
+      let contextLoadSeq = 0;
+      let busyDepth = 0;
+      let search = { keyword: '', results: [], groups: [], failures: [], searched: 0, truncated: false, done: false, loading: false };
+      let checks = {};
+      let targetDir = '';
+      try { targetDir = localStorage.getItem('litepan.vodSources.targetDir') || ''; } catch (e) { /* iframe may disable storage */ }
+      const expandedGroups = new Set();
+      const showInvalidGroups = new Set();
+      const CHECK_CONCURRENCY = 4;
+      const CHECK_OK_TTL = 30 * 60 * 1000;
+      const CHECK_FAIL_TTL = 60 * 1000;
+      const checkQueue = [];
+      let checkActive = 0;
+
+      const host = window.parent;
+      if (host === window) document.querySelector('.footnote').textContent = '请从 LitePan 管理后台的插件入口打开此页面。';
+
+      window.addEventListener('message', (event) => {
+        if (event.source !== host) return;
+        const message = event.data;
+        if (!message || message.type !== 'litepan:reply' || typeof message.id !== 'number') return;
+        const waiter = pending.get(message.id);
+        if (!waiter) return;
+        pending.delete(message.id);
+        if (message.ok) waiter.resolve(message.data);
+        else waiter.reject(new Error(typeof message.error === 'string' ? message.error : '请求失败'));
+      });
+
+      function request(message) {
+        if (host === window) return Promise.reject(new Error('请从 LitePan 插件界面中运行'));
+        const id = ++seq;
+        return new Promise((resolve, reject) => {
+          pending.set(id, { resolve, reject });
+          host.postMessage(Object.assign({}, message, { id }), '*');
+        });
+      }
+      function tool(name, input) { return request({ type: 'litepan:tool', tool: name, input: input || {} }); }
+      function post(type, payload) { if (host !== window) host.postMessage(Object.assign({ type }, payload || {}), '*'); }
+      function toast(kind, message) { post('litepan:toast', { kind, message }); }
+      function hostConfirm(options) { return request({ type: 'litepan:confirm', options }); }
+      function setBusy(delta) {
+        busyDepth = Math.max(0, busyDepth + delta);
+        post('litepan:busy', { busy: busyDepth > 0 });
+      }
+      function docHeight() {
+        // scrollHeight 是整数，会舍掉小数；398.3px 的内容只报 398 时 iframe 根会多出 0.3px 的滚动条。
+        return Math.max(120, Math.ceil(document.querySelector('.app').getBoundingClientRect().height));
+      }
+      function syncHeight() { post('litepan:resize', { height: docHeight() }); }
+      function scheduleHeight() { requestAnimationFrame(syncHeight); }
+
+      function normalizeState(data) {
+        if (!data || typeof data !== 'object') return state;
+        return {
+          sources: Array.isArray(data.sources) ? data.sources : [],
+          library: Array.isArray(data.library) ? data.library : [],
+        };
+      }
+      function takeState(result) {
+        if (result && result.ok && result.data) state = normalizeState(result.data);
+      }
+      function hasLibraryItem(hit) {
+        return state.library.some((item) => item.kind === 'vod' && item.source_id === hit.source_id && item.vod_id === hit.vod_id);
+      }
+      function resultSummary(result, fallback) {
+        return result && result.summary ? result.summary : fallback;
+      }
+      function vodCheckKey(sourceID, vodID) { return 'vod:' + sourceID + '|' + vodID; }
+      function hitCheckKey(hit) { return vodCheckKey(hit.source_id, hit.vod_id); }
+      function libraryPath(item) {
+        if (!item || !item.dir) return '根目录';
+        return '根目录 / ' + String(item.dir).split('/').join(' / ');
+      }
+      function libraryDirectories() {
+        const dirs = new Set();
+        for (const item of state.library) {
+          const raw = String(item.dir || '').trim();
+          if (!raw) continue;
+          const parts = raw.split('/').filter(Boolean);
+          for (let i = 1; i <= parts.length; i++) dirs.add(parts.slice(0, i).join('/'));
+        }
+        return [...dirs].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+      }
+      function directoryOptionsHTML() {
+        const dirs = libraryDirectories();
+        if (!dirs.length) return '';
+        return '<datalist id="library-dir-options">' + dirs.map((dir) => `<option value="${esc(dir)}"></option>`).join('') + '</datalist>';
+      }
+      function destinationHTML() {
+        return `<div class="destination">
+          <span class="dest-label">加入位置</span>
+          <input id="join-dir" class="dest-input" value="${esc(targetDir)}" list="library-dir-options" placeholder="根目录（可输入目录）" aria-label="加入片库的目录" autocomplete="off">
+          <span class="dest-hint">如 电影 / 电视剧</span>
+        </div>${directoryOptionsHTML()}`;
+      }
+      function posterHue(name) {
+        let hue = 0;
+        for (const ch of name) hue = (hue * 31 + ch.codePointAt(0)) % 360;
+        return hue;
+      }
+      function posterHTML(group) {
+        const pic = typeof group.pic === 'string' && /^(https?:)?\/\//i.test(group.pic) ? group.pic : '';
+        if (pic) return `<span class="poster" style="--hue:${posterHue(group.name)}" aria-hidden="true"><img src="${esc(pic)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>`;
+        return `<span class="poster" style="--hue:${posterHue(group.name)}" aria-hidden="true"><span class="poster-initial">${esc(Array.from(group.name)[0] || '片')}</span></span>`;
+      }
+
+      function checkLine(key) {
+        const c = checks[key];
+        if (!c) return '';
+        return `<div class="check-note ${c.state}">${esc(c.text)}</div>`;
+      }
+
+      function checkStatusHTML(key, allowRetry) {
+        const c = checks[key];
+        if (!c) return '<span class="check-state">未检测</span>';
+        if (c.state === 'busy') {
+          return '<span class="check-state is-busy"><span class="spinner" aria-hidden="true"></span>检测中…</span>';
+        }
+        const text = String(c.text || (c.state === 'ok' ? '可播放' : '不可用'));
+        if (c.state === 'ok') {
+          const m = text.match(/^可播放（(.+)）$/);
+          if (m) {
+            return `<span class="check-state is-ok" title="${esc(text)}"><span class="state-dot" aria-hidden="true"></span>可播放<span class="check-detail">${esc(m[1].replace(/，/g, ' · '))}</span></span>`;
+          }
+          return `<span class="check-state is-ok" title="${esc(text)}"><span class="state-dot" aria-hidden="true"></span>${esc(text)}</span>`;
+        }
+        let html = `<span class="check-state is-bad" title="${esc(text)}"><span class="state-dot" aria-hidden="true"></span><span class="check-text">${esc(text)}</span></span>`;
+        if (allowRetry && c.source_id && c.vod_id) {
+          html += ` <button type="button" class="link-btn" data-action="recheck-vod" data-source="${esc(c.source_id)}" data-vod="${esc(c.vod_id)}">重试</button>`;
+        }
+        return html;
+      }
+
+      function checkFresh(c) {
+        if (!c) return false;
+        if (c.state === 'busy') return true;
+        const ttl = c.state === 'ok' ? CHECK_OK_TTL : CHECK_FAIL_TTL;
+        return Date.now() - (c.at || 0) < ttl;
+      }
+
+      function groupProgressText(group) {
+        let ok = 0, bad = 0, busy = 0, none = 0;
+        for (const hit of group.items) {
+          const c = checks[hitCheckKey(hit)];
+          if (!c) none++;
+          else if (c.state === 'ok') ok++;
+          else if (c.state === 'bad') bad++;
+          else busy++;
+        }
+        const total = group.items.length;
+        if (none === total) return '';
+        if (busy || none) return `检测中 ${ok + bad}/${total}`;
+        if (ok) return `可播放 ${ok}${bad ? ` · ${bad} 不可用` : ''}`;
+        return `${bad} 个不可用`;
+      }
+
+      function queueCheck(sourceID, vodID) {
+        const key = vodCheckKey(sourceID, vodID);
+        if (checks[key] && checks[key].state === 'busy') return false;
+        const previous = checks[key];
+        checks[key] = { state: 'busy', text: '检测中…', source_id: sourceID, vod_id: vodID, at: Date.now(), detail: previous && previous.detail ? previous.detail : null };
+        checkQueue.push({ key, sourceID, vodID });
+        pumpCheckQueue();
+        return true;
+      }
+
+      function ensureGroupChecks(group) {
+        let queued = false;
+        for (const hit of group.items) {
+          const key = hitCheckKey(hit);
+          if (checkFresh(checks[key])) continue;
+          if (queueCheck(hit.source_id, hit.vod_id)) queued = true;
+        }
+        return queued;
+      }
+
+      function pumpCheckQueue() {
+        while (checkActive < CHECK_CONCURRENCY && checkQueue.length) {
+          const job = checkQueue.shift();
+          checkActive++;
+          void runCheck(job).finally(() => {
+            checkActive--;
+            pumpCheckQueue();
+          });
+        }
+      }
+
+      async function runCheck(job) {
+        let result;
+        try {
+          result = await tool('manage', { op: 'check-vod', source_id: job.sourceID, vod_id: job.vodID, origin: window.location.origin });
+        } catch (error) {
+          result = { ok: false, summary: error.message || '检测失败' };
+        }
+        const current = checks[job.key];
+        if (!current || current.state !== 'busy') return;
+        const checkData = result.data && result.data.check;
+        checks[job.key] = {
+          state: result.ok ? 'ok' : 'bad',
+          text: resultSummary(result, result.ok ? '可播放' : '不可用'),
+          source_id: job.sourceID,
+          vod_id: job.vodID,
+          at: Date.now(),
+          detail: (result.data && result.data.detail) || current.detail || null,
+          latency_ms: checkData && typeof checkData.latency_ms === 'number' ? checkData.latency_ms : null,
+        };
+        render();
+      }
+
+      function paintCheck(key) {
+        for (const node of viewEl.querySelectorAll('[data-check]')) {
+          if (node.dataset.check === key) node.innerHTML = checkStatusHTML(key, node.dataset.allowRetry === '1');
+        }
+      }
+
+      function refreshGroupProgress() {
+        for (const group of search.groups) {
+          for (const node of viewEl.querySelectorAll('[data-group-probe]')) {
+            if (node.dataset.groupProbe === group.id) node.textContent = groupProgressText(group);
+          }
+        }
+      }
+
+      function setButtonPending(button, text) {
+        if (!button) return () => {};
+        const label = button.textContent;
+        button.disabled = true;
+        button.textContent = text;
+        return () => {
+          if (!button.isConnected) return;
+          button.disabled = false;
+          button.textContent = label;
+        };
+      }
+
+      async function checkSourceUI(sourceID) {
+        const key = 'source:' + sourceID;
+        checks[key] = { state: 'busy', text: '测活中…' };
+        render();
+        setBusy(1);
+        try {
+          const result = await tool('manage', { op: 'check-source', id: sourceID });
+          checks[key] = { state: result.ok ? 'ok' : 'bad', text: resultSummary(result, result.ok ? '可访问' : '源不可用') };
+        } catch (error) {
+          checks[key] = { state: 'bad', text: error.message || '测活失败' };
+        } finally { setBusy(-1); render(); }
+      }
+
+      function checkVodUI(sourceID, vodID) {
+        if (queueCheck(sourceID, vodID)) render();
+      }
+
+      function groupSearchResults(results) {
+        const families = new Map();
+        for (const result of results) {
+          const title = String(result.title || '').trim();
+          if (!title) continue;
+          const entries = families.get(title);
+          if (entries) entries.push(result);
+          else families.set(title, [result]);
+        }
+
+        const groups = [];
+        for (const [title, entries] of families) {
+          const years = [];
+          for (const entry of entries) {
+            if (entry.year && !years.includes(entry.year)) years.push(entry.year);
+          }
+          const splitByYear = years.length > 1;
+          const ordered = splitByYear ? [...entries].sort((left, right) => {
+            const leftOrder = years.indexOf(left.year);
+            const rightOrder = years.indexOf(right.year);
+            return (leftOrder < 0 ? years.length : leftOrder) - (rightOrder < 0 ? years.length : rightOrder);
+          }) : entries;
+
+          let group = null;
+          for (const entry of ordered) {
+            const year = splitByYear ? entry.year || '' : years[0] || '';
+            if (!group || group.year !== year) {
+              group = { name: title, year, typeName: '', pic: '', items: [] };
+              groups.push(group);
+            }
+            group.items.push(entry);
+            if (!group.typeName && entry.type_name) group.typeName = entry.type_name;
+            if (!group.pic && entry.pic) group.pic = entry.pic;
+          }
+        }
+        groups.forEach((group, index) => { group.id = 'g' + index; });
+        return groups;
+      }
+
+      function checkLatency(c) {
+        if (c && typeof c.latency_ms === 'number' && Number.isFinite(c.latency_ms)) return c.latency_ms;
+        const match = c && String(c.text || '').match(/(\d+)\s*ms/i);
+        return match ? Number(match[1]) : Number.POSITIVE_INFINITY;
+      }
+
+      function orderedGroupHits(group) {
+        const rank = (c) => !c ? 2 : c.state === 'ok' ? 0 : c.state === 'busy' ? 1 : c.state === 'bad' ? 3 : 2;
+        return group.items.map((hit, index) => {
+          const c = checks[hitCheckKey(hit)];
+          return { hit, index, rank: rank(c), latency: c && (c.state === 'ok' || c.state === 'bad') ? checkLatency(c) : Number.POSITIVE_INFINITY };
+        }).sort((a, b) => a.rank - b.rank || a.latency - b.latency || a.index - b.index).map((entry) => entry.hit);
+      }
+
+      function sourceRowHTML(hit, group) {
+        const key = hitCheckKey(hit);
+        const added = hasLibraryItem(hit);
+        const bits = [];
+        if (hit.type_name && hit.type_name !== group.typeName) bits.push(hit.type_name);
+        if (hit.year && hit.year !== group.year) bits.push(hit.year);
+        if (hit.remarks) bits.push(hit.remarks);
+        const sub = bits.length ? `<div class="source-sub">${esc(bits.join(' · '))}</div>` : '';
+        const action = added
+          ? '<span class="added">已加入片库</span>'
+          : `<button type="button" class="btn small add" data-action="add-vod" data-source="${esc(hit.source_id)}" data-vod="${esc(hit.vod_id)}" data-title="${esc(hit.title)}" data-year="${esc(hit.year)}" data-type="${esc(hit.type_name)}">加入片库</button>`;
+        return `<div class="source-row">
+          <div class="source-main"><div class="source-name">${esc(hit.source_name || '未知源')}</div>${sub}</div>
+          <div class="check-actions" data-check="${esc(key)}" data-allow-retry="1">${checkStatusHTML(key, true)}</div>
+          <div class="source-action">${action}</div>
+        </div>`;
+      }
+
+      function groupHTML(group) {
+        const open = expandedGroups.has(group.id);
+        const meta = [group.typeName, `${group.items.length} 个来源`].filter(Boolean).join(' · ');
+        const ordered = orderedGroupHits(group);
+        const bad = ordered.filter((hit) => { const c = checks[hitCheckKey(hit)]; return c && c.state === 'bad'; });
+        const regular = ordered.filter((hit) => { const c = checks[hitCheckKey(hit)]; return !(c && c.state === 'bad'); });
+        const reveal = showInvalidGroups.has(group.id);
+        const rows = regular.map((hit) => sourceRowHTML(hit, group)).join('');
+        const invalidRows = bad.map((hit) => sourceRowHTML(hit, group)).join('');
+        const invalidToggle = bad.length ? `<button type="button" class="invalid-toggle" data-action="toggle-invalid" data-group="${group.id}" aria-expanded="${reveal}">${reveal ? '收起无效源' : '更多无效源'}<span>${bad.length}</span><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : '';
+        // 展开时，无效源集中排在所有正常来源之后；不回到它们原来的位置。
+        return `<section class="group-card${open ? ' is-open' : ''}">
+          <button type="button" class="group-summary" data-action="toggle-group" data-group="${group.id}" aria-expanded="${open}">
+            ${posterHTML(group)}
+            <span class="group-copy">
+              <span class="group-title-row"><span class="group-title">${esc(group.name)}</span>${group.year ? `<span class="group-year">${esc(group.year)}</span>` : ''}</span>
+              <span class="group-meta">${esc(meta)}</span>
+            </span>
+            <span class="group-probe" data-group-probe="${group.id}">${esc(groupProgressText(group))}</span>
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div class="group-body"${open ? '' : ' hidden'}><div class="group-inner">${rows}${invalidToggle}${reveal ? `<div class="invalid-list">${invalidRows}</div>` : ''}</div></div>
+        </section>`;
+      }
+
+      function failuresHTML() {
+        if (!search.failures.length) return '';
+        const rows = search.failures.map((f) => `<li><strong>${esc(f.source_name || '未知源')}</strong> ${esc(f.error || '')}</li>`).join('');
+        return `<details class="failures"><summary>${search.failures.length} 个源失败</summary><ul>${rows}</ul></details>`;
+      }
+
+      function mainNavHTML(active) {
+        return `<nav class="main-nav" aria-label="页面">
+          <button type="button" class="${active === 'search' ? 'is-on' : ''}" data-action="switch-tab" data-tab="search">搜索</button>
+          <button type="button" class="${active === 'library' ? 'is-on' : ''}" data-action="switch-tab" data-tab="library">片库<span class="nav-count">${state.library.length}</span></button>
+        </nav>`;
+      }
+
+      function gearButtonHTML() {
+        return `<button type="button" class="gear-btn${settingsOpen ? ' is-on' : ''}" data-action="open-settings" aria-label="点播源管理设置" title="点播源管理设置"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>`;
+      }
+
+      function virtualWarningHTML() {
+        if (virtualAccountState === 'available' || virtualAccountState === 'unknown') return '';
+        const message = virtualAccountState === 'inactive'
+          ? '「虚拟媒体源」账号已添加但当前处于停用状态。请到「存储管理」启用该账号，之后才能在文件列表里看到在线片库。'
+          : '还没有可用的「虚拟媒体源」账号。请到「存储管理 → 添加账号 → 虚拟媒体源」创建（无需认证），之后可在「虚拟媒体源 → 在线片库」查看。';
+        return `<div class="virtual-warning" role="status">${esc(message)}</div>`;
+      }
+
+      function footnoteText() {
+        if (virtualAccountState === 'available') return '已添加虚拟媒体源账号；加入片库后，在「虚拟媒体源 → 在线片库」查看。';
+        if (virtualAccountState === 'inactive') return '「虚拟媒体源」账号已停用；请到「存储管理」启用后在「虚拟媒体源 → 在线片库」查看。';
+        if (virtualAccountState === 'missing') return '首次使用：到「存储管理 → 添加账号 → 虚拟媒体源」创建账号（无需认证），之后到「虚拟媒体源 → 在线片库」查看。';
+        return '加入片库后，可在「虚拟媒体源 → 在线片库」查看；首次使用需先在「存储管理 → 添加账号 → 虚拟媒体源」创建账号。';
+      }
+
+      async function loadHostContext() {
+        const mine = ++contextLoadSeq;
+        try {
+          const context = await Promise.race([
+            request({ type: 'litepan:context' }),
+            new Promise((resolve) => setTimeout(() => resolve(null), 700)),
+          ]);
+          if (mine !== contextLoadSeq || !context) return;
+          const info = context.virtual_media || {};
+          const active = Number(info.active_accounts) || 0;
+          const total = Number(info.total_accounts) || 0;
+          virtualAccountState = active > 0 ? 'available' : total > 0 ? 'inactive' : 'missing';
+        } catch (error) { /* 旧宿主没有 context 或独立打开：保持普通提示 */ }
+      }
+
+      function pageHeadHTML(title, subtitle, backHTML) {
+        return `<header class="page-head">
+          <div class="page-copy"><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div>
+          <div class="page-tools">${backHTML || ''}${mainNavHTML(settingsOpen ? '' : tab)}${gearButtonHTML()}</div>
+        </header>`;
+      }
+
+      function sourceListHTML() {
+        if (!state.sources.length) return '<div class="empty-box">还没有点播源。可以填写一个点播源接口地址，或导入已有订阅。</div>';
+        const rows = state.sources.map((source, index) => `<div class="source-line">
+          <span class="source-no">${String(index + 1).padStart(2, '0')}</span>
+          <span class="source-info"><span class="source-line-name">${esc(source.name)}</span><span class="source-line-url" title="${esc(source.url)}">${esc(source.url)}</span>${checkLine('source:' + source.id)}</span>
+          <span class="source-line-enabled${source.enabled ? '' : ' is-off'}">${source.enabled ? '已启用' : '已停用'}</span>
+          <label class="switch" aria-label="启用或停用 ${esc(source.name)}"><input type="checkbox" data-action="toggle-source" data-id="${esc(source.id)}" ${source.enabled ? 'checked' : ''}><span class="switch-track"></span></label>
+          <button type="button" class="link-btn" data-action="check-source" data-id="${esc(source.id)}">测活</button>
+          <button type="button" class="link-btn danger" data-action="delete-source" data-id="${esc(source.id)}">删除</button>
+        </div>`).join('');
+        return `<div class="source-lines">${rows}</div>`;
+      }
+
+      function settingsFormHTML() {
+        if (settingsPanel === 'add') {
+          return `<div class="settings-form"><div class="settings-form-head"><strong>添加点播源</strong><span>填写点播源接口地址</span><button type="button" class="link-btn" data-action="settings-panel" data-panel="list">← 返回源列表</button></div>
+            <form class="form-row" data-form="add-source">
+              <label>源名称<input name="name" placeholder="例如：测试源" autocomplete="off"></label>
+              <label>接口地址<input name="url" placeholder="https://example.com/api.php/provide/vod" autocomplete="off"></label>
+              <div class="form-actions"><button class="primary-btn" type="button" data-run-form>添加源</button></div>
+            </form>
+          </div>`;
+        }
+        return `<div class="settings-form"><div class="settings-form-head"><strong>导入订阅</strong><span>LibreTV-SourceList JSON</span><button type="button" class="link-btn" data-action="settings-panel" data-panel="list">← 返回源列表</button></div>
+          <form class="form-row" data-form="import-subscription">
+            <label>订阅地址<input name="sub_url" placeholder="https://.../sources.json" autocomplete="off"></label>
+            <div class="form-actions"><button class="primary-btn" type="button" data-run-form>导入订阅</button></div>
+          </form>
+          <p class="small-note">导入不会覆盖已有源。</p>
+        </div>`;
+      }
+
+      function settingsView() {
+        const enabled = state.sources.filter((source) => source.enabled).length;
+        const list = settingsPanel === 'list';
+        const back = '<button type="button" class="back-btn" data-action="close-settings">← 返回</button>';
+        return `<section class="settings-page">
+          ${pageHeadHTML('点播源管理', '管理点播源接口，或导入订阅。', back)}
+          ${virtualWarningHTML()}
+          ${list ? `<div class="settings-toolbar"><button type="button" class="tool-btn" data-action="settings-panel" data-panel="add">＋ 添加源</button><button type="button" class="tool-btn" data-action="settings-panel" data-panel="import">导入订阅</button><span class="tool-spacer"></span><span class="tool-count">已启用 ${enabled} 个源</span></div>${sourceListHTML()}` : settingsFormHTML()}
+        </section>`;
+      }
+
+      function moveViewHTML() {
+        const item = state.library.find((entry) => entry.id === moveItemId);
+        if (!item) return '';
+        const choices = [{ value: '', label: '根目录' }].concat(libraryDirectories().map((dir) => ({ value: dir, label: '根目录 / ' + dir.split('/').join(' / ') })));
+        const choiceHTML = choices.map((choice) => `<button type="button" class="move-choice${movePath === choice.value ? ' is-on' : ''}" data-action="set-move-path" data-path="${esc(choice.value)}">${esc(choice.label)}</button>`).join('');
+        const back = '<button type="button" class="back-btn" data-action="close-move">← 返回片库</button>';
+        return `<section class="move-page">
+          ${pageHeadHTML('修改位置', item.folder, back)}
+          <div class="move-body">
+            <div class="move-current">当前位置<b>${esc(libraryPath(item))}</b></div>
+            <div class="move-label">移动到</div>
+            <div class="move-choices">${choiceHTML}</div>
+            <label class="move-input-label">或输入新目录<input id="move-dir-input" data-move-input value="${esc(movePath)}" placeholder="留空即根目录，例如：电影 / 科幻" autocomplete="off"></label>
+            <p class="move-note">新路径会立即创建；同目录重名会自动加序号。</p>
+            <div class="move-actions"><button type="button" class="tool-btn" data-action="close-move">取消</button><button type="button" class="primary-btn" data-action="confirm-move">移动到这里</button></div>
+          </div>
+        </section>`;
+      }
+
+      function libraryItemsIn(dir) {
+        return state.library.filter((item) => dir === '全部' || (dir === '根目录' ? !item.dir : item.dir === dir || String(item.dir || '').startsWith(dir + '/')));
+      }
+
+      function libraryGroups(items) {
+        const order = [];
+        const map = new Map();
+        for (const item of items) {
+          const key = item.dir || '';
+          if (!map.has(key)) { map.set(key, []); order.push(key); }
+          map.get(key).push(item);
+        }
+        return order.map((dir) => ({ dir, items: map.get(dir) }));
+      }
+
+      function libraryCardHTML(item) {
+        const ckey = item.kind === 'vod' ? vodCheckKey(item.source_id, item.vod_id) : '';
+        const source = item.kind === 'manual' ? '手动 HLS 链接' : (item.source_name || '点播源');
+        const numeric = item.kind === 'manual' ? '' : `<button type="button" class="link-btn" data-action="check-vod" data-source="${esc(item.source_id)}" data-vod="${esc(item.vod_id)}">检测</button>`;
+        const status = ckey && checks[ckey] ? `<div class="library-card-status" data-check="${esc(ckey)}">${checkStatusHTML(ckey, false)}</div>` : '';
+        return `<article class="library-card">
+          <span class="lib-cover" style="--hue:${posterHue(item.folder)}" aria-hidden="true">${esc(Array.from(item.folder || '片')[0])}</span>
+          <span class="library-card-body">
+            <span class="library-card-title" title="${esc(item.folder)}">${esc(item.folder)}</span>
+            <span class="library-card-meta">${esc(source)} · ${(item.episodes || []).length} 集</span>
+            <span class="library-card-path">${esc(libraryPath(item))}</span>
+            ${status}
+            <span class="library-card-actions">${numeric}<button type="button" class="link-btn" data-action="open-move" data-id="${esc(item.id)}">修改位置</button><button type="button" class="link-btn danger" data-action="remove-library" data-id="${esc(item.id)}">移除</button></span>
+          </span>
+        </article>`;
+      }
+
+      function libraryView() {
+        const dirs = libraryDirectories();
+        if (libraryFilter !== '全部' && libraryFilter !== '根目录' && !dirs.includes(libraryFilter)) libraryFilter = '全部';
+        const chips = [{ value: '全部', label: '全部' }, { value: '根目录', label: '根目录' }].concat(dirs.map((dir) => ({ value: dir, label: dir }))).map((chip) => `<button type="button" class="lib-chip${libraryFilter === chip.value ? ' is-on' : ''}" data-action="filter-library" data-dir="${esc(chip.value)}">${esc(chip.label)}<span>${libraryItemsIn(chip.value).length}</span></button>`).join('');
+        const items = libraryItemsIn(libraryFilter);
+        const groups = libraryGroups(items);
+        let body = '';
+        if (!state.library.length) {
+          body = '<div class="empty-box">片库还是空的。<button type="button" class="link-btn" data-action="switch-tab" data-tab="search">去搜索页添加</button></div>';
+        } else if (!groups.length) {
+          body = '<div class="filter-none">这个目录还没有影片。</div>';
+        } else {
+          body = `<div class="library-sections">${groups.map((group) => `<section class="library-section"><div class="library-section-head"><h2>${esc(group.dir ? libraryPath({ dir: group.dir }) : '根目录')}</h2><span>${group.items.length} 部</span></div><div class="library-grid">${group.items.map(libraryCardHTML).join('')}</div></section>`).join('')}</div>`;
+        }
+        return `<section class="library-page">
+          ${pageHeadHTML('片库', `${state.library.length} 部 · ${dirs.length} 个目录`)}
+          ${virtualWarningHTML()}
+          <div class="library-tabs">${chips}</div>
+          ${body}
+          <details class="manual-panel"><summary>手动 HLS 链接<span>无需搜索接口</span></summary>
+            <form class="manual-form" data-form="add-manual">
+              <input class="input" name="title" placeholder="名称，例如：测试片源" autocomplete="off">
+              <input class="input" name="url" placeholder="https://.../index.m3u8" autocomplete="off">
+              <input class="input" name="dir" list="library-dir-options" value="${esc(targetDir)}" placeholder="目录，留空=根目录" autocomplete="off">
+              <button class="btn" type="button" data-run-form>加入片库</button>
+            </form>
+            ${directoryOptionsHTML()}
+            <p class="small-note">目录相对「在线片库」根目录；留空直接放入根目录。手动链接只保存地址，HLS 预览走宿主网关。</p>
+          </details>
+        </section>`;
+      }
+
+      function searchView() {
+        const enabled = state.sources.filter((source) => source.enabled).length;
+        let body = '';
+        if (search.loading) {
+          body = '<div class="loading-row"><span class="spinner" aria-hidden="true"></span>正在搜索已启用的源…</div>';
+        } else if (search.done) {
+          if (!search.results.length) {
+            body = '<div class="empty-box">没有找到结果。换个片名，或者到右上角点播源管理里确认已启用源。</div>';
+          } else {
+            body = `<div class="result-head"><span class="result-label">搜索结果</span><span class="result-count"><b>${search.groups.length}</b> 个合集<span class="sep">·</span>${search.results.length} 个来源${search.truncated ? ' · 已截断到 200 条' : ''}</span></div>
+              <div class="results">${search.groups.map(groupHTML).join('')}</div>`;
+          }
+        }
+        return `<section class="search-page">
+          ${pageHeadHTML('想看的，先搜一搜。', enabled ? `一次搜索已启用的 ${enabled} 个源，挑一个能播的来源加入片库。` : '还没有启用任何源。打开右上角设置，添加或启用至少一个源。')}
+          ${virtualWarningHTML()}
+          <form class="searchbox" data-form="search">
+            <svg class="search-icon" width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><path d="M8.8 3.2a5.6 5.6 0 1 0 3.4 10l3.3 3.3 1.1-1.1-3.3-3.3a5.6 5.6 0 0 0-4.5-8.9Zm0 1.6a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z" fill="currentColor"/></svg>
+            <input name="keyword" value="${esc(search.keyword)}" placeholder="输入片名搜索" aria-label="搜索片名" autocomplete="off">
+            <span class="source-count"><span class="live-dot" aria-hidden="true"></span>已启用 ${enabled} 个源</span>
+            <button class="search-submit" type="button" data-run-form ${search.loading ? 'disabled' : ''}>${search.loading ? '搜索中…' : '搜索'}</button>
+          </form>
+          <div class="search-under">${destinationHTML()}<span class="hint">展开检测 · 按延迟排序</span></div>
+          ${failuresHTML()}${body}
+        </section>`;
+      }
+
+      async function confirmMove(button) {
+        const item = state.library.find((entry) => entry.id === moveItemId);
+        if (!item) { moveItemId = null; render(); return; }
+        const restore = setButtonPending(button, '移动中…');
+        setBusy(1);
+        try {
+          const result = await tool('manage', { op: 'move-library', id: moveItemId, dir: movePath });
+          if (!result || !result.ok) { toast('error', resultSummary(result, '移动失败')); return; }
+          takeState(result);
+          moveItemId = null;
+          movePath = '';
+          render();
+          toast('success', resultSummary(result, '已移动'));
+        } catch (error) { toast('error', error.message || '移动失败'); }
+        finally { setBusy(-1); restore(); }
+      }
+
+      function render() {
+        const content = settingsOpen ? settingsView() : moveItemId ? moveViewHTML() : (tab === 'library' ? libraryView() : searchView());
+        viewEl.innerHTML = content;
+        const foot = document.querySelector('.footnote');
+        if (foot && host !== window) {
+          const missing = virtualAccountState === 'missing' || virtualAccountState === 'inactive';
+          foot.hidden = missing;
+          foot.textContent = footnoteText();
+          foot.classList.toggle('is-warning', missing);
+        }
+        scheduleHeight();
+      }
+
+      async function refreshState() {
+        const result = await tool('manage', { op: 'state' });
+        if (!result.ok) throw new Error(resultSummary(result, '读取状态失败'));
+        state = normalizeState(result.data);
+      }
+
+      async function afterStateResult(result, fallback) {
+        if (!result || !result.ok) { toast('error', resultSummary(result, fallback)); return false; }
+        takeState(result);
+        render();
+        toast('success', resultSummary(result, '完成'));
+        return true;
+      }
+
+
+      viewEl.addEventListener('input', (event) => {
+        const joinInput = event.target.closest('#join-dir');
+        if (joinInput) {
+          targetDir = joinInput.value;
+          try { localStorage.setItem('litepan.vodSources.targetDir', targetDir); } catch (e) { /* ignore */ }
+        }
+        if (event.target.matches('[data-move-input]')) movePath = event.target.value;
+      });
+
+      viewEl.addEventListener('error', (event) => {
+        const img = event.target;
+        if (img && img.tagName === 'IMG' && img.closest('.poster')) img.remove();
+      }, true);
+
+      async function submitForm(form) {
+        if (!form) return;
+        if (form.dataset.form === 'search' && search.loading) return;
+        const data = new FormData(form);
+        const kind = form.dataset.form;
+        if (kind === 'search') {
+          const keyword = String(data.get('keyword') || '').trim();
+          if (!keyword) { toast('warning', '请输入片名'); return; }
+          expandedGroups.clear();
+          showInvalidGroups.clear();
+          search = { keyword, results: [], groups: [], failures: [], searched: 0, truncated: false, done: true, loading: true };
+          render();
+          setBusy(1);
+          try {
+            const result = await tool('manage', { op: 'search', keyword });
+            if (!result.ok) {
+              toast('error', resultSummary(result, '搜索失败'));
+              search.loading = false; search.done = false;
+            } else {
+              const d = result.data || {};
+              search = {
+                keyword,
+                results: d.results || [],
+                groups: groupSearchResults(d.results || []),
+                failures: d.failures || [],
+                searched: d.searched_sources || 0,
+                truncated: !!d.truncated,
+                done: true,
+                loading: false,
+              };
+              if (result.summary) toast('info', result.summary);
+            }
+          } catch (error) {
+            toast('error', error.message || '搜索失败');
+            search.loading = false;
+          } finally { setBusy(-1); render(); }
+          return;
+        }
+        if (kind === 'add-source') {
+          setBusy(1);
+          try {
+            const result = await tool('manage', { op: 'add-source', name: String(data.get('name') || ''), url: String(data.get('url') || '') });
+            if (result && result.ok) settingsPanel = 'list';
+            await afterStateResult(result, '添加源失败');
+          } catch (error) { toast('error', error.message || '添加源失败'); } finally { setBusy(-1); }
+          return;
+        }
+        if (kind === 'import-subscription') {
+          const restore = setButtonPending(form.querySelector('button[data-run-form]'), '导入中…');
+          setBusy(1);
+          try {
+            const result = await tool('manage', { op: 'import-subscription', url: String(data.get('sub_url') || '') });
+            if (result && result.ok) settingsPanel = 'list';
+            await afterStateResult(result, '导入订阅失败');
+          } catch (error) { toast('error', error.message || '导入订阅失败'); } finally { setBusy(-1); restore(); }
+          return;
+        }
+        if (kind === 'add-manual') {
+          const restore = setButtonPending(form.querySelector('button[data-run-form]'), '加入中…');
+          setBusy(1);
+          try {
+            const result = await tool('manage', { op: 'add-manual', title: String(data.get('title') || ''), url: String(data.get('url') || ''), dir: String(data.get('dir') || '') });
+            await afterStateResult(result, '加入片库失败');
+          } catch (error) { toast('error', error.message || '加入片库失败'); } finally { setBusy(-1); restore(); }
+        }
+      }
+
+      viewEl.addEventListener('submit', (event) => {
+        const form = event.target.closest('form[data-form]');
+        if (!form) return;
+        event.preventDefault();
+        void submitForm(form);
+      });
+
+      viewEl.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        const input = event.target.closest('input');
+        if (!input) return;
+        const form = input.closest('form[data-form]');
+        if (!form) return;
+        event.preventDefault();
+        void submitForm(form);
+      });
+
+      viewEl.addEventListener('change', async (event) => {
+        const checkbox = event.target.closest('input[data-action="toggle-source"]');
+        if (!checkbox) return;
+        const id = checkbox.dataset.id;
+        setBusy(1);
+        try {
+          const result = await tool('manage', { op: 'set-source-enabled', id, enabled: checkbox.checked });
+          await afterStateResult(result, '更新失败');
+        } catch (error) { toast('error', error.message || '更新失败'); render(); } finally { setBusy(-1); }
+      });
+
+      viewEl.addEventListener('click', async (event) => {
+        const runButton = event.target.closest('[data-run-form]');
+        if (runButton) {
+          event.preventDefault();
+          const form = runButton.closest('form[data-form]');
+          await submitForm(form);
+          return;
+        }
+        const button = event.target.closest('[data-action]');
+        if (!button) return;
+        const action = button.dataset.action;
+        if (action === 'switch-tab') {
+          tab = button.dataset.tab; settingsOpen = false; settingsPanel = 'list'; moveItemId = null; movePath = ''; render();
+        } else if (action === 'open-settings') {
+          if (settingsOpen) { settingsOpen = false; settingsPanel = 'list'; } else { settingsOpen = true; settingsPanel = 'list'; moveItemId = null; }
+          render();
+        } else if (action === 'close-settings') {
+          settingsOpen = false; settingsPanel = 'list'; render();
+        } else if (action === 'settings-panel') {
+          settingsPanel = button.dataset.panel; render();
+        } else if (action === 'filter-library') {
+          libraryFilter = button.dataset.dir; render();
+        } else if (action === 'toggle-invalid') {
+          const id = button.dataset.group;
+          if (showInvalidGroups.has(id)) showInvalidGroups.delete(id); else showInvalidGroups.add(id);
+          render();
+        } else if (action === 'open-move') {
+          const item = state.library.find((x) => x.id === button.dataset.id);
+          if (item) { settingsOpen = false; moveItemId = item.id; movePath = item.dir || ''; render(); }
+        } else if (action === 'close-move') {
+          moveItemId = null; movePath = ''; render();
+        } else if (action === 'set-move-path') {
+          movePath = button.dataset.path || ''; render();
+        } else if (action === 'confirm-move') {
+          await confirmMove(button);
+        } else if (action === 'toggle-group') {
+          const group = search.groups.find((item) => item.id === button.dataset.group);
+          if (!group) return;
+          if (expandedGroups.has(group.id)) {
+            expandedGroups.delete(group.id);
+          } else {
+            expandedGroups.add(group.id);
+            ensureGroupChecks(group);
+          }
+          render();
+        } else if (action === 'add-vod') {
+          const restore = setButtonPending(button, '加入中…');
+          const cached = checks[vodCheckKey(button.dataset.source, button.dataset.vod)];
+          const detail = cached && cached.detail ? cached.detail : null;
+          setBusy(1);
+          try {
+            const input = { op: 'add-vod', source_id: button.dataset.source, vod_id: button.dataset.vod, title: button.dataset.title || '', year: button.dataset.year || '', type_name: button.dataset.type || '', dir: (document.getElementById('join-dir') || {}).value || targetDir };
+            if (detail) input.detail = detail;
+            const result = await tool('manage', input);
+            await afterStateResult(result, '加入片库失败');
+          } catch (error) { toast('error', error.message || '加入片库失败'); } finally { setBusy(-1); restore(); }
+        } else if (action === 'check-vod' || action === 'recheck-vod') {
+          checkVodUI(button.dataset.source, button.dataset.vod);
+        } else if (action === 'check-source') {
+          await checkSourceUI(button.dataset.id);
+        } else if (action === 'delete-source') {
+          const source = state.sources.find((s) => s.id === button.dataset.id);
+          const count = state.library.filter((item) => item.kind === 'vod' && item.source_id === button.dataset.id).length;
+          const ok = await hostConfirm({ title: '删除源', message: (source ? '删除「' + source.name + '」？' : '删除这个源？') + (count ? '同时移除该源加入片库的 ' + count + ' 部作品。' : ''), confirmText: '删除', cancelText: '取消', danger: true });
+          if (!ok) return;
+          setBusy(1);
+          try {
+            const result = await tool('manage', { op: 'delete-source', id: button.dataset.id });
+            await afterStateResult(result, '删除源失败');
+          } catch (error) { toast('error', error.message || '删除源失败'); } finally { setBusy(-1); }
+        } else if (action === 'remove-library') {
+          const item = state.library.find((x) => x.id === button.dataset.id);
+          const ok = await hostConfirm({ title: '移出片库', message: '从片库移除「' + (item ? item.folder : '这个条目') + '」？不影响原来源。', confirmText: '移除', cancelText: '取消', danger: true });
+          if (!ok) return;
+          setBusy(1);
+          try {
+            const result = await tool('manage', { op: 'remove-library', id: button.dataset.id });
+            await afterStateResult(result, '移除失败');
+          } catch (error) { toast('error', error.message || '移除失败'); } finally { setBusy(-1); }
+        }
+      });
+
+
+      document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        if (settingsOpen) { settingsOpen = false; render(); }
+        else if (moveItemId) { moveItemId = null; movePath = ''; render(); }
+      });
+
+      async function boot() {
+        try {
+          await refreshState();
+          tab = 'search';
+          if (!state.sources.length) { settingsOpen = true; settingsPanel = 'add'; }
+          // 首帧先确定虚拟账号状态，避免提示条出现前后高度跳变。
+          await loadHostContext();
+          render();
+        } catch (error) {
+          viewEl.innerHTML = `<p class="error-line">${esc(error.message || '加载失败')}</p>`;
+        }
+        post('litepan:ready', { height: docHeight() });
+        if (window.ResizeObserver) new ResizeObserver(scheduleHeight).observe(document.body);
+      }
+      boot();
+    })();
+    </script>
+</body>
+</html>

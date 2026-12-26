@@ -1,0 +1,49 @@
+{
+  "id": "vod-sources",
+  "name": "点播源管理",
+  "author": "ponphil",
+  "version": "1.0",
+  "description": "管理点播源接口，搜索同名合集并自动检测来源，按目录加入虚拟片库；内容通过内置「虚拟媒体源」驱动查看，首次使用需添加一个虚拟媒体源账号。也支持手动 HLS 链接。",
+  "ui": "ui/index.html",
+  "ui_hide_title": true,
+  "ui_size": "lg",
+  "api_version": 1,
+  "permissions": [],
+  "executables": {
+    "darwin-arm64": "bin/darwin-arm64/vod-sources",
+    "linux-amd64": "bin/linux-amd64/vod-sources",
+    "linux-arm64": "bin/linux-arm64/vod-sources",
+    "windows-amd64": "bin/windows-amd64/vod-sources.exe"
+  },
+  "tools": [
+    {
+      "id": "open",
+      "name": "管理点播",
+      "description": "打开点播源管理界面。",
+      "timeout_seconds": 10
+    },
+    {
+      "id": "manage",
+      "name": "点播源管理操作",
+      "hidden": true,
+      "timeout_seconds": 60
+    },
+    {
+      "id": "virtual-list",
+      "name": "列虚拟片库",
+      "hidden": true,
+      "timeout_seconds": 30
+    },
+    {
+      "id": "virtual-resolve",
+      "name": "解析虚拟片库地址",
+      "hidden": true,
+      "timeout_seconds": 30
+    }
+  ],
+  "virtual_source": {
+    "name": "在线片库",
+    "list_tool": "virtual-list",
+    "resolve_tool": "virtual-resolve"
+  }
+}

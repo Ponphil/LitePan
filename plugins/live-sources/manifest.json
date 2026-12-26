@@ -1,0 +1,25 @@
+{
+  "id": "live-sources",
+  "name": "直播源管理",
+  "author": "ponphil",
+  "version": "1.0",
+  "description": "管理自己的 M3U / 频道列表 JSON 订阅，也可手动添加频道，在虚拟媒体源中按分组浏览和播放直播频道。",
+  "api_version": 1,
+  "permissions": [],
+  "ui": "ui/index.html",
+  "ui_hide_title": true,
+  "ui_size": "lg",
+  "executables": {
+    "linux-amd64": "bin/linux-amd64/live-sources",
+    "linux-arm64": "bin/linux-arm64/live-sources",
+    "darwin-arm64": "bin/darwin-arm64/live-sources",
+    "windows-amd64": "bin/windows-amd64/live-sources.exe"
+  },
+  "tools": [
+    {"id":"open","name":"管理直播"},
+    {"id":"manage","name":"直播订阅与频道管理","hidden":true,"timeout_seconds":25},
+    {"id":"virtual-list","name":"列频道","hidden":true},
+    {"id":"virtual-resolve","name":"播放频道","hidden":true}
+  ],
+  "virtual_source":{"name":"电视直播","list_tool":"virtual-list","resolve_tool":"virtual-resolve"}
+}
