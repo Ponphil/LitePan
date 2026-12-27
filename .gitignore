@@ -9,6 +9,7 @@
 # 构建产物
 /litepan
 /dist/
+/internal/api/web/
 plugins/*/ui/dist/
 *.out
 *.test

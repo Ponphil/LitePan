@@ -116,6 +116,28 @@ services:
 > [!NOTE]
 > 若你需要旧版 Python 程序与 Compose 脚本，请前往归档仓库：[LitePan-old](https://github.com/Ponphil/LitePan-old)。
 
+## ▎ 从源码构建
+
+可按 Go 1.27.4 与 Node.js 24 环境构建（与 Dockerfile 一致）。前端源码位于 `web/`，构建输出 `internal/api/web/` 不入库，编译 Go 前必须先构建前端：
+
+```bash
+make web
+make build          # 需要 FUSE；不使用 FUSE 时用 make build-nofuse
+```
+
+`make web` 首次会自动执行 `npm ci` 并生成 `internal/api/web/`；`make build`、`make test`、`make lint` 都已依赖这一步。依赖变更后可显式运行 `make web-install`。如果直接执行 `go build` 或 `go test`，请先运行 `make web`。
+
+也可以手动构建：
+
+```bash
+cd web
+npm run build
+cd ..
+go run ./cmd/litepan
+```
+
+首次或依赖变更时先在 `web/` 执行 `npm ci`。
+
 ## ▎ 支持
 
 <table>
