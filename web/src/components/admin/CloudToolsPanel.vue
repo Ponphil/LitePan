@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { containsQuery } from "@/utils/format";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { getApiErrorMessage } from "@/api/client";
 import {
   cloudToolsApi,
@@ -17,15 +17,12 @@ import ProxyToolsPanel from "@/components/admin/ProxyToolsPanel.vue";
 import QuarkTVToolCard from "@/components/admin/QuarkTVToolCard.vue";
 import PluginManagerPanel from "@/components/admin/PluginManagerPanel.vue";
 import StrmDeleteToolCard from "@/components/admin/StrmDeleteToolCard.vue";
-import SvgIcon from "@/components/icons/SvgIcon.vue";
 
-const props = withDefaults(defineProps<{ searchOpen?: boolean }>(), { searchOpen: false });
-const emit = defineEmits<{ "update:searchOpen": [boolean] }>();
+const props = withDefaults(defineProps<{ searchQuery?: string }>(), { searchQuery: "" });
 
 const { runLoad } = useSettingsLoad();
 
-const searchQuery = ref("");
-const searchInputRef = ref<HTMLInputElement | null>(null);
+const searchQuery = computed(() => props.searchQuery);
 const pluginMatchCount = ref(0);
 const cardTitles = ["Emby/Jellyfin 反代", "飞牛影视反代", "115 STRM 增强", "夸克 STRM 接管", "AI 辅助识别", "目录整理分类", "STRM 删除监控"];
 
@@ -35,28 +32,6 @@ function matches(title: string) {
 
 const activeQuery = computed(() => searchQuery.value.trim());
 const hasMatch = computed(() => !activeQuery.value || cardTitles.some((title) => matches(title)) || pluginMatchCount.value > 0);
-
-// 收起搜索框时保留筛选。
-function closeSearch() {
-  emit("update:searchOpen", false);
-}
-
-// 离开页面时清除筛选。
-function clearSearch() {
-  searchQuery.value = "";
-  emit("update:searchOpen", false);
-}
-
-defineExpose({ clearSearch });
-
-watch(
-  () => props.searchOpen,
-  async (open) => {
-    if (!open) return;
-    await nextTick();
-    searchInputRef.value?.focus();
-  },
-);
 
 const status = ref<CloudTool115Status>({ enabled: false, cache_count: 0, available: false });
 const saving = ref(false);
@@ -117,13 +92,6 @@ async function clearCache() {
 
 <template>
   <div class="cloud-tools">
-    <div v-if="searchOpen" class="tool-search">
-      <div class="tool-search__mask" @click="closeSearch" />
-      <div class="tool-search__box">
-        <input ref="searchInputRef" v-model="searchQuery" placeholder="搜索内置工具或外部插件" @keydown.esc="closeSearch" />
-        <button type="button" aria-label="关闭搜索" @click="closeSearch"><SvgIcon name="xmark" :size="14" /></button>
-      </div>
-    </div>
     <div class="cloud-tools__grid">
       <ProxyToolsPanel :search-query="searchQuery" />
       <ToolCard
@@ -181,48 +149,6 @@ async function clearCache() {
 </template>
 
 <style scoped>
-.tool-search__mask {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-modal);
-  background: rgba(15, 23, 42, 0.35);
-}
-.tool-search__box {
-  position: fixed;
-  top: 140px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: calc(var(--z-modal) + 1);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: min(520px, calc(100vw - 40px));
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-pop);
-  padding: 12px 16px;
-}
-.tool-search__box input {
-  flex: 1;
-  border: none;
-  outline: none;
-  background: transparent;
-  font-size: 15px;
-  color: var(--text);
-}
-.tool-search__box button {
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 16px;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-}
-.tool-search__box button:hover {
-  background: var(--border-soft);
-  color: var(--text);
-}
 .tool-search__empty {
   margin-top: 16px;
   text-align: center;

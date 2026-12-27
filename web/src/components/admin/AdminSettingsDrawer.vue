@@ -63,7 +63,7 @@ watch(detailOpen, (open) => {
 <style scoped>
 .admin-settings-drawer {
   position: fixed;
-  top: var(--admin-chrome-h, 44px);
+  top: 0;
   right: 0;
   bottom: 0;
   left: var(--sidebar-width, 220px);
@@ -214,7 +214,6 @@ watch(detailOpen, (open) => {
 
 @media (max-width: 768px) {
   .admin-settings-drawer {
-    top: var(--admin-chrome-h, 42px);
     left: 0;
   }
 }

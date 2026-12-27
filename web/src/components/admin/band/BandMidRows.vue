@@ -25,28 +25,48 @@ defineProps<{
 
 <style scoped>
 .band-metrics {
-  display: grid;
-  align-content: center;
-  gap: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
   min-width: 0;
 }
 
 .band-metrics__item {
+  min-width: 0;
+}
+
+.band-metrics__item:first-child {
+  display: block;
+}
+
+.band-metrics__item:not(:first-child) {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 10px;
-  min-width: 0;
+  gap: 4px;
 }
 
 .band-metrics__value {
   min-width: 0;
   color: var(--text);
-  font: 500 20px/1.15 var(--band-serif);
-  letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
-  text-align: right;
+}
+
+.band-metrics__item:first-child .band-metrics__value {
+  display: block;
+  margin-top: 2px;
+  font: 500 23px/1.15 var(--band-serif);
+  letter-spacing: -0.04em;
+  text-align: left;
+}
+
+.band-metrics__item:not(:first-child) .band-metrics__value {
+  display: inline;
+  margin-left: 0;
+  color: var(--text-regular);
+  font: 650 10.5px/1.4 var(--font-sans);
+  letter-spacing: 0;
+  text-align: left;
 }
 
 .band-metrics__value small {
@@ -57,23 +77,21 @@ defineProps<{
   white-space: nowrap;
 }
 
-.band-metrics__warn { color: var(--band-warn); }
-
 .band-metrics__item > span {
+  display: block;
   color: var(--text-muted);
   font: 500 11px/1.3 var(--font-sans);
 }
 
-@container (max-width: 700px) {
-  .band-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .band-metrics__item { display: block; }
-  .band-metrics__value { display: block; margin-top: 3px; text-align: left; }
+.band-metrics__item:not(:first-child) > span {
+  font-size: 10.5px;
 }
 
+.band-metrics__warn { color: var(--band-warn); }
+
 @media (max-width: 768px) {
-  .band-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; }
-  .band-metrics__item { display: block; }
-  .band-metrics__item > span { font-size: 10px; }
-  .band-metrics__value { display: block; margin-top: 1px; text-align: left; font-size: 16px; }
+  .band-metrics__item:first-child > span { font-size: 10px; }
+  .band-metrics__item:first-child .band-metrics__value { font-size: 18px; }
+  .band-metrics__item:not(:first-child) > span { font-size: 10px; }
 }
 </style>

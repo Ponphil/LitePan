@@ -7,12 +7,15 @@
       :action-label="actionLabel"
       :action-icon="actionIcon"
       :set-flow-viewport-ref="setFlowViewportRef"
-      @open-runs="runsDrawerVisible = true"
       @toggle-enabled="setRuleEnabled"
       @run="runRule"
       @edit="openBuilder"
       @delete="deleteRule"
-    />
+    >
+      <template v-if="$slots['head-actions']" #head-actions>
+        <slot name="head-actions" />
+      </template>
+    </AutomationRuleList>
 
     <AutomationRunsDrawer v-model:open="runsDrawerVisible" :rules="rules" />
     <AutomationBuilder
@@ -28,10 +31,10 @@
       :visible-sortable-action-items="visibleSortableActionItems"
       :action-sort-mode="actionSortMode"
       :dragging-action-index="draggingActionIndex"
+      :action-drop-index="actionDropIndex"
       :drag-ghost="dragGhost"
       :saving="saving"
       :can-save="canSave"
-      :is-active-drop-index="isActiveDropIndex"
       :action-icon="actionIcon"
       :action-node-title="actionNodeTitle"
       :action-node-sub="actionNodeSub"
@@ -127,6 +130,7 @@ import AutomationChoicePicker from '@/components/admin/AutomationChoicePicker.vu
 import AutomationConfigModal from '@/components/admin/AutomationConfigModal.vue'
 import AutomationBuilder from '@/components/admin/AutomationBuilder.vue'
 import AutomationRuleList from '@/components/admin/AutomationRuleList.vue'
+import { computeAutomationSignalStats, type AutomationSignalStats } from '@/components/admin/automationSignal'
 import TimeWheelPicker from '../base/TimeWheelPicker.vue'
 import { confirm } from '../../composables/useConfirm'
 import { findDustTarget, useDustRemoval } from '../../composables/useDustRemoval'
@@ -146,6 +150,8 @@ import { useAutomationBuilder } from '@/composables/useAutomationBuilder'
 
 const viewMode = ref<'list' | 'builder'>('list')
 
+const emit = defineEmits<{ 'signal-stats': [stats: AutomationSignalStats] }>()
+
 const openingBuilder = ref(false)
 
 const canOpenBuilder = computed(() => !openingBuilder.value)
@@ -153,6 +159,12 @@ const canOpenBuilder = computed(() => !openingBuilder.value)
 const loading = ref(false)
 
 const rules = ref<AutomationRule[]>([])
+
+watch(
+  () => computeAutomationSignalStats(rules.value),
+  stats => emit('signal-stats', stats),
+  { immediate: true },
+)
 
 const { removeWithDust } = useDustRemoval()
 
@@ -278,6 +290,8 @@ const centerRunningFlowSteps = (behavior: ScrollBehavior = 'smooth') => {
   rules.value.forEach(rule => {
     const el = flowViewportRefs.get(String(rule.id || ''))
     if (!el) return
+    el.classList.remove('is-overflowing')
+    if (el.scrollWidth > el.clientWidth + 1) el.classList.add('is-overflowing')
     if (!rule.is_running) {
       el.scrollLeft = 0
       return
@@ -378,6 +392,7 @@ onBeforeUnmount(() => {
 })
 
 const {
+  actionDropIndex,
   actionIcon,
   actionLabel,
   actionNodeSub,
@@ -413,7 +428,6 @@ const {
   fnosRefreshModeOptions,
   form,
   hasValidationError,
-  isActiveDropIndex,
   offlineDownloadDirectoryLabel,
   offlineFolderPickerAccountId,
   offlineFolderPickerVisible,
@@ -462,7 +476,10 @@ const {
 
 defineExpose({
   canOpenBuilder,
-  openCreate: () => openBuilder()
+  openCreate: () => openBuilder(),
+  openRuns: () => {
+    runsDrawerVisible.value = true
+  }
 })</script>
 
 <style scoped>

@@ -30,8 +30,8 @@ export const ADMIN_PAGES: AdminMenuPage[] = [
     key: "accounts",
     label: "存储管理",
     icon: "hdd",
-    defaultTab: "",
-    tabs: [],
+    defaultTab: "accounts",
+    tabs: [{ key: "accounts", label: "账号管理" }],
     lockVisible: true,
   },
   {

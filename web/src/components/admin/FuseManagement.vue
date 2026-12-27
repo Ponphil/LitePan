@@ -21,12 +21,13 @@ import {
 import AppButton from "@/components/base/AppButton.vue";
 import AppInput from "@/components/base/AppInput.vue";
 import AppSelect from "@/components/base/AppSelect.vue";
-import AppModal from "@/components/base/AppModal.vue";
-import FormField from "@/components/base/FormField.vue";
-import AccountFolderField from "@/components/admin/AccountFolderField.vue";
 import AdminSettingsDrawer from "@/components/admin/AdminSettingsDrawer.vue";
 import FuseSignalBand from "@/components/admin/FuseSignalBand.vue";
-import AdminStatusPill, { type AdminStatusPillTone } from "@/components/admin/AdminStatusPill.vue";
+import AdminStateBadge from "@/components/admin/AdminStateBadge.vue";
+import TaskPanelHeader from "@/components/admin/TaskPanelHeader.vue";
+import TaskTileDialog from "@/components/admin/TaskTileDialog.vue";
+import TaskSourceTile from "@/components/admin/TaskSourceTile.vue";
+import BandMenuButton from "@/components/admin/band/BandMenuButton.vue";
 import SettingsCard from "@/components/admin/SettingsCard.vue";
 import SettingsBoolSegment from "@/components/admin/SettingsBoolSegment.vue";
 import SettingsRow from "@/components/admin/SettingsRow.vue";
@@ -34,13 +35,15 @@ import SettingsHelpTooltip from "@/components/admin/SettingsHelpTooltip.vue";
 import InputActionField from "@/components/admin/InputActionField.vue";
 import WarningBanner from "@/components/admin/WarningBanner.vue";
 import AdminEmptyState from "@/components/admin/AdminEmptyState.vue";
+import AdminList from "@/components/admin/AdminList.vue";
+import type { AdminListColumn } from "@/components/admin/adminList";
 import AdminEnableToggle from "@/components/admin/AdminEnableToggle.vue";
 import AdminTableActionBtn from "@/components/admin/AdminTableActionBtn.vue";
 import AdminRowActions from "@/components/admin/AdminRowActions.vue";
 import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
-import { useAccountPathLabel } from "@/composables/useAccountPathLabel";
 import { useAdminPageLoading } from "@/composables/useAdminLoadingBar";
 import { findDustTarget, useDustRemoval } from "@/composables/useDustRemoval";
+import { useAccountPathLabel } from "@/composables/useAccountPathLabel";
 import { confirm } from "@/composables/useConfirm";
 import { useSettingsForm } from "@/composables/useSettingsForm";
 import { useSettingsPageDirty } from "@/composables/useSettingsPageDirty";
@@ -81,6 +84,19 @@ async function handleShowBand() {
 }
 
 const fuseMountList = ref<HTMLElement | null>(null);
+
+const fuseColumns: AdminListColumn[] = [
+  { key: "mount", label: "挂载点", width: "20%", mobileWidth: "auto" },
+  { key: "source", label: "源目录", width: "30%", hideOnMobile: true },
+  { key: "path", label: "容器路径", width: "24%", hideOnMobile: true },
+  { key: "auto", label: "自动挂载", width: "10%", mobileWidth: "82px", align: "center" },
+  { key: "actions", label: "操作", width: "16%" },
+];
+
+function setFuseMountList(el: HTMLElement | null) {
+  fuseMountList.value = el;
+}
+
 const { removeWithDust } = useDustRemoval();
 useAdminPageLoading("share", computed(() => listLoading.value && !mounts.value.length));
 const status = ref<FuseStatus | null>(null);
@@ -136,6 +152,16 @@ const form = reactive({
   file_mode: "0644",
   enabled: true,
 });
+
+const { display: fuseSourceDisplay } = useAccountPathLabel({
+  accounts: () => accounts.value,
+  accountId: () => form.account_id,
+  path: () => form.root_path,
+});
+const fuseRailFacts = computed(() => [
+  { label: "源目录", value: fuseSourceDisplay.value || "未选择" },
+  { label: "自动挂载", value: form.auto_mount ? "开启" : "关闭" },
+]);
 
 const mountRoot = computed(() => status.value?.mount_root || "/app/mounts");
 
@@ -248,13 +274,6 @@ async function clearReadCacheDisk() {
 
 const namePlaceholder = computed(() => `名称即 ${mountRoot.value} 下的目录名`);
 
-const { display: sourceDirDisplay, title: sourceDirTitle } = useAccountPathLabel({
-  accountId: computed(() => form.account_id),
-  path: computed(() => form.root_path),
-  accounts,
-  ready: computed(() => Boolean(form.root_item_id)),
-});
-
 function normalizeFuseRootItemId(parentId: string): string {
   const id = (parentId || "").trim();
   return id === "" ? "0" : id;
@@ -267,7 +286,7 @@ const stateLabel: Record<string, string> = {
   error: "错误",
 };
 
-function mountStatusTone(state?: string): AdminStatusPillTone {
+function mountStatusTone(state?: string) {
   switch (state) {
     case "mounted":
       return "success";
@@ -560,174 +579,223 @@ defineExpose({
       @dismiss="handleHideBand"
     />
 
+    <section class="task-panel-card">
+      <TaskPanelHeader
+        title="本地挂载"
+        description="将云盘目录映射到容器内路径，宿主机 volume 映射后即可本地访问。"
+        watermark="FUSE"
+        :count="mounts.length"
+        count-unit="个挂载点"
+      >
+        <template #actions>
+          <BandMenuButton
+            :panel-hidden="bandHidden"
+            settings-label="打开挂载设置"
+            @show-panel="handleShowBand"
+            @open-settings="openSettingsDrawer"
+          />
+          <AppButton type="button" variant="primary" @click="openCreate">添加挂载点</AppButton>
+        </template>
+      </TaskPanelHeader>
+
     <AdminEmptyState
       v-if="!listLoading && !mounts.length"
       icon="hand-folder"
       title="还没有挂载点"
-      description="将云盘目录映射到容器内路径，宿主机 volume 映射后即可本地访问。"
-    >
-      <AppButton type="button" variant="primary" @click="openCreate">添加第一个挂载点</AppButton>
-    </AdminEmptyState>
+    />
 
     <div v-else-if="mounts.length" class="admin-panel-table-wrap fuse-mount-table-wrap">
-      <table class="admin-table fuse-mount-table">
-        <thead>
-          <tr>
-            <th>挂载点</th>
-            <th class="fuse-mount-table__source-col">源目录</th>
-            <th class="fuse-mount-table__path-col">容器路径</th>
-            <th class="fuse-mount-table__auto-col">自动挂载</th>
-            <th class="fuse-mount-table__actions admin-table__actions">操作</th>
-          </tr>
-        </thead>
-        <tbody ref="fuseMountList">
-          <tr v-for="row in mounts" :key="row.id" class="fuse-mount-row" :data-dust-key="`fuse-mount-${row.id}`">
-            <td>
-              <div class="fuse-mount-main">
-                <div class="fuse-mount-name">
-                  <span class="fuse-mount-name__text">{{ row.name }}</span>
-                  <AdminStatusPill :tone="mountStatusTone(row.state)">
-                    {{ stateLabel[row.state] || row.state }}
-                  </AdminStatusPill>
-                </div>
-                <div v-if="row.last_error" class="fuse-error">{{ row.last_error }}</div>
-              </div>
-            </td>
-            <td class="fuse-mount-source fuse-mount-table__source-col" :title="`${row.account_name || row.account_id} ${row.root_path || row.root_item_id}`">
-              <span class="fuse-mount-source__account">{{ row.account_name || row.account_id }}</span>
-              <span class="fuse-mount-source__path">{{ row.root_path || row.root_item_id }}</span>
-            </td>
-            <td class="fuse-mount-table__path-col"><code class="fuse-mount-path">{{ row.mount_point }}</code></td>
-            <td class="fuse-mount-auto-cell">
-              <AdminEnableToggle
-                :enabled="row.auto_mount"
-                aria-label="自动挂载"
-                on-label="是"
-                off-label="否"
-                on-title="开启自动挂载"
-                off-title="关闭自动挂载"
-                :disabled="togglingAutoMountId === row.id"
-                @enable="setAutoMount(row, $event)"
+      <AdminList
+        :columns="fuseColumns"
+        :rows="mounts"
+        row-key="id"
+        :row-attrs="row => ({ 'data-dust-key': `fuse-mount-${row.id}` })"
+        :body-ref="setFuseMountList"
+      >
+        <template #cell-mount="{ row }">
+          <div class="fuse-mount-main">
+            <div class="fuse-mount-name">
+              <span class="fuse-mount-name__text">{{ row.name }}</span>
+              <AdminStateBadge :tone="mountStatusTone(row.state)">
+                {{ stateLabel[row.state] || row.state }}
+              </AdminStateBadge>
+            </div>
+            <div v-if="row.last_error" class="fuse-error">{{ row.last_error }}</div>
+          </div>
+        </template>
+        <template #cell-source="{ row }">
+          <div class="fuse-mount-source" :title="`${row.account_name || row.account_id} ${row.root_path || row.root_item_id}`">
+            <span class="fuse-mount-source__account">{{ row.account_name || row.account_id }}</span>
+            <span class="fuse-mount-source__path">{{ row.root_path || row.root_item_id }}</span>
+          </div>
+        </template>
+        <template #cell-path="{ row }">
+          <code class="fuse-mount-path">{{ row.mount_point }}</code>
+        </template>
+        <template #cell-auto="{ row }">
+          <AdminEnableToggle
+            :enabled="row.auto_mount"
+            aria-label="自动挂载"
+            on-label="是"
+            off-label="否"
+            on-title="开启自动挂载"
+            off-title="关闭自动挂载"
+            :disabled="togglingAutoMountId === row.id"
+            @enable="setAutoMount(row, $event)"
+          />
+        </template>
+        <template #cell-actions="{ row }">
+          <AdminRowActions>
+            <div class="fuse-mount-actions">
+              <AdminTableActionBtn
+                v-if="!isActiveMountState(row.state)"
+                icon="play"
+                title="挂载"
+                @click="doMount(row)"
               />
-            </td>
-            <td class="admin-table__actions">
-              <AdminRowActions>
-                <div class="fuse-mount-actions">
-                  <AdminTableActionBtn
-                    v-if="!isActiveMountState(row.state)"
-                    icon="play"
-                    title="挂载"
-                    @click="doMount(row)"
-                  />
-                  <AdminTableActionBtn
-                    v-else
-                    icon="stop"
-                    title="卸载"
-                    danger
-                    @click="doUnmount(row)"
-                  />
-                  <AdminTableActionBtn icon="edit" title="编辑" @click="openEdit(row)" />
-                  <AdminTableActionBtn
-                    icon="delete"
-                    title="删除"
-                    danger
-                    :disabled="!canDeleteMount(row)"
-                    @click="doDelete(row)"
-                  />
-                </div>
-                <template #menu>
-                  <button
-                    v-if="!isActiveMountState(row.state)"
-                    type="button"
-                    class="admin-row-actions__item"
-                    @click="doMount(row)"
-                  >
-                    挂载
-                  </button>
-                  <button
-                    v-else
-                    type="button"
-                    class="admin-row-actions__item admin-row-actions__item--danger"
-                    @click="doUnmount(row)"
-                  >
-                    卸载
-                  </button>
-                  <button type="button" class="admin-row-actions__item" @click="openEdit(row)">编辑</button>
-                  <button
-                    type="button"
-                    class="admin-row-actions__item admin-row-actions__item--danger"
-                    :disabled="!canDeleteMount(row)"
-                    @click="doDelete(row)"
-                  >
-                    删除
-                  </button>
-                </template>
-              </AdminRowActions>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+              <AdminTableActionBtn
+                v-else
+                icon="stop"
+                title="卸载"
+                danger
+                @click="doUnmount(row)"
+              />
+              <AdminTableActionBtn icon="edit" title="编辑" @click="openEdit(row)" />
+              <AdminTableActionBtn
+                icon="delete"
+                title="删除"
+                danger
+                :disabled="!canDeleteMount(row)"
+                @click="doDelete(row)"
+              />
+            </div>
+            <template #menu>
+              <button
+                v-if="!isActiveMountState(row.state)"
+                type="button"
+                class="admin-row-actions__item"
+                @click="doMount(row)"
+              >
+                挂载
+              </button>
+              <button
+                v-else
+                type="button"
+                class="admin-row-actions__item admin-row-actions__item--danger"
+                @click="doUnmount(row)"
+              >
+                卸载
+              </button>
+              <button type="button" class="admin-row-actions__item" @click="openEdit(row)">编辑</button>
+              <button
+                type="button"
+                class="admin-row-actions__item admin-row-actions__item--danger"
+                :disabled="!canDeleteMount(row)"
+                @click="doDelete(row)"
+              >
+                删除
+              </button>
+            </template>
+          </AdminRowActions>
+        </template>
+      </AdminList>
     </div>
+    </section>
 
-    <AppModal
+    <TaskTileDialog
       :open="dialogOpen"
       :title="editingId ? '编辑挂载点' : '添加挂载点'"
+      banner-title="本地挂载"
+      banner-sub="FUSE MOUNT"
+      description="把云盘目录映射到容器内路径，宿主机挂载后即可本地访问。"
+      mark="FUSE"
+      :facts="fuseRailFacts"
+      :min-height="430"
       @close="dialogOpen = false"
     >
-      <div class="fuse-form">
-        <FormField label="挂载名称">
-          <AppInput v-model="form.name" :placeholder="namePlaceholder" />
-        </FormField>
+      <div class="task-tile-form">
+        <label class="task-tile fuse-name-tile">
+          <span class="task-tile__label">挂载名称</span>
+          <input v-model="form.name" class="task-tile__input" :placeholder="namePlaceholder" />
+        </label>
 
-        <FormField label="源目录">
-          <AccountFolderField
-            :display="sourceDirDisplay"
-            :title="sourceDirTitle"
-            @browse="pickerOpen = true"
-          />
-        </FormField>
+        <TaskSourceTile
+          :account-id="form.account_id"
+          :path="form.root_path"
+          :ready="Boolean(form.root_item_id)"
+          label="源目录"
+          @pick="pickerOpen = true"
+        />
 
         <p class="fuse-form__note">当前支持同网盘内新建文件夹、重命名、移动、删除及本地文件上传；复制(上传)成功后请去前台查看上传进度</p>
 
-        <FormField label="启动时自动挂载">
-          <SettingsBoolSegment v-model="form.auto_mount" label="自动挂载" />
-        </FormField>
+        <div class="task-tile">
+          <span class="task-tile__label">启动时自动挂载</span>
+          <button
+            type="button"
+            class="task-tile__switch"
+            :class="{ 'is-on': form.auto_mount }"
+            :aria-pressed="form.auto_mount"
+            @click="form.auto_mount = !form.auto_mount"
+          >
+            <span class="task-tile__switch-dot" />
+            <span>{{ form.auto_mount ? "开启" : "关闭" }}</span>
+          </button>
+        </div>
 
-        <button type="button" class="fuse-advanced-toggle" @click="showAdvanced = !showAdvanced">
-          {{ showAdvanced ? "收起高级设置" : "高级设置" }}
+        <button
+          type="button"
+          class="task-tile task-tile--advanced"
+          @click="showAdvanced = !showAdvanced"
+        >
+          <span class="task-tile__label">高级设置</span>
+          <span class="task-tile__advanced-row">
+            4 项
+            <span class="task-tile__chev" :class="{ 'is-open': showAdvanced }">⌄</span>
+          </span>
         </button>
 
         <template v-if="showAdvanced">
-          <div class="fuse-form__row">
-            <FormField label="UID">
-              <AppInput v-model="form.uid" type="number" />
-            </FormField>
-            <FormField label="GID">
-              <AppInput v-model="form.gid" type="number" />
-            </FormField>
-          </div>
-          <div class="fuse-form__row">
-            <FormField label="目录权限">
-              <AppInput v-model="form.dir_mode" placeholder="0755" />
-            </FormField>
-            <FormField label="文件权限">
-              <AppInput v-model="form.file_mode" placeholder="0644" />
-            </FormField>
-          </div>
+          <label class="task-tile task-tile--number">
+            <span class="task-tile__label">UID</span>
+            <span class="task-tile__number">
+              <input v-model.number="form.uid" type="number" aria-label="UID" />
+            </span>
+          </label>
+          <label class="task-tile task-tile--number">
+            <span class="task-tile__label">GID</span>
+            <span class="task-tile__number">
+              <input v-model.number="form.gid" type="number" aria-label="GID" />
+            </span>
+          </label>
+          <label class="task-tile">
+            <span class="task-tile__label">目录权限</span>
+            <input v-model="form.dir_mode" class="task-tile__input" placeholder="0755" />
+          </label>
+          <label class="task-tile">
+            <span class="task-tile__label">文件权限</span>
+            <input v-model="form.file_mode" class="task-tile__input" placeholder="0644" />
+          </label>
         </template>
-
-        <div class="modal-form__footer">
-          <AppButton variant="primary" :loading="submitting" @click="submitForm">
-            {{ editingId ? "保存" : "添加挂载点" }}
-          </AppButton>
-        </div>
       </div>
-    </AppModal>
+      <template #footer>
+        <AppButton
+          type="button"
+          variant="primary"
+          :disabled="submitting"
+          @click="submitForm"
+        >
+          {{ submitting ? "保存中…" : editingId ? "保存挂载点" : "添加挂载点" }}
+        </AppButton>
+      </template>
+    </TaskTileDialog>
 
     <FolderPickerModal
       :open="pickerOpen"
       selectable-account
       :accounts="accounts"
+      :account-id="form.account_id || null"
+      :initial-path="form.root_path"
       @close="pickerOpen = false"
       @resolve="onFolderPicked"
     />
@@ -891,6 +959,27 @@ defineExpose({
   gap: 16px;
 }
 
+.task-panel-card {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  overflow: visible;
+}
+
+.task-panel-card :deep(.admin-panel-table-wrap) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.task-panel-card :deep(.admin-empty-state) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
 .fuse-mount-root-input {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 13px;
@@ -898,45 +987,6 @@ defineExpose({
 
 .fuse-mount-table-wrap {
   overflow: visible;
-}
-
-.fuse-mount-table {
-  table-layout: fixed;
-}
-
-.fuse-mount-table th:nth-child(1),
-.fuse-mount-table td:nth-child(1) {
-  width: 20%;
-}
-
-.fuse-mount-table th:nth-child(2),
-.fuse-mount-table td:nth-child(2) {
-  width: 30%;
-}
-
-.fuse-mount-table th:nth-child(3),
-.fuse-mount-table td:nth-child(3) {
-  width: 24%;
-}
-
-.fuse-mount-table th:nth-child(4),
-.fuse-mount-table td:nth-child(4) {
-  width: 10%;
-  text-align: center;
-}
-
-.fuse-mount-table th:last-child,
-.fuse-mount-table td:last-child {
-  width: 16%;
-  text-align: center;
-}
-
-.fuse-mount-row {
-  transition: background-color 0.18s ease;
-}
-
-.fuse-mount-row:hover {
-  background: color-mix(in srgb, var(--brand) 3%, var(--surface));
 }
 
 .fuse-mount-main {
@@ -987,14 +1037,10 @@ defineExpose({
   word-break: break-all;
 }
 
-.fuse-mount-auto-cell {
-  text-align: center;
-}
-
 .fuse-mount-actions {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
   gap: 6px;
 }
@@ -1011,38 +1057,12 @@ defineExpose({
   cursor: not-allowed;
 }
 
-@media (max-width: 768px) {
-  .fuse-mount-table__source-col,
-  .fuse-mount-table__path-col {
-    display: none;
-  }
-
-  .fuse-mount-table th,
-  .fuse-mount-table td {
-    padding: 10px 8px;
-  }
-
-  .fuse-mount-table th:nth-child(1),
-  .fuse-mount-table td:nth-child(1) {
-    width: auto;
-  }
-
-  .fuse-mount-table th:nth-child(4),
-  .fuse-mount-table td:nth-child(4) {
-    width: 82px;
-    text-align: center;
-  }
-
-}
-
-.fuse-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 420px;
+.fuse-name-tile {
+  grid-column: 1 / -1;
 }
 
 .fuse-form__note {
+  grid-column: 1 / -1;
   margin: 0;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
@@ -1050,33 +1070,6 @@ defineExpose({
   font-size: 12px;
   line-height: 1.5;
   color: var(--text-muted);
-}
-
-.fuse-form__row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.fuse-advanced-toggle {
-  background: none;
-  border: none;
-  color: var(--brand);
-  cursor: pointer;
-  padding: 0;
-  text-align: left;
-  font-size: 13px;
-}
-
-@media (max-width: 720px) {
-  .fuse-form {
-    /* 手机小屏去除固定最小宽度，避免表单横向溢出被裁 */
-    min-width: 0;
-  }
-
-  .fuse-form__row {
-    grid-template-columns: 1fr;
-  }
 }
 
 </style>

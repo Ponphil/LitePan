@@ -11,7 +11,8 @@ const props = withDefaults(defineProps<{
   placeholder?: string;
   showLeafOnly?: boolean;
   readonly?: boolean;
-}>(), { label: "数据来源", placeholder: "选择账号及目录" });
+  ready?: boolean;
+}>(), { label: "数据来源", placeholder: "选择账号及目录", ready: true });
 const emit = defineEmits<{ pick: [] }>();
 const store = useAccountsStore();
 const account = computed(() => store.accounts.find((a) => a.id === props.accountId));
@@ -20,6 +21,7 @@ const { display, title } = useAccountPathLabel({
   accountId: () => props.accountId,
   path: () => props.path,
   showLeafOnly: props.showLeafOnly,
+  ready: () => props.ready,
 });
 </script>
 

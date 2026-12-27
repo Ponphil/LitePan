@@ -8,16 +8,22 @@ const props = withDefaults(
   defineProps<{
     panelHidden: boolean;
     settingsLabel?: string;
+    showSettings?: boolean;
   }>(),
-  { settingsLabel: "打开设置" },
+  { settingsLabel: "打开设置", showSettings: true },
 );
 
 const emit = defineEmits<{ "show-panel": []; "open-settings": [] }>();
 
-const items = computed<DropdownMenuItem[]>(() => [
-  { key: "show-panel", label: "打开信息面板", type: "action" },
-  { key: "open-settings", label: props.settingsLabel, type: "action" },
-]);
+const items = computed<DropdownMenuItem[]>(() => {
+  const list: DropdownMenuItem[] = [
+    { key: "show-panel", label: "打开信息面板", type: "action" },
+  ];
+  if (props.showSettings) {
+    list.push({ key: "open-settings", label: props.settingsLabel, type: "action" });
+  }
+  return list;
+});
 
 function onSelect(key: string) {
   if (key === "show-panel") emit("show-panel");

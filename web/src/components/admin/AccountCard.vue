@@ -18,6 +18,10 @@ const emit = defineEmits<{
 const driverLabel = computed(() => props.driver?.display_name || props.account.driver_type);
 const color = computed(() => props.driver?.card_color || "");
 const logo = computed(() => props.driver?.card_logo || "");
+const watermark = computed(() => {
+  const source = (props.account.driver_type || props.driver?.name || driverLabel.value || "").trim();
+  return source ? source.split(/[_\s-]+/)[0].toUpperCase() : "";
+});
 const createdAt = computed(() =>
   props.account.created_at ? formatTime(props.account.created_at).replace(/:\d{2}$/, "") : "",
 );
@@ -78,6 +82,7 @@ function onMenuSelect(key: string) {
 <template>
   <div class="acc-card" :class="{ 'is-auth-error': hasAuthError, 'is-cooldown': isCooldown }">
     <span class="acc-card__bar" :class="statusClass" />
+    <span v-if="watermark" class="acc-card__watermark" aria-hidden="true">{{ watermark }}</span>
 
     <div class="acc-card__menu">
       <AppDropdown
@@ -161,6 +166,30 @@ function onMenuSelect(key: string) {
 }
 .acc-card__bar.is-inactive {
   background: linear-gradient(180deg, #9ca3af, #6b7280);
+}
+
+.acc-card__watermark {
+  position: absolute;
+  z-index: 0;
+  right: 14px;
+  bottom: -10px;
+  max-width: 86%;
+  overflow: hidden;
+  color: var(--brand);
+  font-family: var(--font-mono, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace);
+  font-size: 64px;
+  font-weight: 600;
+  letter-spacing: -.075em;
+  line-height: .9;
+  opacity: .07;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 24%, #000 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 24%, #000 100%);
+}
+.acc-card:hover .acc-card__watermark {
+  opacity: .095;
 }
 
 .acc-card__menu {

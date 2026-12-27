@@ -20,12 +20,14 @@ const props = withDefaults(
     barSegments: Segment[];
     setupTitle: string;
     setupRows: Array<{ label: string; value: string }>;
+    showSettings?: boolean;
   }>(),
   {
     ringPercent: null,
     ringCaption: "",
     barLabel: "任务信号",
     totalUnit: "个任务",
+    showSettings: true,
   },
 );
 
@@ -74,14 +76,6 @@ const detailsExpanded = ref(false);
     :aria-label="`${heading}信息栏`"
   >
     <div class="signal-band__layout">
-      <button
-        type="button"
-        class="signal-band__dismiss"
-        title="隐藏信息栏"
-        aria-label="隐藏信息栏"
-        @click="emit('dismiss', $event)"
-      >HIDE</button>
-
       <div class="signal-band__lead">
         <div class="signal-band__heading">{{ heading }}</div>
         <div class="signal-band__gauge">
@@ -142,8 +136,12 @@ const detailsExpanded = ref(false);
         </ul>
       </div>
 
-      <div class="signal-band__mobile-actions">
+      <div
+        v-if="showSettings || $slots.metrics || $slots.actions"
+        class="signal-band__mobile-actions"
+      >
         <button
+          v-if="showSettings"
           type="button"
           class="signal-band__mobile-action signal-band__mobile-action--settings"
           :title="setupHint ? `${setupTitle} · ${setupHint}` : setupTitle"
@@ -152,6 +150,7 @@ const detailsExpanded = ref(false);
         >
           <SvgIcon name="hand-settings" :size="15" />
         </button>
+        <slot name="actions" />
         <button
           v-if="$slots.metrics || $slots.actions"
           type="button"
@@ -170,12 +169,9 @@ const detailsExpanded = ref(false);
       </div>
 
       <div class="signal-band__right">
-        <slot name="metrics" />
-        <div
-          class="signal-band__actions"
-          :class="{ 'signal-band__actions--settings-only': !$slots.actions }"
-        >
+        <div class="signal-band__tools">
           <button
+            v-if="showSettings"
             type="button"
             class="band-action band-action--settings"
             :title="setupHint ? `${setupTitle} · ${setupHint}` : setupTitle"
@@ -185,6 +181,18 @@ const detailsExpanded = ref(false);
             <SvgIcon name="hand-settings" :size="16" />
           </button>
           <slot name="actions" />
+          <button
+            type="button"
+            class="signal-band__dismiss"
+            title="隐藏信息栏"
+            aria-label="隐藏信息栏"
+            @click="emit('dismiss', $event)"
+          >HIDE</button>
+        </div>
+        <div class="signal-band__summary">
+          <div class="signal-band__summary-inner">
+            <slot name="metrics" />
+          </div>
         </div>
       </div>
     </div>
@@ -215,7 +223,7 @@ const detailsExpanded = ref(false);
 .signal-band__layout {
   position: relative;
   display: grid;
-  grid-template-columns: clamp(174px, 21%, 282px) minmax(0, 1fr) minmax(260px, 24%);
+  grid-template-columns: clamp(174px, 21%, 282px) minmax(0, 1fr) minmax(280px, 25%);
   min-height: 126px;
 }
 
@@ -340,20 +348,22 @@ const detailsExpanded = ref(false);
 .signal-band__legend--brand b { color: var(--band-blue); }
 
 .signal-band__right {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  min-width: 0;
-  padding: 22px 15px 12px 17px;
-  gap: 12px;
-}
-
-.signal-band__actions {
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  min-width: 0;
+  padding: 10px 16px 12px 22px;
+}
+
+.signal-band__tools {
+  display: flex;
+  justify-content: flex-end;
   align-items: center;
   gap: 2px;
+  height: 27px;
 }
+
+.signal-band__summary { display: flex; flex: 1; align-items: center; min-width: 0; }
+.signal-band__summary-inner { width: 100%; min-width: 0; }
 
 .signal-band__mobile-actions {
   display: none;
@@ -367,7 +377,7 @@ const detailsExpanded = ref(false);
   transform: rotate(180deg);
 }
 
-.signal-band__actions :deep(.band-action),
+.signal-band__tools :deep(.band-action),
 .signal-band__dismiss {
   border: 0;
   background: transparent;
@@ -375,53 +385,39 @@ const detailsExpanded = ref(false);
   cursor: pointer;
 }
 
-.signal-band__actions :deep(.band-action) {
+.signal-band__tools :deep(.band-action) {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 28px;
+  width: 27px;
+  height: 26px;
   padding: 0;
   border-radius: var(--radius-xs);
 }
 
-.signal-band__actions :deep(.band-action:enabled:hover) {
+.signal-band__tools :deep(.band-action:enabled:hover) {
   color: var(--brand);
   background: color-mix(in srgb, var(--band-blue) 10%, transparent);
 }
 
-.signal-band__actions :deep(.band-action--settings) {
-  color: var(--brand);
-  background: color-mix(in srgb, var(--band-blue) 13%, transparent);
-}
-
-.signal-band__actions :deep(.band-action--settings:hover) {
-  background: color-mix(in srgb, var(--band-blue) 22%, transparent);
-}
-
-.signal-band__actions :deep(.band-action--danger:enabled:hover) {
+.signal-band__tools :deep(.band-action--danger:enabled:hover) {
   color: var(--danger);
 }
 
-.signal-band__actions :deep(.band-action:disabled) {
+.signal-band__tools :deep(.band-action:disabled) {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
 .signal-band__dismiss {
-  position: absolute;
-  z-index: 1;
-  top: 7px;
-  right: 10px;
-  padding: 4px 6px;
-  font: 650 10px var(--font-sans);
+  height: 26px;
+  margin-left: 1px;
+  padding: 0 4px;
+  font: 700 9.5px var(--font-sans);
   letter-spacing: 0.15em;
-  opacity: 0;
-  transition: opacity 0.16s ease, color 0.16s ease;
+  white-space: nowrap;
 }
 
 .signal-band__dismiss:hover { color: var(--band-warn); }
-.signal-band:hover .signal-band__dismiss,
-.signal-band:focus-within .signal-band__dismiss { opacity: 1; }
 .signal-band__layout :deep(button:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 @container (max-width: 920px) {
@@ -434,7 +430,6 @@ const detailsExpanded = ref(false);
   .signal-band__layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
   .signal-band__chart { border-right: 0; padding-top: 26px; }
   .signal-band__right { grid-column: 1 / -1; border-top: 1px solid var(--band-rule); padding-block: 10px; }
-  .signal-band__actions { flex-direction: row; }
 }
 
 @media (max-width: 768px) {
@@ -482,14 +477,31 @@ const detailsExpanded = ref(false);
     background: color-mix(in srgb, var(--band-blue) 22%, transparent);
   }
 
+  .signal-band__mobile-actions :deep(.band-action) {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  .signal-band__mobile-actions :deep(.band-action:enabled:hover) {
+    color: var(--brand);
+    background: color-mix(in srgb, var(--band-blue) 10%, transparent);
+  }
+
   .signal-band__dismiss { display: none; }
+  .signal-band__tools { display: none; }
 
   .signal-band__heading,
   .signal-band__ring-label span,
   .signal-band__chart-head > span,
-  .signal-band__ticks,
-  .signal-band__actions--settings-only,
-  .signal-band__actions .band-action--settings { display: none; }
+  .signal-band__ticks { display: none; }
 
   .signal-band__lead {
     padding: 9px 0 8px 9px;
@@ -533,15 +545,9 @@ const detailsExpanded = ref(false);
     pointer-events: auto;
   }
 
-  .signal-band__actions { flex-direction: row; margin-inline-start: 6px; }
 }
 
 @media (hover: none) {
-  .signal-band__dismiss { opacity: 1; min-height: 32px; min-width: 44px; }
-  .signal-band__actions :deep(.band-action:not(.band-action--settings)) { height: 36px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .signal-band__dismiss { transition: none; }
+  .signal-band__mobile-actions :deep(.band-action) { height: 36px; }
 }
 </style>

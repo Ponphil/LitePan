@@ -1258,6 +1258,16 @@ defineExpose({
                 </div>
               </template>
             </AppDropdown>
+            <AppButton
+              v-if="!detailOpen"
+              type="button"
+              size="sm"
+              class="scrape-head-action"
+              :variant="running ? 'secondary' : 'primary'"
+              @click="running ? stopScrape() : startScrape()"
+            >
+              {{ running ? "停止刮削" : "开始刮削" }}
+            </AppButton>
           </div>
         </div>
         <div v-if="searchOpen" class="scrape-feature__search">
@@ -1563,6 +1573,7 @@ defineExpose({
   flex: 0 0 auto;
   min-height: 46px;
   padding: 7px 12px;
+  flex-wrap: wrap;
   overflow-x: auto;
   scrollbar-width: thin;
   border-radius: inherit;
@@ -1582,6 +1593,7 @@ defineExpose({
 }
 .scrape-panel__head h2 { margin: 0 4px 0 0; font-size: 14px; font-weight: 750; }
 .scrape-panel__head-actions { margin-left: auto; }
+.scrape-head-action { flex: 0 0 auto; }
 .scrape-types { padding-inline: 2px; }
 .scrape-scope-button, .scrape-icon-btn, .scrape-filter {
   min-height: 29px;
@@ -1759,6 +1771,17 @@ defineExpose({
   .scrape-head-select--task { width: 86px; }
   .scrape-head-select--type, .scrape-head-select--status, .scrape-filter--live { display: none; }
   .scrape-desktop-only { display: none !important; }
+  .scrape-head-action {
+    position: fixed;
+    right: max(14px, calc(env(safe-area-inset-right) + 14px));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    z-index: 60;
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 999px;
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--brand) 32%, transparent);
+  }
+  .scrape-head-action:disabled { box-shadow: none; }
   .scrape-scope-button { max-width: 72px; overflow: hidden; text-overflow: ellipsis; }
   .scrape-mobile-filter, .scrape-mobile-more { display: grid; }
   .scrape-mobile-filter { position: relative; }

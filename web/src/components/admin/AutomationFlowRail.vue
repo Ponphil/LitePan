@@ -17,10 +17,13 @@ withDefaults(defineProps<{
 
 <template>
         <aside class="flow-rail" aria-label="流程预览">
+          <span class="flow-rail-mark" aria-hidden="true">FLOW</span>
           <div class="flow-rail-head">
-            <h2 class="flow-rail-title">流程预览</h2>
+            <p class="flow-rail-kicker">AUTOMATION / FLOW</p>
             <span class="flow-rail-count">{{ items.length }} 步</span>
           </div>
+          <h2 class="flow-rail-title">流程预览</h2>
+          <p class="flow-rail-lead">每一步，按顺序发生。</p>
 
           <div v-if="items.length" class="flow-rail-steps">
             <div
@@ -64,14 +67,38 @@ withDefaults(defineProps<{
 
 <style scoped>
 .flow-rail {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   height: 100%;
-  padding: 22px 19px 18px;
-  background: var(--admin-sidebar-bg);
-  color: #fff;
+  padding: 30px 22px 20px;
+  overflow: hidden;
+  border-right: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--brand) 3%, var(--surface-sunken));
+  color: var(--text);
+}
+
+.flow-rail-mark {
+  position: absolute;
+  z-index: 0;
+  top: 130px;
+  left: 6px;
+  color: var(--brand);
+  font: 600 78px/.8 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: -.07em;
+  opacity: .055;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(135deg, #000 0, #000 58%, transparent 100%);
+  mask-image: linear-gradient(135deg, #000 0, #000 58%, transparent 100%);
+}
+
+.flow-rail > :not(.flow-rail-mark) {
+  position: relative;
+  z-index: 1;
 }
 
 .flow-rail-head {
@@ -81,17 +108,33 @@ withDefaults(defineProps<{
   gap: 8px;
 }
 
-.flow-rail-title {
+.flow-rail-kicker {
   margin: 0;
-  color: #fff;
-  font-size: 17px;
+  color: var(--brand);
+  font: 600 9px/1.4 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+
+.flow-rail-title {
+  margin: 26px 0 0;
+  color: var(--text);
+  font-size: 30px;
   font-weight: 650;
-  letter-spacing: -0.01em;
+  letter-spacing: -.05em;
+  line-height: 1.15;
+}
+
+.flow-rail-lead {
+  margin: 7px 0 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.6;
 }
 
 .flow-rail-count {
-  color: rgba(255, 255, 255, 0.62);
-  font-size: 11px;
+  color: var(--text-muted);
+  font-size: 10.5px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -99,8 +142,8 @@ withDefaults(defineProps<{
 .flow-rail-steps {
   position: relative;
   flex: 1 1 auto;
-  margin: 18px -4px 0;
-  padding: 0 4px 2px;
+  margin: 20px 0 0;
+  padding: 0;
 }
 
 .flow-rail-item {
@@ -119,7 +162,7 @@ withDefaults(defineProps<{
   bottom: 3px;
   width: 1px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--border);
 }
 
 .flow-rail-item:last-child {
@@ -133,10 +176,10 @@ withDefaults(defineProps<{
   place-items: center;
   width: 22px;
   height: 22px;
-  border: 1px solid rgba(255, 255, 255, 0.26);
+  border: 1px solid var(--border);
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
+  background: var(--surface);
+  color: var(--text-muted);
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1;
@@ -147,8 +190,9 @@ withDefaults(defineProps<{
 }
 
 .flow-rail-item.trigger .flow-rail-dot {
-  border-color: rgba(255, 255, 255, 0.4);
-  background: rgba(255, 255, 255, 0.16);
+  border-color: color-mix(in srgb, var(--brand) 30%, var(--border));
+  background: color-mix(in srgb, var(--brand) 12%, var(--surface));
+  color: var(--brand);
   font-size: 11px;
 }
 
@@ -158,7 +202,7 @@ withDefaults(defineProps<{
 }
 
 .flow-rail-item-title {
-  color: #fff;
+  color: var(--text);
   font-size: 13.5px;
   font-weight: 700;
   line-height: 1.45;
@@ -174,13 +218,13 @@ withDefaults(defineProps<{
 }
 
 .flow-rail-meta {
-  color: rgba(255, 255, 255, 0.58);
+  color: var(--text-muted);
   font-size: 11px;
   line-height: 1.45;
 }
 
 .flow-rail-condition {
-  color: rgba(255, 255, 255, 0.5);
+  color: color-mix(in srgb, var(--text-muted) 75%, transparent);
   font-size: 10.5px;
   line-height: 1.45;
 }
@@ -188,25 +232,26 @@ withDefaults(defineProps<{
 .flow-rail-condition::before {
   content: "·";
   margin-right: 4px;
-  opacity: 0.7;
+  opacity: .7;
 }
 
 .flow-rail-error {
   margin-top: 4px;
-  color: #ffe1e1;
+  color: var(--danger);
   font-size: 11.5px;
   font-weight: 650;
   line-height: 1.5;
 }
 
 .flow-rail-item.error .flow-rail-dot {
-  border-color: rgba(255, 255, 255, 0.38);
-  background: rgba(239, 68, 68, 0.22);
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+  color: var(--danger);
 }
 
 .flow-rail-empty {
   margin: 18px 0 0;
-  color: rgba(255, 255, 255, 0.62);
+  color: var(--text-muted);
   font-size: 11.5px;
   line-height: 1.5;
 }
@@ -218,8 +263,8 @@ withDefaults(defineProps<{
   gap: 6px;
   margin-top: auto;
   padding-top: 17px;
-  border-top: 1px solid rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.62);
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
   font-size: 11.5px;
   font-weight: 650;
   line-height: 1.4;
@@ -230,11 +275,11 @@ withDefaults(defineProps<{
 }
 
 .flow-rail-status.ok {
-  color: #b9f7dc;
+  color: var(--success);
 }
 
 .flow-rail-status.error {
-  color: #ffe1e1;
+  color: var(--danger);
 }
 
 .flow-rail-status-dot {

@@ -91,10 +91,12 @@ const (
 	KeyMOClassificationEnabled = "mo_classification_enabled"
 	KeyMOClassificationConfig  = "mo_classification_config"
 	// 界面偏好：信息条（仪表带）在各页的开合状态，随备份一起导入导出。
-	KeyUIBandHiddenStrm     = "ui_band_hidden_strm"
-	KeyUIBandHiddenCache    = "ui_band_hidden_cache"
-	KeyUIBandHiddenOrganize = "ui_band_hidden_organize"
-	KeyUIBandHiddenFuse     = "ui_band_hidden_fuse"
+	KeyUIBandHiddenStrm       = "ui_band_hidden_strm"
+	KeyUIBandHiddenCache      = "ui_band_hidden_cache"
+	KeyUIBandHiddenOrganize   = "ui_band_hidden_organize"
+	KeyUIBandHiddenFuse       = "ui_band_hidden_fuse"
+	KeyUIBandHiddenAutomation = "ui_band_hidden_automation"
+	KeyUIBandGuideTaskSeen    = "ui_band_guide_task_seen"
 )
 
 // Type 决定后台表单控件与校验方式。
@@ -227,6 +229,9 @@ func defaultSpecs() []Spec {
 		{Key: KeyUIBandHiddenCache, Type: TypeBool, Default: "false", Hidden: true, SilentLog: true},
 		{Key: KeyUIBandHiddenOrganize, Type: TypeBool, Default: "false", Hidden: true, SilentLog: true},
 		{Key: KeyUIBandHiddenFuse, Type: TypeBool, Default: "false", Hidden: true, SilentLog: true},
+		{Key: KeyUIBandHiddenAutomation, Type: TypeBool, Default: "false", Hidden: true, SilentLog: true},
+		// 任务页信息面板新手提示是否已确认；不区分页签，只有点「我知道了」才置 true。
+		{Key: KeyUIBandGuideTaskSeen, Type: TypeBool, Default: "false", Hidden: true, SilentLog: true},
 		boolSpec(KeyMOProxyEnabled, "media_organize", "启用代理", "TMDB 请求经代理出站。", "false"),
 		stringSpec(KeyMOProxyURL, "media_organize", "代理地址", "HTTP/HTTPS 代理地址，例如 http://127.0.0.1:7890。", ""),
 		stringSpec(KeyMOProxyUsername, "media_organize", "代理用户名", "代理认证用户名，无认证可留空。", ""),

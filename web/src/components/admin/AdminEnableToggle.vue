@@ -13,8 +13,8 @@ withDefaults(
     ariaLabel: "任务启用切换",
     onLabel: "启",
     offLabel: "禁",
-    onTitle: "启用",
-    offTitle: "禁用",
+    onTitle: "",
+    offTitle: "",
     disabled: false,
   },
 );
@@ -33,7 +33,7 @@ defineEmits<{ enable: [boolean] }>();
       type="button"
       class="admin-enable-toggle__btn"
       :class="{ 'admin-enable-toggle__btn--active': enabled }"
-      :title="onTitle"
+      :title="onTitle || undefined"
       :disabled="disabled"
       @click="$emit('enable', true)"
     >
@@ -43,7 +43,7 @@ defineEmits<{ enable: [boolean] }>();
       type="button"
       class="admin-enable-toggle__btn"
       :class="{ 'admin-enable-toggle__btn--active': !enabled }"
-      :title="offTitle"
+      :title="offTitle || undefined"
       :disabled="disabled"
       @click="$emit('enable', false)"
     >

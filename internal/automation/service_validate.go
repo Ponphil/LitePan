@@ -310,8 +310,8 @@ func (s *Service) normalizeInput(ctx context.Context, in RuleInput) (RuleInput, 
 	if len(in.Actions) == 0 {
 		return in, domain.Errorf(domain.CodeValidation, "至少需要添加一个执行动作")
 	}
-	if len(in.Actions) > 12 {
-		return in, domain.Errorf(domain.CodeValidation, "当前最多支持 12 个动作")
+	if len(in.Actions) > 16 {
+		return in, domain.Errorf(domain.CodeValidation, "当前最多支持 16 个动作")
 	}
 	for i := range in.Actions {
 		if in.Actions[i].ID == "" {

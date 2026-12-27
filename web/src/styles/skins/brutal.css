@@ -428,6 +428,10 @@
   border-color: var(--brutal-ink);
 }
 
+:root[data-skin="brutal"] .global-chrome .tabbar__tabs--header .tabbar__tab--active::after {
+  display: none;
+}
+
 /* ===== 首页文件表格：表格容器不使用硬阴影，工具栏只保留下边线，避免双框错位 ===== */
 :root[data-skin="brutal"] .browser__frame:not(.browser__frame--grid) {
   box-shadow: none;
@@ -559,12 +563,10 @@
 :root[data-skin="brutal"] label.folder-selector__search > input,
 :root[data-skin="brutal"] label.scrape-scope-picker__search > input,
 :root[data-skin="brutal"] label.archive-preview__search > input,
-:root[data-skin="brutal"] .tool-search__box > input,
 :root[data-skin="brutal"] .upload-task-panel label.search-box > input:focus,
 :root[data-skin="brutal"] label.folder-selector__search > input:focus,
 :root[data-skin="brutal"] label.scrape-scope-picker__search > input:focus,
-:root[data-skin="brutal"] label.archive-preview__search > input:focus,
-:root[data-skin="brutal"] .tool-search__box > input:focus {
+:root[data-skin="brutal"] label.archive-preview__search > input:focus {
   appearance: none !important;
   -webkit-appearance: none !important;
   border: 0 !important;
@@ -574,11 +576,10 @@
   box-shadow: none !important;
 }
 
-/* 目录选择器和工具搜索原本是软色块，野兽主题只保留一层清晰外框。 */
+/* 目录选择器原本是软色块，野兽主题只保留一层清晰外框。 */
 :root[data-skin="brutal"] .folder-selector__search,
 :root[data-skin="brutal"] .scrape-scope-picker__search,
-:root[data-skin="brutal"] .archive-preview__search,
-:root[data-skin="brutal"] .tool-search__box {
+:root[data-skin="brutal"] .archive-preview__search {
   border: 1px solid var(--brutal-ink);
   border-radius: 0;
   background: #fff;

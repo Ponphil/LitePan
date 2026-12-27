@@ -86,11 +86,6 @@ const nav = computed(() =>
 const firstVisiblePageKey = computed(
   () => nav.value[0]?.key ?? "dashboard",
 );
-function navigateCrumb(to?: { page: string; tab?: string }) {
-  if (!to) return;
-  void router.push({ query: to });
-}
-
 function normalize(value: unknown): string {
   const v = String(value ?? "").trim();
   if (mustChangePassword.value && v !== "settings") return "settings";
@@ -99,28 +94,6 @@ function normalize(value: unknown): string {
 
 const page = ref(normalize(route.query.page));
 provideAdminPageContext(page);
-
-const currentPageMeta = computed(() =>
-  menuPages.value.find((item) => item.key === page.value),
-);
-
-const pageTitle = computed(() => currentPageMeta.value?.label ?? "后台");
-
-const crumbs = computed(() => {
-  const pageMeta = currentPageMeta.value;
-  const queryTab = String(route.query.tab ?? "");
-  const tabLabel = pageMeta?.tabs.find((tab) => tab.key === queryTab)?.label;
-  const items: { label: string; to?: { page: string; tab?: string } }[] = [
-    { label: "后台", to: { page: firstVisiblePageKey.value } },
-  ];
-  if (pageMeta && tabLabel) {
-    items.push({ label: pageTitle.value, to: { page: page.value, tab: pageMeta.defaultTab } });
-    items.push({ label: tabLabel });
-  } else {
-    items.push({ label: pageTitle.value });
-  }
-  return items;
-});
 
 const adminHomeReturnMode = ref<"sidebar" | "top_icon">("top_icon");
 const cachedPageComponents: Record<string, Component> = {
@@ -317,9 +290,6 @@ onMounted(async () => {
     :nav="nav"
     :appearance="menuAppearance"
     :model-value="page"
-    :page-title="pageTitle"
-    :crumbs="crumbs"
-    @navigate="navigateCrumb"
     :home-return-mode="adminHomeReturnMode"
     :locked-keys="mustChangePassword ? navKeys.filter((k) => k !== 'settings') : []"
     :nav-loading="menuConfigState === 'loading'"

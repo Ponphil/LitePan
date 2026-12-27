@@ -40,7 +40,10 @@ import {
   type QuickMediaOrganizeSource,
 } from "@/api/mediaOrganize";
 import AdminEmptyState from "@/components/admin/AdminEmptyState.vue";
-import AdminRunStatusCell from "@/components/admin/AdminRunStatusCell.vue";
+import AdminStateBadge from "@/components/admin/AdminStateBadge.vue";
+import AdminList from "@/components/admin/AdminList.vue";
+import type { AdminListColumn } from "@/components/admin/adminList";
+import AdminRunReport from "@/components/admin/AdminRunReport.vue";
 import AdminTableActionBtn from "@/components/admin/AdminTableActionBtn.vue";
 import AdminRowActions from "@/components/admin/AdminRowActions.vue";
 import type { AdminRunStatusVariant } from "@/components/admin/adminRunStatus";
@@ -55,6 +58,7 @@ import AppSelect from "@/components/base/AppSelect.vue";
 import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
 import { useAdminPageLoading } from "@/composables/useAdminLoadingBar";
 import { useConditionalPolling } from "@/composables/useConditionalPolling";
+import { useAccountPathLabel } from "@/composables/useAccountPathLabel";
 import { findDustTarget, useDustRemoval } from "@/composables/useDustRemoval";
 import {
   useOrganizePlanPreview,
@@ -131,6 +135,18 @@ const quickStopping = ref(false);
 
 const tasks = ref<MediaOrganizeTask[]>([]);
 const organizeTaskList = ref<HTMLElement | null>(null);
+
+const organizeColumns: AdminListColumn[] = [
+  { key: "task", label: "任务", width: "20%", mobileWidth: "44%", truncate: true },
+  { key: "target", label: "目标目录", width: "24%", hideOnMobile: true },
+  { key: "status", label: "状态", width: "34%", mobileWidth: "auto", mobileMinWidth: "160px" },
+  { key: "actions", label: "操作", width: "22%" },
+];
+
+function setOrganizeTaskList(el: HTMLElement | null) {
+  organizeTaskList.value = el;
+}
+
 const { removeWithDust } = useDustRemoval();
 const refreshing = ref(false);
 const listReady = ref(false);
@@ -153,6 +169,15 @@ const nextActionModeLabel = computed(() => {
   if (form.action_type === "move") return props.quickSource ? "原地整理" : "原地重命名";
   return props.quickSource ? "整理到其他目录" : "移动到新目录";
 });
+const { display: organizeSourceDisplay } = useAccountPathLabel({
+  accounts: () => accounts.value,
+  accountId: () => form.account_id,
+  path: () => form.target_directory,
+});
+const organizeRailFacts = computed(() => [
+  { label: "整理目录", value: organizeSourceDisplay.value || "未选择" },
+  { label: "操作方式", value: actionModeLabel.value },
+]);
 
 const targetDirLabel = computed(() => isQuickMove.value && directToTarget.value === "true" ? "目标目录" : "目标根目录");
 if (props.quickSource) {
@@ -415,10 +440,6 @@ watch(
   { immediate: true },
 );
 
-function accountName(id: number): string {
-  return accounts.value.find((a) => a.id === id)?.name ?? `#${id}`;
-}
-
 const rootDirDisplay = computed(() => (form.target_root || "").trim());
 
 const rootDirTitle = computed(() => rootDirDisplay.value || "点击浏览选择目录");
@@ -444,18 +465,6 @@ function statusText(task: MediaOrganizeTask): string {
   if ((task.last_run_result?.abnormal_skipped || 0) > 0) return "已完成，需关注";
   if (task.last_run_result) return "已完成";
   return "未执行";
-}
-
-function statusTitle(task: MediaOrganizeTask): string {
-  const result = task.last_run_result;
-  if (!result) {
-    if (task.status === "stopping") return "任务正在停止，当前操作完成后退出";
-    return isTaskActive(task) ? "任务正在执行" : "任务尚未执行";
-  }
-  if (result.stopped) {
-    return `已停止：总数 ${result.total || 0}，改名 ${result.renamed || 0}，移动 ${result.moved || 0}，跳过 ${result.skipped || 0}，失败 ${result.failed || 0}，未执行 ${result.pending || 0}`;
-  }
-  return `总数 ${result.total || 0}，改名 ${result.renamed || 0}，移动 ${result.moved || 0}，跳过 ${result.skipped || 0}（无需处理 ${result.normal_skipped || 0} / 需关注 ${result.abnormal_skipped || 0}），失败 ${result.failed || 0}，未执行 ${result.pending || 0}`;
 }
 
 function resultSummary(task: MediaOrganizeTask): string {
@@ -1070,99 +1079,90 @@ defineExpose({
 </script>
 
 <template>
-  <div :class="{ 'organize-panel': !quickSource }">
+  <div>
     <AdminEmptyState
       v-if="!quickSource && listReady && !refreshing && !tasks.length"
       icon="hand-folder"
       title="还没有整理任务"
-      description="添加整理任务后，可以预览整理目标，并在确认无误后手动执行。"
-    >
-      <AppButton type="button" variant="primary" @click="openCreate">添加第一个任务</AppButton>
-    </AdminEmptyState>
+    />
 
-    <div v-else-if="tasks.length" class="admin-panel-table-wrap">
-      <table class="admin-table organize-table">
-        <thead>
-          <tr>
-            <th>任务</th>
-            <th class="organize-table__target-col">目标目录</th>
-            <th class="organize-table__mode-col">操作方式</th>
-            <th>状态</th>
-            <th class="admin-table__actions">操作</th>
-          </tr>
-        </thead>
-        <tbody ref="organizeTaskList">
-          <tr v-for="task in tasks" :key="task.id" class="organize-task-row" :data-dust-key="`organize-task-${task.id}`">
-            <td>
-              <div class="organize-task-main" :title="`${task.task_name} · ${accountName(task.account_id)}`">
-                <div class="organize-task-name">{{ task.task_name }}</div>
-                <div class="organize-account-sub">{{ accountName(task.account_id) }}</div>
-              </div>
-            </td>
-            <td class="organize-path organize-table__target-col" :title="task.config?.target_directory">{{ task.config?.target_directory || "—" }}</td>
-            <td class="organize-table__mode-col">
-              <span class="organize-mode-badge">{{ task.config?.action_type === "rename" ? "原地" : "移动" }}</span>
-            </td>
-            <td>
-              <AdminRunStatusCell
-                :title="statusTitle(task)"
-                :primary="statusText(task)"
-                :summary="task.last_run_result ? resultSummary(task) : undefined"
-                :variant="organizeStatusVariant(task)"
-                text-layout="column"
-                primary-tone="strong"
-              />
-            </td>
-            <td class="admin-table__actions">
-              <AdminRowActions>
-                <AdminTableActionBtn
-                  v-if="isTaskActive(task)"
-                  icon="stop"
-                  :title="task.status === 'stopping' ? '正在停止' : '停止整理'"
-                  danger
-                  :disabled="task.status === 'stopping'"
-                  @click="handleStop(task)"
-                />
-                <AdminTableActionBtn
-                  v-else
-                  icon="play"
-                  title="预览并执行"
-                  @click="previewPlan(task)"
-                />
-                <AdminTableActionBtn icon="log" title="查看日志" @click="openLogPanel(task)" />
-                <AdminTableActionBtn icon="edit" title="编辑" @click="openEdit(task)" />
-                <AdminTableActionBtn icon="delete" title="删除" danger @click="handleDelete(task)" />
-                <template #menu>
-                  <button
-                    v-if="isTaskActive(task)"
-                    type="button"
-                    class="admin-row-actions__item admin-row-actions__item--danger"
-                    :disabled="task.status === 'stopping'"
-                    @click="handleStop(task)"
-                  >
-                    {{ task.status === "stopping" ? "正在停止" : "停止整理" }}
-                  </button>
-                  <button v-else type="button" class="admin-row-actions__item" @click="previewPlan(task)">
-                    预览执行
-                  </button>
-                  <button type="button" class="admin-row-actions__item" @click="openLogPanel(task)">
-                    查看日志
-                  </button>
-                  <button type="button" class="admin-row-actions__item" @click="openEdit(task)">编辑</button>
-                  <button
-                    type="button"
-                    class="admin-row-actions__item admin-row-actions__item--danger"
-                    @click="handleDelete(task)"
-                  >
-                    删除
-                  </button>
-                </template>
-              </AdminRowActions>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <AdminList
+      v-else-if="tasks.length"
+      :columns="organizeColumns"
+      :rows="tasks"
+      row-key="id"
+      :row-attrs="task => ({ 'data-dust-key': `organize-task-${task.id}` })"
+      :body-ref="setOrganizeTaskList"
+    >
+      <template #cell-task="{ row: task }">
+        <div class="organize-task-line">
+          <span class="organize-task-name">{{ task.task_name }}</span>
+          <AdminStateBadge
+            text-only
+            tone="brand"
+            :aria-label="`操作方式：${task.config?.action_type === 'rename' ? '原地' : '移动'}`"
+          >
+            {{ task.config?.action_type === "rename" ? "原地" : "移动" }}
+          </AdminStateBadge>
+        </div>
+      </template>
+      <template #cell-target="{ row: task }">
+        <div class="organize-path">{{ task.config?.target_directory || "—" }}</div>
+      </template>
+      <template #cell-status="{ row: task }">
+        <AdminRunReport
+          :variant="organizeStatusVariant(task)"
+          :label="statusText(task)"
+          :summary="task.last_run_result ? resultSummary(task) : ''"
+        />
+      </template>
+      <template #cell-actions="{ row: task }">
+        <AdminRowActions>
+          <AdminTableActionBtn
+            v-if="isTaskActive(task)"
+            icon="stop"
+            :title="task.status === 'stopping' ? '正在停止' : '停止整理'"
+            danger
+            :disabled="task.status === 'stopping'"
+            @click="handleStop(task)"
+          />
+          <AdminTableActionBtn
+            v-else
+            icon="play"
+            title="预览并执行"
+            @click="previewPlan(task)"
+          />
+          <AdminTableActionBtn icon="log" title="查看日志" @click="openLogPanel(task)" />
+          <AdminTableActionBtn icon="edit" title="编辑" @click="openEdit(task)" />
+          <AdminTableActionBtn icon="delete" title="删除" danger @click="handleDelete(task)" />
+          <template #menu>
+            <button
+              v-if="isTaskActive(task)"
+              type="button"
+              class="admin-row-actions__item admin-row-actions__item--danger"
+              :disabled="task.status === 'stopping'"
+              @click="handleStop(task)"
+            >
+              {{ task.status === "stopping" ? "正在停止" : "停止整理" }}
+            </button>
+            <button v-else type="button" class="admin-row-actions__item" @click="previewPlan(task)">
+              预览执行
+            </button>
+            <button type="button" class="admin-row-actions__item" @click="openLogPanel(task)">
+              查看日志
+            </button>
+            <button type="button" class="admin-row-actions__item" @click="openEdit(task)">编辑</button>
+            <button
+              type="button"
+              class="admin-row-actions__item admin-row-actions__item--danger"
+              @click="handleDelete(task)"
+            >
+              删除
+            </button>
+          </template>
+        </AdminRowActions>
+      </template>
+    </AdminList>
 
     <div v-if="logTaskId && !quickSource" class="organize-log-panel">
       <header class="organize-log-panel__head">
@@ -1209,6 +1209,9 @@ defineExpose({
       :title="quickSource ? '整理此目录' : editingId ? '修改整理任务' : '新建整理任务'"
       :banner-title="quickSource ? '快捷整理' : '整理任务'"
       :banner-sub="quickSource ? 'QUICK ORGANIZE' : 'MEDIA ORGANIZE'"
+      :description="quickSource ? '直接整理当前目录，不再新建整理任务。' : '把云盘里的影片按规则重命名、移动并整理好。'"
+      mark="ORGANIZE"
+      :facts="organizeRailFacts"
       :min-height="quickSource ? 0 : 430"
       @close="closeConfigDialog"
     >
@@ -1721,10 +1724,6 @@ defineExpose({
   overflow-wrap: anywhere;
 }
 
-.organize-panel {
-  padding-bottom: 24px;
-}
-
 .organize-log-panel {
   margin-top: 14px;
   border: 1px solid var(--border);
@@ -1818,39 +1817,15 @@ defineExpose({
   margin-right: 8px;
 }
 
-.organize-table {
-  table-layout: fixed;
-}
-
-.organize-table th:nth-child(1),
-.organize-table td:nth-child(1) {
-  width: 15%;
-}
-
-.organize-table th:nth-child(2),
-.organize-table td:nth-child(2) {
-  width: 41%;
-}
-
-.organize-table th:nth-child(3),
-.organize-table td:nth-child(3) {
-  width: 9%;
-}
-
-.organize-table th:nth-child(4),
-.organize-table td:nth-child(4) {
-  width: 18%;
-}
-
-.organize-task-row:hover {
-  background: color-mix(in srgb, var(--brand) 3%, var(--surface));
-}
-
-.organize-task-main {
+.organize-task-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
 .organize-task-name {
+  min-width: 0;
   font-weight: 700;
   color: var(--text);
   overflow: hidden;
@@ -1858,54 +1833,12 @@ defineExpose({
   white-space: nowrap;
 }
 
-.organize-account-sub {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .organize-path {
+  display: block;
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.organize-mode-badge {
-  display: inline-flex;
-  padding: 4px 8px;
-  border-radius: var(--radius-xs);
-  font-size: 11px;
-  font-weight: 600;
-  background: var(--surface-sunken);
-  color: var(--text-muted);
-}
-
-@media (max-width: 768px) {
-  .organize-table__target-col,
-  .organize-table__mode-col {
-    display: none;
-  }
-
-  .organize-table th,
-  .organize-table td {
-    padding: 10px 8px;
-  }
-
-  .organize-table th:nth-child(1),
-  .organize-table td:nth-child(1) {
-    width: 44%;
-  }
-
-  .organize-table th:nth-child(4),
-  .organize-table td:nth-child(4) {
-    width: auto;
-    min-width: 150px;
-  }
-
 }
 
 .organize-plan-subtitle {

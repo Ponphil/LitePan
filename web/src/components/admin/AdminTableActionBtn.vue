@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref } from "vue";
 
-type AdminTableActionIcon = "play" | "stop" | "edit" | "delete" | "log" | "copy" | "rotate";
+type AdminTableActionIcon = "play" | "stop" | "edit" | "delete" | "log" | "copy" | "rotate" | "download";
 
 withDefaults(
   defineProps<{
@@ -165,6 +165,20 @@ onBeforeUnmount(() => {
         <path d="M3 13V9h4" />
         <path d="M11.7 6A4.5 4.5 0 0 0 4 5.5L3 7" />
         <path d="M4.3 10A4.5 4.5 0 0 0 12 10.5l1-1.5" />
+      </svg>
+      <svg
+        v-else-if="icon === 'download'"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M8 2.5v8" />
+        <path d="m4.8 7.3 3.2 3.2 3.2-3.2" />
+        <path d="M3 13.5h10" />
       </svg>
       <svg
         v-else

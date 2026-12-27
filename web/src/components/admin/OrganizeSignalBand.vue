@@ -42,8 +42,8 @@ const barSegments = computed(() => [
 const outputRows = computed(() => [
   {
     key: "result",
-    label: `已整理 · 跳过 ${formatCount(props.skippedCount)}`,
-    value: formatCount(props.organizedCount),
+    label: "已整理 / 跳过",
+    value: `${formatCount(props.organizedCount)} / ${formatCount(props.skippedCount)}`,
     title: "各任务最近一次运行结果合计",
   },
   { key: "lastRun", label: "最近完成", value: props.lastRunAt || "尚未执行" },
@@ -97,19 +97,57 @@ defineExpose({ reloadSettings: loadLimits });
     @dismiss="emit('dismiss', $event)"
   >
     <template #metrics>
-      <BandMidRows :rows="outputRows" />
-    </template>
-    <template #actions>
-      <button
-        type="button"
-        class="band-action"
-        :disabled="refreshPending"
-        :title="refreshPending ? '刷新中' : '刷新整理任务列表'"
-        aria-label="刷新整理任务列表"
-        @click="emit('refresh')"
-      >
-        <SvgIcon name="hand-sync-alt" :size="14" />
-      </button>
+      <div class="organize-band-metrics">
+        <BandMidRows :rows="outputRows" />
+        <button
+          type="button"
+          class="organize-band-metrics__action"
+          :disabled="refreshPending"
+          :title="refreshPending ? '刷新中' : '刷新整理任务列表'"
+          aria-label="刷新整理任务列表"
+          @click="emit('refresh')"
+        >
+          <SvgIcon name="hand-sync-alt" :size="14" />
+        </button>
+      </div>
     </template>
   </SignalBand>
 </template>
+
+<style scoped>
+.organize-band-metrics {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.organize-band-metrics :deep(.band-metrics) {
+  flex: 1;
+  min-width: 0;
+}
+
+.organize-band-metrics__action {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.organize-band-metrics__action:enabled:hover {
+  color: var(--brand);
+  background: color-mix(in srgb, var(--band-blue) 10%, transparent);
+}
+
+.organize-band-metrics__action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+</style>

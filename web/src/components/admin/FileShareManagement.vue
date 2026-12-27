@@ -1,9 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref } from "vue";
 import { useRoute } from "vue-router";
-import { ApiError } from "@/api/client";
-import AppButton from "@/components/base/AppButton.vue";
-import BandMenuButton from "@/components/admin/band/BandMenuButton.vue";
 import AppTabBar from "@/components/base/AppTabBar.vue";
 import WebDAVSettings from "@/components/admin/WebDAVSettings.vue";
 // 本地挂载面板较大且非默认 tab，按需加载；type-only import 仅用于 ref 类型，不引入代码。
@@ -12,7 +9,6 @@ const FuseManagement = defineAsyncComponent(() => import("@/components/admin/Fus
 import { useSectionTabRoute } from "@/composables/useSectionTabRoute";
 import { getAdminPageTabs } from "@/config/adminMenu";
 import { useSettingsPageDirty } from "@/composables/useSettingsPageDirty";
-import { toast } from "@/composables/useToast";
 
 const WEBDAV_TAB = "webdav";
 const FUSE_TAB = "fuse";
@@ -23,10 +19,8 @@ const tabs = getAdminPageTabs("share");
 const route = useRoute();
 const webdavSettingsRef = ref<InstanceType<typeof WebDAVSettings> | null>(null);
 const fuseMgmtRef = ref<InstanceType<typeof FuseManagementComponent> | null>(null);
-const savingWebdav = ref(false);
 
 const webdavDirty = computed(() => Boolean(webdavSettingsRef.value?.getDirty?.()));
-const fuseBandHidden = computed(() => Boolean(fuseMgmtRef.value?.bandHidden));
 const fuseDirty = computed(() => Boolean(fuseMgmtRef.value?.getDirty?.()));
 
 function normalizeShareTab(tab: string): string {
@@ -71,45 +65,11 @@ const { activeTab, setActiveTab } = useSectionTabRoute(WEBDAV_TAB, VALID_TABS, {
   },
 });
 
-async function saveWebdav() {
-  if (!webdavDirty.value || !webdavSettingsRef.value) return;
-  savingWebdav.value = true;
-  try {
-    await webdavSettingsRef.value.saveSettings(false);
-  } catch (e) {
-    if (!(e instanceof ApiError)) {
-      toast.error("保存失败");
-    }
-  } finally {
-    savingWebdav.value = false;
-  }
-}
 </script>
 
 <template>
   <div class="settings file-share-page">
     <AppTabBar :model-value="activeTab" :tabs="tabs" @update:model-value="setActiveTab">
-      <template #actions>
-        <AppButton
-          v-if="activeTab === WEBDAV_TAB"
-          type="button"
-          variant="primary"
-          :disabled="!webdavDirty || savingWebdav"
-          @click="saveWebdav"
-        >
-          {{ savingWebdav ? "保存中…" : "保存设置" }}
-        </AppButton>
-        <template v-else-if="activeTab === FUSE_TAB">
-          <BandMenuButton
-            v-if="fuseMgmtRef"
-            :panel-hidden="fuseBandHidden"
-            settings-label="打开挂载设置"
-            @show-panel="fuseMgmtRef?.showPanel()"
-            @open-settings="fuseMgmtRef?.openSettings()"
-          />
-          <AppButton type="button" variant="primary" @click="fuseMgmtRef?.openCreate()">添加挂载点</AppButton>
-        </template>
-      </template>
     </AppTabBar>
 
     <keep-alive>

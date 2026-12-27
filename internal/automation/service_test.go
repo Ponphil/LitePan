@@ -1565,3 +1565,30 @@ func TestNormalizeScheduleClock(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeRuleAllowsUpTo16Actions(t *testing.T) {
+	s := New(Options{})
+	actions := make([]RuleAction, 0, 17)
+	for range 16 {
+		actions = append(actions, RuleAction{
+			Type:   domain.AutomationActionDelay,
+			Params: map[string]any{"seconds": 1},
+		})
+	}
+	input := RuleInput{
+		Name:          "动作上限",
+		TriggerType:   domain.AutomationTriggerDaily,
+		TriggerConfig: map[string]any{"time": "07:00"},
+		Actions:       actions,
+	}
+	if _, err := s.normalizeInput(t.Context(), input); err != nil {
+		t.Fatalf("16 个动作应允许保存：%v", err)
+	}
+	input.Actions = append(input.Actions, RuleAction{
+		Type:   domain.AutomationActionDelay,
+		Params: map[string]any{"seconds": 1},
+	})
+	if _, err := s.normalizeInput(t.Context(), input); err == nil || !strings.Contains(err.Error(), "当前最多支持 16 个动作") {
+		t.Fatalf("第 17 个动作应被拒绝，实际错误：%v", err)
+	}
+}

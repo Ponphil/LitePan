@@ -9,6 +9,8 @@ import { toast } from "@/composables/useToast";
 import { confirm } from "@/composables/useConfirm";
 import { useAdminPageLoading } from "@/composables/useAdminLoadingBar";
 import { findDustTarget, useDustRemoval } from "@/composables/useDustRemoval";
+import { getAdminPageTabs } from "@/config/adminMenu";
+import AppTabBar from "@/components/base/AppTabBar.vue";
 import AccountCard from "./AccountCard.vue";
 import AddAccountDialog from "./AddAccountDialog.vue";
 
@@ -19,6 +21,7 @@ const dialogOpen = ref(false);
 const editing = ref<Account | null>(null);
 const accountsGrid = ref<HTMLElement | null>(null);
 const { removeWithDust } = useDustRemoval();
+const tabs = getAdminPageTabs("accounts");
 const initialLoading = computed(() => loading.value && !accounts.value.length);
 useAdminPageLoading("accounts", initialLoading);
 
@@ -97,6 +100,8 @@ onBeforeUnmount(() => window.clearTimeout(refreshTimer));
 
 <template>
   <section class="accounts">
+    <AppTabBar :tabs="tabs" :model-value="tabs[0]?.key ?? ''" />
+
     <div v-if="!initialLoading" ref="accountsGrid" class="accounts__grid">
       <AccountCard
         v-for="acc in accounts"

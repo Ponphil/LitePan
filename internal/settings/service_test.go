@@ -59,7 +59,7 @@ func TestStringAllowEmptyDistinguishesUnsetAndExplicitEmpty(t *testing.T) {
 	}
 }
 
-// 信息条开合这类界面偏好：能持久化、默认关闭、且不写「系统设置已更新」日志。
+// 信息条开合、任务页新手提示这类界面偏好：能持久化、默认关闭、且不写「系统设置已更新」日志。
 func TestUIBandHiddenPrefsArePersistedAndSilent(t *testing.T) {
 	repo := &memoryConfigRepo{values: map[string]string{}}
 	svc, err := New(context.Background(), repo)
@@ -70,7 +70,7 @@ func TestUIBandHiddenPrefsArePersistedAndSilent(t *testing.T) {
 	var logs bytes.Buffer
 	svc.SetLogger(slog.New(slog.NewTextHandler(&logs, nil)))
 
-	for _, key := range []string{KeyUIBandHiddenStrm, KeyUIBandHiddenCache, KeyUIBandHiddenOrganize, KeyUIBandHiddenFuse} {
+	for _, key := range []string{KeyUIBandHiddenStrm, KeyUIBandHiddenCache, KeyUIBandHiddenOrganize, KeyUIBandHiddenFuse, KeyUIBandHiddenAutomation, KeyUIBandGuideTaskSeen} {
 		spec := svc.byKey[key]
 		if spec == nil {
 			t.Fatalf("界面偏好 %s 未注册", key)
@@ -88,6 +88,19 @@ func TestUIBandHiddenPrefsArePersistedAndSilent(t *testing.T) {
 	}
 	if value := repo.values[KeyUIBandHiddenStrm]; value != "true" {
 		t.Fatalf("落库值=%q，期望 true", value)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("界面偏好不应写设置变更日志，实际：%s", logs.String())
+	}
+
+	if err := svc.Update(context.Background(), map[string]string{KeyUIBandGuideTaskSeen: "true"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.Bool(KeyUIBandGuideTaskSeen); !got {
+		t.Fatalf("引导确认写入后=%v，期望 true", got)
+	}
+	if value := repo.values[KeyUIBandGuideTaskSeen]; value != "true" {
+		t.Fatalf("引导确认落库值=%q，期望 true", value)
 	}
 	if logs.Len() != 0 {
 		t.Fatalf("界面偏好不应写设置变更日志，实际：%s", logs.String())

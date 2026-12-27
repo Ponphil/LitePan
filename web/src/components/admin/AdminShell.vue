@@ -16,14 +16,13 @@ interface NavItem {
 
 const SIDEBAR_COLLAPSED_KEY = "litepan-admin-sidebar-collapsed";
 const MOBILE_BREAKPOINT = 768;
+const SIDEBAR_RAIL_BREAKPOINT = 1280;
 
 const props = withDefaults(
   defineProps<{
     nav: NavItem[];
     modelValue: string;
     appearance: AdminMenuAppearance;
-    pageTitle?: string;
-    crumbs?: Array<{ label: string; to?: { page: string; tab?: string } }>;
     lockedKeys?: string[];
     homeReturnMode?: "sidebar" | "top_icon";
     navLoading?: boolean;
@@ -36,19 +35,24 @@ const emit = defineEmits<{
   logout: [];
   "edit-menu": [];
   goHome: [];
-  navigate: [{ page: string; tab?: string }];
 }>();
 
 const sidebarCollapsed = ref(false);
+const sidebarRailExpanded = ref(false);
 const mobileDrawerOpen = ref(false);
 const isMobile = ref(false);
+const isMedium = ref(false);
 const { visible: pageLoadingVisible } = useAdminLoadingBar();
 
-const sidebarCompact = computed(() => !isMobile.value && sidebarCollapsed.value);
+const sidebarCompact = computed(() => {
+  if (isMobile.value) return false;
+  if (isMedium.value) return !sidebarRailExpanded.value;
+  return sidebarCollapsed.value;
+});
 
 const sidebarToggleLabel = computed(() => {
   if (isMobile.value) return mobileDrawerOpen.value ? "关闭菜单" : "打开菜单";
-  return sidebarCollapsed.value ? "展开侧栏" : "收起侧栏";
+  return sidebarCompact.value ? "展开侧栏" : "收起侧栏";
 });
 
 function readCollapsedPref() {
@@ -66,18 +70,25 @@ function persistCollapsedPref() {
 }
 
 function syncViewport() {
+  const wasMedium = isMedium.value;
   isMobile.value = window.innerWidth <= MOBILE_BREAKPOINT;
+  isMedium.value = !isMobile.value && window.innerWidth <= SIDEBAR_RAIL_BREAKPOINT;
+  if (isMedium.value !== wasMedium) sidebarRailExpanded.value = false;
   if (!isMobile.value) mobileDrawerOpen.value = false;
 }
 
 function syncSidebarWidthVar() {
-  const width = isMobile.value ? "0px" : sidebarCollapsed.value ? "64px" : "220px";
+  const width = isMobile.value ? "0px" : sidebarCompact.value ? "64px" : "220px";
   document.documentElement.style.setProperty("--sidebar-width", width);
 }
 
 function toggleSidebar() {
   if (isMobile.value) {
     mobileDrawerOpen.value = !mobileDrawerOpen.value;
+    return;
+  }
+  if (isMedium.value) {
+    sidebarRailExpanded.value = !sidebarRailExpanded.value;
     return;
   }
   sidebarCollapsed.value = !sidebarCollapsed.value;
@@ -110,7 +121,7 @@ onMounted(() => {
   window.addEventListener("keydown", onKeydown);
 });
 
-watch([sidebarCollapsed, isMobile], () => {
+watch([sidebarCompact, isMobile], () => {
   syncSidebarWidthVar();
 });
 
@@ -159,7 +170,7 @@ onBeforeUnmount(() => {
             class="sidebar__logo"
           />
           <span v-if="!isMobile" class="sidebar-logo-tip" role="tooltip">
-            {{ sidebarCollapsed ? "展开侧栏" : "收缩侧栏" }}
+            {{ sidebarCompact ? "展开侧栏" : "收缩侧栏" }}
           </span>
         </span>
       </header>
@@ -233,27 +244,9 @@ onBeforeUnmount(() => {
         <SvgIcon :name="mobileDrawerOpen ? 'hand-close' : 'hand-menu'" :size="18" />
       </button>
 
-      <!-- 真面包屑：后台 / 页面 / 当前 tab（可点击项跳转，当前项高亮） -->
-      <div v-if="crumbs?.length" class="global-chrome__context global-chrome__context--crumbs">
-        <template v-for="(crumb, i) in crumbs" :key="`${crumb.label}-${i}`">
-          <button
-            v-if="crumb.to"
-            type="button"
-            class="global-chrome__crumb-link"
-            @click="emit('navigate', crumb.to)"
-          >
-            {{ crumb.label }}
-          </button>
-          <span v-else class="global-chrome__crumb-current">{{ crumb.label }}</span>
-          <span v-if="i < crumbs.length - 1" class="global-chrome__sep">/</span>
-        </template>
-      </div>
-      <div v-else-if="pageTitle" class="global-chrome__context">
-        <span class="global-chrome__crumb">后台</span>
-        <span class="global-chrome__sep">/</span>
-        <span class="global-chrome__title">{{ pageTitle }}</span>
-      </div>
+      <div id="admin-chrome-tabs" class="global-chrome__tabs"></div>
       <div class="global-chrome__spacer" />
+      <div id="admin-chrome-actions" class="global-chrome__actions"></div>
       <AdminGlobalActions
         :show-home-return="homeReturnMode === 'top_icon'"
         @go-home="emit('goHome')"
@@ -273,7 +266,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .admin {
-  --admin-chrome-h: 44px;
+  --admin-chrome-h: 55px;
   --sidebar-width: 220px;
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
@@ -596,64 +589,21 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  /* 顶栏左侧内边距对齐正文（24px），面包屑不顶着侧栏 */
+  /* 顶栏左侧内边距对齐正文（24px） */
   padding-left: calc(var(--sidebar-width) + 24px);
   padding-right: 22px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border-soft);
-  box-shadow: var(--shadow-card);
+  background: var(--bg);
 }
 
-.global-chrome__context {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 13px;
-}
-
-/* 真面包屑：可点击项 / 当前项 */
-.global-chrome__crumb-link {
-  border: none;
-  background: transparent;
-  padding: 2px 4px;
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    color 0.15s ease,
-    background 0.15s ease;
-}
-
-.global-chrome__crumb-link:hover {
-  color: var(--brand);
-  background: var(--surface-sunken);
-}
-
-.global-chrome__crumb-current {
-  color: var(--text);
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.global-chrome__crumb {
-  flex-shrink: 0;
-  color: var(--text-muted);
-}
-
-.global-chrome__sep {
-  flex-shrink: 0;
-  color: var(--border);
-}
-
-.global-chrome__title {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--text);
-  font-weight: 700;
+.global-chrome::after {
+  content: "";
+  position: absolute;
+  right: 24px;
+  bottom: 0;
+  left: calc(var(--sidebar-width) + 24px);
+  height: 1px;
+  background: var(--border);
+  pointer-events: none;
 }
 
 .global-chrome__spacer {
@@ -661,11 +611,42 @@ onBeforeUnmount(() => {
   min-width: 12px;
 }
 
+.global-chrome__tabs {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 62vw;
+  overflow: hidden;
+}
+
+.global-chrome__tabs:empty {
+  display: none;
+}
+
+.global-chrome__actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.global-chrome__actions:empty {
+  display: none;
+}
+
+.global-chrome__actions :deep(.tabbar__actions--header) {
+  gap: 4px;
+  padding-left: 0;
+  border-left: 0;
+}
+
 .global-loading-bar {
   position: absolute;
+  top: -1px;
   left: var(--sidebar-width);
   right: 0;
-  bottom: -1px;
   height: 2px;
   overflow: hidden;
   pointer-events: none;
@@ -758,8 +739,9 @@ onBeforeUnmount(() => {
     padding-right: 14px;
   }
 
-  .global-chrome__context {
-    display: none;
+  .global-chrome::after {
+    right: 14px;
+    left: 14px;
   }
 
   .global-loading-bar {

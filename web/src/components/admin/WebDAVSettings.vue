@@ -3,6 +3,7 @@ import { computed, onMounted } from "vue";
 import { fetchSystemConfig, updateWebDAVConfig } from "@/api/auth";
 import AppButton from "@/components/base/AppButton.vue";
 import AppInput from "@/components/base/AppInput.vue";
+import AdminSaveDock from "@/components/admin/AdminSaveDock.vue";
 import InputActionField from "@/components/admin/InputActionField.vue";
 import SettingsBoolSegment from "@/components/admin/SettingsBoolSegment.vue";
 import SettingsCard from "@/components/admin/SettingsCard.vue";
@@ -21,7 +22,7 @@ const props = withDefaults(
 );
 
 const { loading, runLoad } = useSettingsLoad();
-const { runSave } = useSettingsSave();
+const { saving, runSave } = useSettingsSave();
 useAdminPageLoading("share", loading);
 
 const { settings, isDirty, isFieldChanged, applyBaseline, revert: revertSettings } = useSettingsForm({
@@ -57,7 +58,7 @@ async function saveSettings(silent = false) {
       webdav_enabled: settings.webdav_enabled,
     });
     applyBaseline({ webdav_enabled: settings.webdav_enabled });
-  }, { successMessage: "WebDAV 设置已保存", silent, rethrow: true });
+  }, { successMessage: "WebDAV 设置已保存", silent });
 }
 
 onMounted(() => {
@@ -72,7 +73,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="webdav-settings">
+  <div class="webdav-settings" :class="{ 'webdav-settings--save-dock': isDirty }">
     <SettingsCard title="服务开关" :accent="props.accent">
       <template v-if="!loading">
         <SettingsRow :show-changed-badge="true" :changed="isFieldChanged('webdav_enabled')">
@@ -114,5 +115,18 @@ defineExpose({
         </template>
       </SettingsRow>
     </SettingsCard>
+
+    <AdminSaveDock
+      :visible="isDirty"
+      :saving="saving"
+      @save="saveSettings()"
+      @discard="revertSettings"
+    />
   </div>
 </template>
+
+<style scoped>
+.webdav-settings--save-dock {
+  padding-bottom: 98px;
+}
+</style>

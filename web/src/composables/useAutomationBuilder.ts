@@ -263,11 +263,6 @@ export function useAutomationBuilder({
       : sortableActionItems.value.filter(item => item.index !== draggingActionIndex.value)
   ))
 
-  const isActiveDropIndex = (index: number) => {
-    if (draggingActionIndex.value === null || actionDropIndex.value !== index) return false
-    return index !== draggingActionIndex.value + 1
-  }
-
   const triggerTime = computed(() => (
     form.trigger_type === 'daily' || form.trigger_type === 'advanced'
       ? form.trigger_config.time
@@ -698,16 +693,10 @@ export function useAutomationBuilder({
     }
     event.preventDefault()
     updateDragGhostPosition(event)
-    updateActionDropFromPoint(event.clientX, event.clientY)
+    updateActionDropFromPoint(event.clientY)
   }
 
-  const updateActionDropFromPoint = (clientX: number, clientY: number) => {
-    const dropEl = document.elementFromPoint(clientX, clientY)?.closest?.('[data-action-drop-index]')
-    if (dropEl instanceof HTMLElement && dropEl.dataset.actionDropIndex !== undefined) {
-      actionDropIndex.value = Math.max(0, Math.min(Number(dropEl.dataset.actionDropIndex) || 0, form.actions.length))
-      return
-    }
-
+  const updateActionDropFromPoint = (clientY: number) => {
     const actionEls = Array.from(document.querySelectorAll<HTMLElement>('.automation-builder-frame [data-action-index]'))
     let target = form.actions.length
     for (const el of actionEls) {
@@ -1170,6 +1159,7 @@ export function useAutomationBuilder({
   })
 
   return {
+    actionDropIndex,
     actionIcon,
     actionLabel,
     actionNodeSub,
@@ -1205,7 +1195,6 @@ export function useAutomationBuilder({
     fnosRefreshModeOptions,
     form,
     hasValidationError,
-    isActiveDropIndex,
     offlineDownloadDirectoryLabel,
     offlineFolderPickerAccountId,
     offlineFolderPickerVisible,

@@ -28,15 +28,17 @@ import {
   type RetentionRunResult,
 } from "@/api/cacheRetention";
 import AppButton from "@/components/base/AppButton.vue";
+import AdminList from "@/components/admin/AdminList.vue";
+import type { AdminListColumn } from "@/components/admin/adminList";
 import TaskTileDialog from "@/components/admin/TaskTileDialog.vue";
 import TaskSourceTile from "@/components/admin/TaskSourceTile.vue";
 import AppSelect from "@/components/base/AppSelect.vue";
 import TimeWindowField from "@/components/base/TimeWindowField.vue";
 import AdminEmptyState from "@/components/admin/AdminEmptyState.vue";
 import AdminEnableToggle from "@/components/admin/AdminEnableToggle.vue";
-import AdminRunStatusCell from "@/components/admin/AdminRunStatusCell.vue";
-import AdminStartupBanner from "@/components/admin/AdminStartupBanner.vue";
-import AdminStatusPill from "@/components/admin/AdminStatusPill.vue";
+import AdminRunReport from "@/components/admin/AdminRunReport.vue";
+import AdminRunActivity from "@/components/admin/AdminRunActivity.vue";
+import AdminStateBadge from "@/components/admin/AdminStateBadge.vue";
 import AdminTableActionBtn from "@/components/admin/AdminTableActionBtn.vue";
 import AdminRowActions from "@/components/admin/AdminRowActions.vue";
 import type { AdminRunStatusVariant } from "@/components/admin/adminRunStatus";
@@ -44,6 +46,7 @@ import { normalizeRunStatusVariant } from "@/components/admin/adminRunStatus";
 import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
 import { useAdminPageLoading } from "@/composables/useAdminLoadingBar";
 import { useConditionalPolling } from "@/composables/useConditionalPolling";
+import { useAccountPathLabel } from "@/composables/useAccountPathLabel";
 import { findDustTarget, useDustRemoval } from "@/composables/useDustRemoval";
 import { liveElapsedMs, useLiveElapsedClock } from "@/composables/useLiveElapsedClock";
 import {
@@ -63,6 +66,7 @@ const MAX_CONFIGS = 6;
 // 任务计数上报给页面顶部的仪表带（缓存页用仪表带替代了原来的三张统计卡）。
 const emit = defineEmits<{
   stats: [{ total: number; enabled: number; error: number }];
+  startup: [seconds: number];
 }>();
 
 const accountsStore = useAccountsStore();
@@ -70,6 +74,18 @@ const { accounts } = storeToRefs(accountsStore);
 
 const tasks = ref<CacheRetentionTask[]>([]);
 const retentionTaskList = ref<HTMLElement | null>(null);
+
+const retentionColumns: AdminListColumn[] = [
+  { key: "account", label: "账号", width: "20%", mobileWidth: "42%", truncate: true },
+  { key: "path", label: "目录", width: "24%", hideOnMobile: true },
+  { key: "refresh", label: "最后刷新", width: "34%", mobileWidth: "auto", mobileMinWidth: "160px" },
+  { key: "actions", label: "操作", width: "22%", mobileWidth: "48px" },
+];
+
+function setRetentionTaskList(el: HTMLElement | null) {
+  retentionTaskList.value = el;
+}
+
 const { removeWithDust } = useDustRemoval();
 const refreshing = ref(false);
 const listReady = ref(false);
@@ -78,6 +94,7 @@ useAdminPageLoading(
   computed(() => (!listReady.value || refreshing.value) && !tasks.value.length),
 );
 const { remainingDisplay: startupRemainingDisplay, applyStartupRemaining } = useStartupCountdown();
+watch(startupRemainingDisplay, (seconds) => emit("startup", seconds), { immediate: true });
 const executingIds = ref<number[]>([]);
 const pendingIds = ref<number[]>([]);
 
@@ -131,6 +148,16 @@ const scanDepthOptions = SCAN_DEPTH_OPTIONS.map((o) => ({
   description: o.value === 1 ? "仅扫描所选目录" : `含所选目录及其下方 ${o.value - 1} 层`,
 }));
 
+const { display: cacheSourceDisplay } = useAccountPathLabel({
+  accounts: () => accounts.value,
+  accountId: () => form.account_id,
+  path: () => form.path,
+});
+const cacheRailFacts = computed(() => [
+  { label: "数据来源", value: cacheSourceDisplay.value || "未选择" },
+  { label: "扫描层级", value: form.scan_depth ? `${form.scan_depth} 层` : "未设置" },
+]);
+
 const { timeWindowDisplay, onTimeWheelConfirm } = useTimeWindowSchedule(form);
 
 function isRetentionBusy() {
@@ -167,10 +194,6 @@ function isTaskQueued(task: CacheRetentionTask): boolean {
   return Boolean(task.is_pending) || pendingIds.value.includes(task.id);
 }
 
-function scanDepthLabel(depth: number): string {
-  return SCAN_DEPTH_OPTIONS.find((o) => o.value === depth)?.label ?? `${depth} 层`;
-}
-
 function formatInterval(minutes: number): string {
   if (minutes < 60) return `${minutes} 分钟`;
   if (minutes < 1440) {
@@ -186,16 +209,6 @@ function formatInterval(minutes: number): string {
 function formatFileCount(count: number): string {
   if (!count) return "-";
   return count.toLocaleString();
-}
-
-function taskMeta(task: CacheRetentionTask): string {
-  const fileText = task.last_refresh ? `${formatFileCount(task.file_count)} 个文件` : "待统计";
-  return [
-    task.account_name || "未知账号",
-    formatInterval(task.refresh_interval || 0),
-    scanDepthLabel(task.scan_depth),
-    fileText,
-  ].join(" · ");
 }
 
 function refreshStatusClass(task: CacheRetentionTask): string {
@@ -253,8 +266,25 @@ function refreshSummary(task: CacheRetentionTask): string {
   return parts.join(" · ");
 }
 
-function refreshTitle(task: CacheRetentionTask): string {
-  return [refreshPrimaryText(task), refreshSummary(task), taskMeta(task)].join("\n");
+function isRetentionExecuting(task: CacheRetentionTask): boolean {
+  return isTaskRunning(task) || isTaskQueued(task);
+}
+
+function refreshResultLabel(task: CacheRetentionTask): string {
+  if (isTaskRunning(task)) return "刷新中";
+  if (isTaskQueued(task)) return "排队中";
+  if (!task.last_refresh) return "未刷新";
+  if (task.last_refresh_status === "error") return "失败";
+  if (task.last_refresh_status === "success") return "成功";
+  return "已完成";
+}
+
+function refreshReportSummary(task: CacheRetentionTask): string {
+  if (isRetentionExecuting(task) || !task.last_refresh) return "";
+  if (task.last_refresh_status === "error") {
+    return task.error_message?.trim() || "刷新失败";
+  }
+  return `${Number(task.file_count || 0).toLocaleString()} 个文件`;
 }
 
 function showRetentionRunToast(result?: RetentionRunResult) {
@@ -531,8 +561,6 @@ defineExpose({
 
 <template>
   <div class="retention-panel">
-    <AdminStartupBanner :seconds="startupRemainingDisplay" />
-
     <div v-if="tasks.length >= MAX_CONFIGS" class="retention-limit-banner">
       已达到最大配置数量（{{ MAX_CONFIGS }} 个）。如需覆盖更多目录，请提高扫描层级或删除不需要的配置。
     </div>
@@ -541,115 +569,110 @@ defineExpose({
       v-if="listReady && !refreshing && !tasks.length"
       icon="hand-database"
       title="还没有缓存任务"
-      description="添加目录后，系统会定期预热列表缓存，减少浏览时的 API 请求。"
+    />
+
+    <AdminList
+      v-else-if="tasks.length"
+      :columns="retentionColumns"
+      :rows="tasks"
+      row-key="id"
+      :row-detail="isRetentionExecuting"
+      :row-attrs="task => ({ 'data-dust-key': `retention-task-${task.id}` })"
+      :body-ref="setRetentionTaskList"
     >
-      <AppButton type="button" variant="primary" @click="openCreate">添加第一个任务</AppButton>
-    </AdminEmptyState>
-
-    <template v-else-if="tasks.length">
-      <div class="admin-panel-table-wrap retention-table-wrap">
-        <table class="admin-table retention-table">
-          <colgroup>
-            <col class="retention-col-info" />
-            <col class="retention-col-refresh" />
-            <col class="retention-col-actions" />
-          </colgroup>
-          <thead>
-            <tr>
-              <th>目录信息</th>
-              <th>最后刷新</th>
-              <th class="retention-table__actions admin-table__actions">操作</th>
-            </tr>
-          </thead>
-          <tbody ref="retentionTaskList">
-            <tr v-for="task in tasks" :key="task.id" class="retention-row" :data-dust-key="`retention-task-${task.id}`">
-              <td>
-                <div class="retention-main" :title="taskMeta(task)">
-                  <div class="retention-name">
-                    <span class="retention-path">{{ task.path }}</span>
-                    <AdminStatusPill :tone="isTaskEnabled(task) ? 'success' : 'warning'">
-                      {{ isTaskEnabled(task) ? "已启用" : "已禁用" }}
-                    </AdminStatusPill>
-                  </div>
-                  <div class="retention-meta">{{ taskMeta(task) }}</div>
-                </div>
-              </td>
-              <td>
-                <AdminRunStatusCell
-                  :title="refreshTitle(task)"
-                  :primary="refreshPrimaryText(task)"
-                  :summary="refreshSummary(task)"
-                  :variant="refreshStatusVariant(task)"
-                  :live="isTaskRunning(task) || isTaskQueued(task)"
-                  primary-tone="default"
-                />
-              </td>
-              <td class="admin-table__actions retention-table__action-cell">
-                <AdminRowActions>
-                  <div class="retention-actions">
-                    <AdminEnableToggle
-                      :enabled="isTaskEnabled(task)"
-                      aria-label="缓存保持启用切换"
-                      @enable="setTaskEnabled(task, $event)"
-                    />
-                    <AdminTableActionBtn
-                      v-if="isTaskRunning(task)"
-                      icon="stop"
-                      title="强制停止"
-                      danger
-                      @click="handleForceStop(task)"
-                    />
-                    <AdminTableActionBtn
-                      v-else
-                      icon="play"
-                      title="立即执行"
-                      @click="handleRun(task)"
-                    />
-                    <AdminTableActionBtn icon="edit" title="修改" @click="openEdit(task)" />
-                    <AdminTableActionBtn icon="delete" title="删除" danger @click="handleDelete(task)" />
-                  </div>
-                  <template #menu>
-                    <button
-                      type="button"
-                      class="admin-row-actions__item"
-                      @click="setTaskEnabled(task, !isTaskEnabled(task))"
-                    >
-                      {{ isTaskEnabled(task) ? "禁用任务" : "启用任务" }}
-                    </button>
-                    <button
-                      v-if="isTaskRunning(task)"
-                      type="button"
-                      class="admin-row-actions__item admin-row-actions__item--danger"
-                      @click="handleForceStop(task)"
-                    >
-                      强制停止
-                    </button>
-                    <button v-else type="button" class="admin-row-actions__item" @click="handleRun(task)">
-                      立即执行
-                    </button>
-                    <button type="button" class="admin-row-actions__item" @click="openEdit(task)">修改</button>
-                    <button
-                      type="button"
-                      class="admin-row-actions__item admin-row-actions__item--danger"
-                      @click="handleDelete(task)"
-                    >
-                      删除
-                    </button>
-                  </template>
-                </AdminRowActions>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-    </template>
+      <template #cell-account="{ row: task }">
+        <div class="retention-account">
+          <span class="retention-account__name">{{ task.account_name || "未知账号" }}</span>
+          <AdminStateBadge
+            :tone="isTaskEnabled(task) ? 'success' : 'muted'"
+            text-only
+            :aria-label="isTaskEnabled(task) ? '已启用' : '已禁用'"
+          >
+            {{ isTaskEnabled(task) ? "ON" : "OFF" }}
+          </AdminStateBadge>
+        </div>
+      </template>
+      <template #cell-path="{ row: task }">
+        <div class="retention-path">{{ task.path }}</div>
+      </template>
+      <template #cell-refresh="{ row: task }">
+        <AdminRunReport
+          :variant="refreshStatusVariant(task)"
+          :label="refreshResultLabel(task)"
+          :summary="refreshReportSummary(task)"
+        />
+      </template>
+      <template #row-detail="{ row: task }">
+        <AdminRunActivity
+          :variant="refreshStatusVariant(task)"
+          :primary="refreshPrimaryText(task)"
+          :summary="refreshSummary(task)"
+        />
+      </template>
+      <template #cell-actions="{ row: task }">
+        <AdminRowActions>
+          <div class="retention-actions">
+            <AdminEnableToggle
+              :enabled="isTaskEnabled(task)"
+              aria-label="缓存保持启用切换"
+              @enable="setTaskEnabled(task, $event)"
+            />
+            <AdminTableActionBtn
+              v-if="isTaskRunning(task)"
+              icon="stop"
+              title="强制停止"
+              danger
+              @click="handleForceStop(task)"
+            />
+            <AdminTableActionBtn
+              v-else
+              icon="play"
+              title="立即执行"
+              @click="handleRun(task)"
+            />
+            <AdminTableActionBtn icon="edit" title="修改" @click="openEdit(task)" />
+            <AdminTableActionBtn icon="delete" title="删除" danger @click="handleDelete(task)" />
+          </div>
+          <template #menu>
+            <button
+              type="button"
+              class="admin-row-actions__item"
+              @click="setTaskEnabled(task, !isTaskEnabled(task))"
+            >
+              {{ isTaskEnabled(task) ? "禁用任务" : "启用任务" }}
+            </button>
+            <button
+              v-if="isTaskRunning(task)"
+              type="button"
+              class="admin-row-actions__item admin-row-actions__item--danger"
+              @click="handleForceStop(task)"
+            >
+              强制停止
+            </button>
+            <button v-else type="button" class="admin-row-actions__item" @click="handleRun(task)">
+              立即执行
+            </button>
+            <button type="button" class="admin-row-actions__item" @click="openEdit(task)">修改</button>
+            <button
+              type="button"
+              class="admin-row-actions__item admin-row-actions__item--danger"
+              @click="handleDelete(task)"
+            >
+              删除
+            </button>
+          </template>
+        </AdminRowActions>
+      </template>
+    </AdminList>
 
     <TaskTileDialog
       :open="dialogOpen"
       :title="editingId ? '修改缓存任务' : '添加缓存任务'"
       banner-title="缓存任务"
       banner-sub="CACHE SYNC"
+      description="按计划预热账号目录，减少播放时的等待。"
+      mark="CACHE"
+      :facts="cacheRailFacts"
       :min-height="400"
       @close="dialogOpen = false"
     >
@@ -723,53 +746,7 @@ defineExpose({
   color: #92400e;
 }
 
-.retention-table-wrap {
-  overflow: visible;
-}
-
-.retention-table {
-  table-layout: fixed;
-  width: 100%;
-}
-
-.retention-col-info {
-  width: 25%;
-}
-
-.retention-col-refresh {
-  width: auto;
-}
-
-.retention-col-actions {
-  /* 与 STRM / 目录整理页的操作列保持同一比例，按钮不至于贴边 */
-  width: 22%;
-}
-
-.retention-table td:first-child {
-  overflow: hidden;
-  max-width: 0;
-}
-
-.retention-table td:nth-child(2) {
-  overflow: hidden;
-  min-width: 0;
-}
-
-.retention-table__actions {
-  width: 22%;
-}
-
-/* 与其他两个页面一致：操作列表头与按钮都居中（需带 :last-child 才能压过 admin-table 的通用左对齐） */
-.retention-table th:last-child,
-.retention-table td:last-child {
-  text-align: center;
-}
-
-.retention-main {
-  min-width: 0;
-}
-
-.retention-name {
+.retention-account {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -777,21 +754,20 @@ defineExpose({
   overflow: hidden;
 }
 
-.retention-path {
-  flex: 0 1 auto;
+.retention-account__name {
   min-width: 0;
-  max-width: 100%;
-  font-weight: 600;
   color: var(--text);
-  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -.01em;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.retention-meta {
-  margin-top: 4px;
+.retention-path {
+  display: block;
   color: var(--text-muted);
-  font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -800,35 +776,8 @@ defineExpose({
 .retention-actions {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 8px;
 }
 
-@media (max-width: 768px) {
-  .retention-col-info {
-    width: auto;
-  }
-
-  .retention-col-refresh {
-    width: 42%;
-  }
-
-  .retention-col-actions {
-    width: 48px;
-  }
-
-  .retention-table th,
-  .retention-table td {
-    padding: 10px 8px;
-  }
-
-  .retention-name {
-    gap: 6px;
-  }
-
-  .retention-meta {
-    display: none;
-  }
-
-}
 </style>

@@ -36,6 +36,8 @@ const sizePosition = computed({
   get: () => sizes.findIndex(({ value }) => value === draftAppearance.value.size),
   set: (index: number) => { draftAppearance.value.size = sizes[index].value; },
 });
+const selectionLabel = computed(() => draftAppearance.value.selection === "cut-owl" ? "逐风箭" : "经典式");
+const sizeLabel = computed(() => sizes[sizePosition.value]?.label ?? "标准");
 const saving = ref(false);
 const resetting = ref(false);
 
@@ -106,89 +108,74 @@ async function resetDefault() {
 </script>
 
 <template>
-  <AppModal :open="true" title="菜单编辑" size="lg" @close="emit('close')">
+  <AppModal :open="true" size="xl" head-close-only body-flush @close="emit('close')">
     <div class="menu-editor">
-      <div class="appearance">
-        <fieldset class="appearance__field" :disabled="saving || resetting">
-          <legend>选中样式</legend>
-          <div class="appearance__options">
-            <label>
-              <input v-model="draftAppearance.selection" class="sr-only" type="radio" name="menu-selection" value="rounded" />
-              <span>经典式</span>
-            </label>
-            <label>
-              <input v-model="draftAppearance.selection" class="sr-only" type="radio" name="menu-selection" value="cut-owl" />
-              <span>逐风箭</span>
-            </label>
-          </div>
-        </fieldset>
-        <div class="appearance__field">
-          <label for="admin-menu-size">sidebar缩放</label>
-          <input
-            id="admin-menu-size"
-            v-model.number="sizePosition"
-            class="appearance__slider"
-            type="range"
-            min="0"
-            max="2"
-            step="1"
-            :style="{ '--slider-position': `${sizePosition * 50}%` }"
-            :aria-valuetext="sizes[sizePosition].label"
-            :disabled="saving || resetting"
-          />
-          <div class="appearance__ticks" aria-hidden="true">
-            <span v-for="(size, index) in sizes" :key="size.value" :class="{ 'is-current': index === sizePosition }">
-              {{ size.label }}
-            </span>
-          </div>
-        </div>
-      </div>
+      <aside class="menu-editor__side">
+        <span class="menu-editor__mark" aria-hidden="true">MENU</span>
+        <p class="menu-editor__kicker">SIDEBAR / MENU EDITOR</p>
+        <h2 class="menu-editor__title">把侧栏，<br>排成你的样子</h2>
+        <p class="menu-editor__lead">改名、排序、隐藏。每次调整，下面的预览都会马上跟上。</p>
 
-      <div class="menu-editor__layout">
-        <aside class="preview" aria-label="侧栏预览">
-          <div
-            class="preview__app"
-            :class="{ 'preview__app--cut': draftAppearance.selection === 'cut-owl' }"
-            :data-preview-size="draftAppearance.size"
-          >
-            <div class="preview__brand">
-              <img src="/static/img/logo.png" alt="LitePan" />
-            </div>
-            <div class="preview__nav">
-              <div
-                v-for="page in visibleDraft"
-                :key="page.key"
-                class="preview__item"
-                :class="{ 'preview__item--active': page.key === previewActiveKey }"
-              >
-                <AdminNavIcon :name="page.icon" />
-                <span class="preview__label">{{ page.label.trim() || "未命名" }}</span>
-                <span
-                  v-if="page.key === previewActiveKey && draftAppearance.selection === 'cut-owl'"
-                  class="admin-nav-arrows preview__arrows"
-                  aria-hidden="true"
+        <div class="preview-box" aria-hidden="true">
+          <div class="preview-box__cap">
+            <span>LIVE PREVIEW</span>
+            <span>{{ selectionLabel }} · {{ sizeLabel }}</span>
+          </div>
+          <div class="preview">
+            <div
+              class="preview__app"
+              :class="{ 'preview__app--cut': draftAppearance.selection === 'cut-owl' }"
+              :data-preview-size="draftAppearance.size"
+            >
+              <div class="preview__brand">
+                <img src="/static/img/logo.png" alt="">
+              </div>
+              <div class="preview__nav">
+                <div
+                  v-for="page in visibleDraft"
+                  :key="page.key"
+                  class="preview__item"
+                  :class="{ 'preview__item--active': page.key === previewActiveKey }"
                 >
-                  <i>›</i><i>›</i><i>›</i>
-                </span>
+                  <AdminNavIcon :name="page.icon" />
+                  <span class="preview__label">{{ page.label.trim() || "未命名" }}</span>
+                  <span
+                    v-if="page.key === previewActiveKey && draftAppearance.selection === 'cut-owl'"
+                    class="admin-nav-arrows preview__arrows"
+                  >
+                    <i>›</i><i>›</i><i>›</i>
+                  </span>
+                </div>
+              </div>
+              <div class="preview__user">
+                <span class="preview__avatar">A</span>
+                <span>admin<small>管理员</small></span>
               </div>
             </div>
           </div>
-        </aside>
+        </div>
+        <p class="menu-editor__side-foot" aria-hidden="true">MEDIA SYNC · SIDEBAR</p>
+      </aside>
 
-        <section class="panel">
-          <div class="panel__head">
-            <h4>导航菜单</h4>
-            <span class="panel__count">{{ visibleCount }} 项显示 · {{ hiddenCount }} 项隐藏</span>
-            <span class="panel__hint">名称最多 6 个字</span>
-          </div>
+      <div class="menu-editor__main">
+        <section class="menu-list" aria-labelledby="menu-editor-nav-title">
+          <header class="menu-list__head">
+            <div>
+              <p class="menu-list__eyebrow">NAVIGATION</p>
+              <h4 id="menu-editor-nav-title">导航菜单</h4>
+            </div>
+            <p class="menu-list__meta"><strong>{{ visibleCount }}</strong> 项显示 · {{ hiddenCount }} 项隐藏</p>
+          </header>
 
-          <div class="panel__list">
+          <div class="menu-list__rows">
             <div
               v-for="(page, index) in draft"
               :key="page.key"
               class="menu-row"
               :class="{ 'menu-row--hidden': page.hidden }"
             >
+              <span class="menu-row__index">{{ String(index + 1).padStart(2, "0") }}</span>
+
               <span class="menu-row__icon" aria-hidden="true">
                 <AdminNavIcon :name="page.icon" />
               </span>
@@ -205,7 +192,7 @@ async function resetDefault() {
                 <span v-if="errors[page.key]" class="menu-row__error">{{ errors[page.key] }}</span>
               </div>
 
-              <div class="menu-row__controls">
+              <div class="menu-row__tools">
                 <span v-if="page.hidden" class="menu-row__hidden">已隐藏</span>
                 <span
                   v-if="page.lockVisible"
@@ -245,7 +232,7 @@ async function resetDefault() {
                   :disabled="index === 0"
                   @click="move(index, -1)"
                 >
-                  <SvgIcon name="chevron-up" :size="12" />
+                  <SvgIcon name="chevron-up" :size="13" />
                 </button>
                 <button
                   type="button"
@@ -255,80 +242,404 @@ async function resetDefault() {
                   :disabled="index === draft.length - 1"
                   @click="move(index, 1)"
                 >
-                  <SvgIcon name="chevron-down" :size="12" />
+                  <SvgIcon name="chevron-down" :size="13" />
                 </button>
               </div>
             </div>
           </div>
+          <p class="menu-list__hint">名称最多 6 个字 · 用箭头调整顺序</p>
         </section>
+
+        <div class="appearance">
+          <fieldset class="appearance__field" :disabled="saving || resetting">
+            <legend>选中样式</legend>
+            <div class="appearance__options">
+              <label>
+                <input v-model="draftAppearance.selection" class="sr-only" type="radio" name="menu-selection" value="rounded" />
+                <span>经典式</span>
+              </label>
+              <label>
+                <input v-model="draftAppearance.selection" class="sr-only" type="radio" name="menu-selection" value="cut-owl" />
+                <span>逐风箭</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="appearance__field">
+            <div class="appearance__field-head">
+              <label for="admin-menu-size">sidebar 缩放</label>
+              <span>{{ sizeLabel }}</span>
+            </div>
+            <input
+              id="admin-menu-size"
+              v-model.number="sizePosition"
+              class="appearance__slider"
+              type="range"
+              min="0"
+              max="2"
+              step="1"
+              :style="{ '--slider-position': `${sizePosition * 50}%` }"
+              :aria-valuetext="sizes[sizePosition].label"
+              :disabled="saving || resetting"
+            />
+            <div class="appearance__ticks" aria-hidden="true">
+              <span v-for="(size, index) in sizes" :key="size.value" :class="{ 'is-current': index === sizePosition }">
+                {{ size.label }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <footer class="menu-editor__foot">
+          <button class="menu-editor__reset" type="button" :disabled="saving || resetting" @click="resetDefault">
+            {{ resetting ? "恢复中…" : "恢复默认" }}
+          </button>
+          <span class="menu-editor__spacer"></span>
+          <AppButton variant="primary" :disabled="!canSave" @click="save">
+            {{ saving ? "保存中…" : "保存" }}
+          </AppButton>
+        </footer>
       </div>
     </div>
-
-    <template #footer>
-      <AppButton variant="secondary" :disabled="saving || resetting" @click="resetDefault">
-        {{ resetting ? "恢复中…" : "恢复默认" }}
-      </AppButton>
-      <span class="menu-editor__spacer" />
-      <AppButton variant="primary" :disabled="!canSave" @click="save">
-        {{ saving ? "保存中…" : "保存" }}
-      </AppButton>
-    </template>
   </AppModal>
 </template>
 
 <style scoped>
 .menu-editor {
+  display: grid;
+  grid-template-columns: 330px minmax(0, 1fr);
+  min-width: 0;
+  background: var(--surface);
+}
+
+.menu-editor__side {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  min-width: 0;
+  padding: 32px 30px 25px;
+  overflow: hidden;
+  border-right: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--brand) 3%, var(--surface-sunken));
 }
+
+.menu-editor__mark {
+  position: absolute;
+  z-index: 0;
+  top: 190px;
+  left: 10px;
+  color: var(--brand);
+  font: 600 90px/.8 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: -.07em;
+  opacity: .055;
+  pointer-events: none;
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(135deg, #000 0, #000 58%, transparent 100%);
+  mask-image: linear-gradient(135deg, #000 0, #000 58%, transparent 100%);
+}
+
+.menu-editor__side > :not(.menu-editor__mark) { position: relative; z-index: 1; }
+
+.menu-editor__kicker {
+  margin: 0;
+  color: var(--brand);
+  font: 600 10px/1.4 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+
+.menu-editor__title {
+  margin: 35px 0 13px;
+  color: var(--text);
+  font-size: 42px;
+  font-weight: 650;
+  letter-spacing: -.06em;
+  line-height: 1.08;
+}
+
+.menu-editor__lead {
+  max-width: 250px;
+  margin: 0 0 26px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.75;
+}
+
+.preview-box { display: flex; flex: 0 0 auto; flex-direction: column; min-width: 0; }
+
+.preview-box__cap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: var(--text-muted);
+  font: 600 9px/1.3 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+
+.preview { position: relative; height: 322px; flex: none; }
+
+.preview__app {
+  --admin-menu-icon-size: 15px;
+  --preview-row-height: 28px;
+  --preview-font-size: 14px;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 13px 11px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--brand-gradient);
+  color: #fff;
+}
+
+.preview__app[data-preview-size="small"] { --preview-font-size: 13px; }
+.preview__app[data-preview-size="large"] { --preview-font-size: 16px; }
+
+.preview__brand { display: flex; align-items: center; height: 32px; margin-bottom: 8px; padding: 0 4px; }
+.preview__brand img { display: block; width: 93px; height: auto; }
+
+.preview__nav { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+
+.preview__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--preview-row-height);
+  padding: 0 9px;
+  overflow: hidden;
+  border-radius: 8px;
+  color: rgb(255 255 255 / 82%);
+  font-size: var(--preview-font-size);
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.preview__label { overflow: hidden; text-overflow: ellipsis; }
+.preview__item .admin-nav-icon { width: 18px; }
+
+.preview__item--active {
+  background: var(--admin-nav-active-bg);
+  color: var(--admin-nav-active-color);
+  font-weight: 650;
+  box-shadow: 0 3px 8px rgb(15 42 110 / 20%);
+}
+
+.preview__arrows { top: 50%; right: 9px; transform: translateY(-50%); }
+.preview__app--cut .preview__nav { margin-right: -13px; }
+.preview__app--cut .preview__item--active { border-radius: 8px 0 0 8px; padding-right: 43px; }
+
+.preview__user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding: 9px 4px 0;
+  color: rgb(255 255 255 / 84%);
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+.preview__avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 25px;
+  height: 25px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 22%);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.preview__user small { display: block; color: rgb(255 255 255 / 56%); font-size: 9px; }
+
+.menu-editor__side-foot {
+  margin: auto 0 0;
+  padding-top: 20px;
+  color: var(--text-muted);
+  font: 500 9px/1.4 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.menu-editor__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 31px 32px 0;
+}
+
+.menu-list { min-width: 0; }
+
+.menu-list__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.menu-list__eyebrow {
+  margin: 0 0 4px;
+  color: var(--brand);
+  font: 600 9px/1.3 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+
+.menu-list__head h4 {
+  margin: 0;
+  color: var(--text);
+  font-size: 26px;
+  font-weight: 640;
+  letter-spacing: -.04em;
+  line-height: 1.2;
+}
+
+.menu-list__meta { margin: 0 0 2px; color: var(--text-muted); font-size: 11px; white-space: nowrap; }
+.menu-list__meta strong { color: var(--text); font-weight: 650; }
+
+.menu-list__rows { display: flex; flex-direction: column; }
+
+.menu-row {
+  display: grid;
+  grid-template-columns: 19px 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  min-height: 49px;
+  padding: 4px 2px 4px 0;
+  border-bottom: 1px solid var(--border-soft);
+  transition: background .15s ease;
+}
+
+.menu-row:last-child { border-bottom: 0; }
+.menu-row:hover { background: color-mix(in srgb, var(--brand) 2.8%, var(--surface)); }
+.menu-row--hidden .menu-row__input { color: var(--text-muted); }
+.menu-row--hidden .menu-row__icon { opacity: .55; }
+
+.menu-row__index { color: var(--text-muted); font: 500 10px/1 var(--font-mono, ui-monospace, monospace); text-align: right; }
+
+.menu-row__icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  color: var(--text-regular);
+  --admin-menu-icon-size: 14px;
+}
+
+.menu-row__field { min-width: 0; }
+
+.menu-row__input {
+  width: 100%;
+  height: 33px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.menu-row__input:hover { border-color: var(--border); }
+
+.menu-row__input:focus {
+  outline: none;
+  border-color: var(--brand);
+  background: var(--surface);
+  box-shadow: 0 0 0 2px var(--brand-soft);
+}
+
+.menu-row__input[aria-invalid="true"] { border-color: var(--danger); }
+
+.menu-row__error { display: block; padding: 0 9px; color: var(--danger); font-size: 10px; line-height: 1.4; }
+.menu-row__error:empty { display: none; }
+
+.menu-row__tools { display: flex; align-items: center; gap: 1px; }
+
+.menu-row__hidden {
+  margin-right: 5px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--border-soft);
+  color: var(--text-muted);
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+.menu-row__icon-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.menu-row__icon-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.menu-row__icon-btn:hover:not(:disabled) { background: var(--border-soft); color: var(--text); }
+.menu-row__icon-btn--off { color: var(--text-muted); }
+.menu-row__icon-btn--locked { cursor: not-allowed; opacity: .6; }
+.menu-row__icon-btn:disabled { opacity: .25; cursor: default; }
+
+.menu-list__hint { margin: 10px 0 0; color: var(--text-muted); font-size: 10.5px; line-height: 1.5; }
 
 .appearance {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px;
-  align-items: start;
-  padding: 9px 12px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 30px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
 
-.appearance__field {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
+.appearance__field { min-width: 0; margin: 0; padding: 0; border: 0; }
 
 .appearance__field legend,
-.appearance__field > label {
+.appearance__field-head label {
   padding: 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 650;
 }
+
+.appearance__field-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.appearance__field-head > span { color: var(--text-muted); font-size: 10.5px; }
 
 .appearance__options {
   display: inline-flex;
   max-width: 100%;
   gap: 2px;
-  margin-top: 5px;
-  padding: 2px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
+  margin-top: 8px;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--border-soft) 78%, var(--border));
 }
 
-.appearance__options label {
-  position: relative;
-  cursor: pointer;
-}
+.appearance__options label { position: relative; cursor: pointer; }
 
 .appearance__options span {
   display: grid;
   place-items: center;
   min-height: 27px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
+  padding: 0 14px;
+  border-radius: 8px;
   color: var(--text-muted);
   font-size: 12px;
   white-space: nowrap;
@@ -338,409 +649,102 @@ async function resetDefault() {
   background: var(--surface);
   color: var(--brand);
   font-weight: 650;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+  box-shadow: 0 1px 4px rgb(15 34 65 / 12%);
 }
 
-.appearance__options input:focus-visible + span {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
-}
-
+.appearance__options input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 2px; }
 .appearance__options input:disabled + span,
-.appearance__slider:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
+.appearance__slider:disabled { opacity: .55; cursor: default; }
 
 .appearance__slider {
-  --slider-track: linear-gradient(
-    to right,
-    var(--brand) var(--slider-position),
-    var(--border) var(--slider-position)
-  );
+  --slider-track: linear-gradient(to right, var(--brand) var(--slider-position), var(--border) var(--slider-position));
   appearance: none;
   display: block;
   width: 100%;
-  height: 22px;
-  margin: 1px 0 0;
+  height: 24px;
+  margin: 6px 0 0;
   padding: 0;
   border: 0;
   background: transparent;
   cursor: pointer;
 }
 
-.appearance__slider::-webkit-slider-runnable-track {
-  height: 2px;
-  border: 0;
-  border-radius: 1px;
-  background: var(--slider-track);
-}
-
-.appearance__slider::-moz-range-track {
-  height: 2px;
-  border: 0;
-  border-radius: 1px;
-  background: var(--slider-track);
-}
+.appearance__slider::-webkit-slider-runnable-track { height: 2px; border: 0; border-radius: 1px; background: var(--slider-track); }
+.appearance__slider::-moz-range-track { height: 2px; border: 0; border-radius: 1px; background: var(--slider-track); }
 
 .appearance__slider::-webkit-slider-thumb {
   appearance: none;
-  width: 10px;
-  height: 10px;
-  margin-top: -4px;
+  width: 11px;
+  height: 11px;
+  margin-top: -4.5px;
   border: 0;
   border-radius: 50%;
   background: var(--brand);
 }
 
-.appearance__slider::-moz-range-thumb {
-  width: 10px;
-  height: 10px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--brand);
-}
-
-.appearance__slider:focus-visible {
-  outline: none;
-}
-
-.appearance__slider:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 3px var(--brand-soft);
-}
-
-.appearance__slider:focus-visible::-moz-range-thumb {
-  box-shadow: 0 0 0 3px var(--brand-soft);
-}
+.appearance__slider::-moz-range-thumb { width: 11px; height: 11px; border: 0; border-radius: 50%; background: var(--brand); }
+.appearance__slider:focus-visible { outline: none; }
+.appearance__slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px var(--brand-soft); }
+.appearance__slider:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 4px var(--brand-soft); }
 
 .appearance__ticks {
   display: flex;
   justify-content: space-between;
   padding: 0 1px;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 10.5px;
   line-height: 1.25;
 }
 
-.appearance__ticks .is-current {
-  color: var(--brand);
-  font-weight: 650;
-}
+.appearance__ticks .is-current { color: var(--brand); font-weight: 650; }
 
-.menu-editor__layout {
-  display: grid;
-  grid-template-columns: 190px minmax(0, 1fr);
-  gap: 12px;
-}
-
-.preview {
-  position: relative;
-  min-width: 0;
-}
-
-.preview__app {
-  --preview-row-height: 29px;
-  --preview-font-size: 13px;
-  --admin-menu-icon-size: 15px;
-  position: absolute;
-  inset: 0;
-  padding: 10px;
-  overflow: hidden;
-  border-radius: var(--radius-md);
-  background: var(--admin-sidebar-bg);
-  color: #fff;
-}
-
-.preview__app[data-preview-size="small"] {
-  --preview-row-height: 26px;
-  --preview-font-size: 12px;
-  --admin-menu-icon-size: 13px;
-}
-
-.preview__app[data-preview-size="large"] {
-  --preview-row-height: 33px;
-  --preview-font-size: 14px;
-  --admin-menu-icon-size: 17px;
-}
-
-.preview__brand {
+.menu-editor__foot {
   display: flex;
   align-items: center;
-  height: 34px;
-  margin-bottom: 6px;
-  padding-inline: 9px;
+  gap: 14px;
+  margin-top: auto;
+  padding: 16px 0 22px;
 }
 
-.preview__brand img {
-  display: block;
-  width: 60px;
-}
+.menu-editor__spacer { flex: 1; }
 
-.preview__nav {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.preview__item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: var(--preview-row-height);
-  padding: 0 9px;
-  border-radius: 7px;
-  color: rgba(255, 255, 255, 0.82);
-  font-size: var(--preview-font-size);
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-.preview__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.preview__item .preview__arrows {
-  right: 8px;
-  font-size: 16px;
-  letter-spacing: -2px;
-}
-
-.preview__item--active {
-  background: var(--admin-nav-active-bg);
-  color: var(--admin-nav-active-color);
-  font-weight: 600;
-  box-shadow: 0 2px 6px rgba(18, 42, 99, 0.18);
-}
-
-.preview__app--cut .preview__nav {
-  margin-inline-end: -10px;
-}
-
-.preview__app--cut .preview__item--active {
-  border-radius: 7px 0 0 7px;
-  padding-inline-end: 46px;
-}
-
-.panel {
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  background: var(--surface);
-}
-
-.panel__head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border-soft);
-  background: var(--surface-sunken);
-}
-
-.panel__head h4 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--text);
-}
-
-.panel__count,
-.panel__hint {
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.panel__hint {
-  margin-inline-start: auto;
-}
-
-.panel__list {
-  display: flex;
-  flex-direction: column;
-}
-
-.menu-row {
-  display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  min-height: 38px;
-  padding: 3px 10px;
-  border-bottom: 1px solid var(--border-soft);
-  transition: background 0.15s ease;
-}
-
-.menu-row:last-child {
-  border-bottom: 0;
-}
-
-.menu-row:hover {
-  background: color-mix(in srgb, var(--brand) 3%, var(--surface));
-}
-
-.menu-row--hidden {
-  background: var(--surface-sunken);
-}
-
-.menu-row__icon {
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  background: var(--surface-sunken);
-  font-size: 12px;
-}
-
-.menu-row--hidden .menu-row__icon {
-  opacity: 0.55;
-}
-
-.menu-row__field {
-  min-width: 0;
-}
-
-.menu-row__input {
-  width: 100%;
-  height: 30px;
-  box-sizing: border-box;
-  padding: 0 7px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 12.5px;
-}
-
-.menu-row__input:hover {
-  border-color: var(--border-soft);
-}
-
-.menu-row__input:focus {
-  outline: none;
-  border-color: var(--brand);
-  background: var(--surface);
-  box-shadow: 0 0 0 2px var(--brand-soft);
-}
-
-.menu-row__input[aria-invalid="true"] {
-  border-color: var(--danger);
-}
-
-.menu-row__error {
-  display: block;
-  padding: 1px 7px 0;
-  color: var(--danger);
-  font-size: 9px;
-}
-
-.menu-row__hidden {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  background: var(--border-soft);
-  color: var(--text-muted);
-  font-size: 9px;
-  white-space: nowrap;
-}
-
-.menu-row__controls {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.menu-row__icon-btn {
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
+.menu-editor__reset {
+  padding: 3px 0;
   border: 0;
-  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
-  cursor: pointer;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 550;
 }
 
-.menu-row__icon-btn svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.menu-editor__reset:hover:not(:disabled) { color: var(--brand); }
+.menu-editor__reset:disabled { opacity: .45; cursor: default; }
+
+@media (max-width: 900px) {
+  .menu-editor { grid-template-columns: minmax(0, 1fr); }
+  .menu-editor__side {
+    padding: 24px 20px 18px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .menu-editor__title { margin: 22px 0 8px; font-size: 34px; }
+  .menu-editor__lead { margin-bottom: 18px; }
+  .menu-editor__side-foot { display: none; }
+  .menu-editor__mark { top: 100px; font-size: 72px; }
+  .menu-editor__main { padding: 22px 20px 0; }
 }
 
-.menu-row__icon-btn:hover:not(:disabled) {
-  background: var(--border-soft);
-  color: var(--text);
-}
-
-.menu-row__icon-btn--off {
-  color: var(--text-muted);
-}
-
-.menu-row__icon-btn--locked {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-.menu-row__icon-btn:disabled {
-  opacity: 0.25;
-  cursor: default;
-}
-
-
-.menu-editor__spacer {
-  flex: 1;
-}
-
-
-@media (max-width: 640px) {
-  .appearance {
-    gap: 10px;
-  }
-
-  .menu-editor__layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-  }
-
-  .preview {
-    min-height: 50px;
-  }
-
-  .preview__app {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-  }
-
-  .preview__brand,
-  .preview__item:not(.preview__item--active) {
-    display: none;
-  }
-
-  .menu-row {
-    min-height: 39px;
-    padding-inline: 8px;
-  }
-
-  .panel__hint {
-    display: none;
-  }
-}
-
-@media (max-width: 370px) {
-  .appearance {
-    grid-template-columns: minmax(0, 1fr);
-  }
+@media (max-width: 560px) {
+  .menu-editor__side { padding: 20px 16px 16px; }
+  .menu-editor__title { font-size: 30px; }
+  .menu-editor__lead { max-width: none; }
+  .menu-editor__main { padding-right: 16px; padding-left: 16px; }
+  .menu-list__head { align-items: flex-start; flex-direction: column; gap: 5px; }
+  .menu-list__meta { margin: 0; }
+  .menu-row { grid-template-columns: 17px 25px minmax(0, 1fr) auto; gap: 5px; }
+  .menu-row__hidden { display: none; }
+  .appearance { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .menu-editor__foot { padding-top: 16px; }
 }
 </style>
