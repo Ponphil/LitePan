@@ -807,7 +807,7 @@ func (s *Service) applyPlanRunner(ctx context.Context, taskID string, plan *Plan
 		"account_id", accountID,
 		"result", formatSummaryZh(summary),
 	)
-	if err == nil && saveErr == nil && hasCompletedOrganizeChanges(plan) {
+	if err == nil && saveErr == nil && summary["scan_failed_dirs"] == 0 && hasCompletedOrganizeChanges(plan) {
 		return summary
 	}
 	return nil
@@ -1085,6 +1085,7 @@ func summarizePlan(plan *Plan, aborted bool) map[string]any {
 		"skipped":          skipped,
 		"normal_skipped":   normalSkipped,
 		"abnormal_skipped": skipped - normalSkipped,
+		"scan_failed_dirs": len(bindingMapSlice(plan.Diagnostics["scan_failed"])),
 		"failed":           failed,
 		"pending":          pending,
 		"stopped":          aborted,
@@ -1104,6 +1105,9 @@ func formatSummaryZh(summary map[string]any) string {
 		n("total"), n("renamed")+n("moved"), n("renamed"), n("moved"),
 		n("skipped"), n("normal_skipped"), n("abnormal_skipped"), n("failed"), n("pending"),
 	)
+	if dirs := n("scan_failed_dirs"); dirs > 0 {
+		line += fmt.Sprintf("，%d 个目录扫描失败", dirs)
+	}
 	if stopped, _ := summary["stopped"].(bool); stopped {
 		line += "（已中止）"
 	}

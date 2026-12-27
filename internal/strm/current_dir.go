@@ -46,14 +46,12 @@ type currentDirWork struct {
 	rules           scanRules
 	selected        []mediaCandidate
 	metadataItems   []metadataItem
-	metadataDirs    map[string]metadataDirectory
-	remoteDirNames  map[string]struct{}
 	skippedConflict int64
 }
 
-func (s *Service) CheckCurrentDirectoryStatus(ctx context.Context, accountID int64, parentID, currentPath string, currentDirs []string, items []CurrentDirectoryEntry) (CurrentDirectoryStatus, error) {
+func (s *Service) CheckCurrentDirectoryStatus(ctx context.Context, accountID int64, _, currentPath string, currentDirs []string, items []CurrentDirectoryEntry) (CurrentDirectoryStatus, error) {
 	var status CurrentDirectoryStatus
-	work, err := s.prepareCurrentDirectoryWork(ctx, accountID, parentID, currentPath, currentDirs, items)
+	work, err := s.prepareCurrentDirectoryWork(ctx, accountID, currentPath, currentDirs, items)
 	if err != nil {
 		return status, err
 	}
@@ -73,27 +71,13 @@ func (s *Service) CheckCurrentDirectoryStatus(ctx context.Context, accountID int
 			status.PendingStrm++
 		}
 	}
-	if work.task.SyncMetadata {
-		plan, planErr := buildMetadataSyncPlan(ctx, metadataSyncRequest{
-			Root:         work.root,
-			OutputFolder: work.rules.outputRelDir,
-			Mode:         work.scanCfg.MetadataSyncMode,
-			Extensions:   work.rules.metadataExts,
-			MaxSizeBytes: work.rules.maxMetadataBytes,
-			RemoteItems:  work.metadataItems,
-			Directories:  work.metadataDirs,
-		})
-		if planErr != nil {
-			return status, planErr
-		}
-		status.PendingMetadata = int64(len(plan.downloads) + len(plan.uploads) + len(plan.deletes))
-	}
+	status.PendingMetadata = int64(len(pendingMetadataItems(work.root, work.metadataItems, nil)))
 	return status, nil
 }
 
-func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64, parentID, currentPath string, currentDirs []string, items []CurrentDirectoryEntry) (CurrentDirectoryResult, error) {
+func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64, _, currentPath string, currentDirs []string, items []CurrentDirectoryEntry) (CurrentDirectoryResult, error) {
 	var out CurrentDirectoryResult
-	work, err := s.prepareCurrentDirectoryWork(ctx, accountID, parentID, currentPath, currentDirs, items)
+	work, err := s.prepareCurrentDirectoryWork(ctx, accountID, currentPath, currentDirs, items)
 	if err != nil {
 		return out, err
 	}
@@ -122,20 +106,18 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 	writer := s.currentDirectoryWriter(work, token)
 	ctx = driver.WithExtraAPIDelay(ctx, work.task.ApiInterval)
 
-	seen := make(map[string]struct{}, len(work.selected))
 	for _, item := range work.selected {
 		plan, writeErr := writer.plan(item)
 		if plan.action == strmFileTooLong {
 			out.SkippedPathTooLong++
 			continue
 		}
-		relSlash := filepath.ToSlash(plan.relPath)
-		seen[relSlash] = struct{}{}
 		action := plan.action
 		if writeErr == nil {
 			action, writeErr = writer.apply(plan)
 		}
 		if writeErr != nil {
+			relSlash := filepath.ToSlash(plan.relPath)
 			if s.log != nil {
 				s.log.Warn("STRM 当前目录写入失败", "path", relSlash, "err", writeErr)
 			}
@@ -155,60 +137,27 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 		default:
 			out.SkippedExisting++
 		}
-
 	}
 
-	var plan scanCleanupPlan
-	if work.task.ScanMode == domain.StrmScanModeIncrementalUpdate || work.task.ScanMode == domain.StrmScanModeFullSync {
-		var remoteChildren map[string]map[string]struct{}
-		if work.task.Recursive {
-			remoteChildren = map[string]map[string]struct{}{dirKey(work.relDirs): work.remoteDirNames}
-		}
-		plan, err = scanCleanup(ctx, work.root, work.rules.outputRelDir, []cleanupScope{{relDirs: work.relDirs}}, seen, nil,
-			remoteChildren, writer.owners.owns, NewFailureCollector())
-		if err != nil {
-			return out, err
-		}
+	// 页面列出的文件可能不完整，快捷生成仅补齐本地元数据，清理和回传留给正式扫描。
+	syncer := metadataSyncer{playback: s.playback}
+	out.MetadataCreated, err = syncer.syncFiles(ctx, accountID, work.root, work.metadataItems)
+	if err != nil {
+		return out, err
 	}
-
-	if work.task.SyncMetadata {
-		syncResult, syncErr := syncMetadata(ctx, metadataSyncRequest{
-			AccountID:    work.task.AccountID,
-			Root:         work.root,
-			OutputFolder: work.rules.outputRelDir,
-			Mode:         work.scanCfg.MetadataSyncMode,
-			Extensions:   work.rules.metadataExts,
-			MaxSizeBytes: work.rules.maxMetadataBytes,
-			RemoteItems:  work.metadataItems,
-			Directories:  work.metadataDirs,
-			Subdirs:      work.rules.metadataSubdirs,
-			StaleSTRM:    plan.staleSTRM(),
-			Files:        s.files,
-			Playback:     s.playback,
-		})
-		if syncErr != nil {
-			return out, syncErr
-		}
-		out.MetadataCreated = syncResult.Downloaded
-		out.MetadataUploaded = syncResult.Uploaded
-		out.MetadataDeleted = syncResult.Deleted
-	}
-
-	out.Deleted, err = plan.apply(ctx, nil)
-	if err == nil && (out.Created > 0 || out.Updated > 0) {
+	if out.Created > 0 || out.Updated > 0 {
 		// 发布事件前先让本次任务的文件锁释放，避免关联动作立即刮削触发任务时被拒绝。
 		afterRelease = func() {
 			s.publishStrmUpdated(work.task, ScanResult{
 				StrmGeneratedCount: out.StrmGeneratedCount,
 				StrmUpdatedCount:   out.StrmUpdatedCount,
-				RemovedCount:       out.Deleted,
 			}, domain.StrmRunManual)
 		}
 	}
-	return out, err
+	return out, nil
 }
 
-func (s *Service) prepareCurrentDirectoryWork(ctx context.Context, accountID int64, parentID, currentPath string, currentDirs []string, items []CurrentDirectoryEntry) (*currentDirWork, error) {
+func (s *Service) prepareCurrentDirectoryWork(ctx context.Context, accountID int64, currentPath string, currentDirs []string, items []CurrentDirectoryEntry) (*currentDirWork, error) {
 	if s == nil || s.repo == nil {
 		return nil, domain.Errf(domain.CodeNotImplement)
 	}
@@ -222,11 +171,9 @@ func (s *Service) prepareCurrentDirectoryWork(ctx context.Context, accountID int
 	}
 	scanCfg := s.scanSettings()
 	rules := newScanRules(task, scanCfg)
-	candidates, metadataItems, remoteDirNames := classifyCurrentDirectoryEntries(items, relDirs, rules)
+	candidates, metadataItems := classifyCurrentDirectoryEntries(items, relDirs, rules)
 
 	selected, skippedConflict := selectConflictWinners(candidates, scanCfg.ConflictPolicy)
-	metadataDirs := make(map[string]metadataDirectory)
-	recordMetadataDirectory(metadataDirs, parentID, relDirs)
 	if task.SyncMetadata && len(selected) > 0 && len(rules.metadataExts) > 0 && len(rules.metadataSubdirs) > 0 && s.files != nil {
 		ctx = driver.WithExtraAPIDelay(ctx, task.ApiInterval)
 		for _, item := range items {
@@ -238,7 +185,6 @@ func (s *Service) prepareCurrentDirectoryWork(ctx context.Context, accountID int
 			if listErr != nil {
 				return nil, listErr
 			}
-			recordMetadataDirectory(metadataDirs, item.ID, childDirs)
 			for _, child := range children {
 				if child.IsDir || strings.TrimSpace(child.ID) == "" || matchesKeywordRules(child.Name, rules.excludeFiles) {
 					continue
@@ -260,26 +206,16 @@ func (s *Service) prepareCurrentDirectoryWork(ctx context.Context, accountID int
 		rules:           rules,
 		selected:        selected,
 		metadataItems:   filterMetadataItems(metadataItems, nil, nil, false, nil),
-		metadataDirs:    metadataDirs,
-		remoteDirNames:  remoteDirNames,
 		skippedConflict: skippedConflict,
 	}, nil
 }
 
-func classifyCurrentDirectoryEntries(items []CurrentDirectoryEntry, relDirs []string, rules scanRules) ([]mediaCandidate, []metadataItem, map[string]struct{}) {
+func classifyCurrentDirectoryEntries(items []CurrentDirectoryEntry, relDirs []string, rules scanRules) ([]mediaCandidate, []metadataItem) {
 	var candidates []mediaCandidate
 	var metadataItems []metadataItem
-	remoteDirNames := make(map[string]struct{})
 	for _, item := range items {
 		name := strings.TrimSpace(item.Name)
-		if name == "" {
-			continue
-		}
-		if item.IsDir {
-			remoteDirNames[SafeName(name)] = struct{}{}
-			continue
-		}
-		if strings.TrimSpace(item.ID) == "" || matchesKeywordRules(name, rules.excludeFiles) {
+		if item.IsDir || name == "" || strings.TrimSpace(item.ID) == "" || matchesKeywordRules(name, rules.excludeFiles) {
 			continue
 		}
 		classified := rules.classify(item.ID, name, item.Size, relDirs)
@@ -289,7 +225,7 @@ func classifyCurrentDirectoryEntries(items []CurrentDirectoryEntry, relDirs []st
 			metadataItems = append(metadataItems, classified.metadata)
 		}
 	}
-	return candidates, metadataItems, remoteDirNames
+	return candidates, metadataItems
 }
 
 func (s *Service) currentDirectoryWriter(work *currentDirWork, token string) strmFileWriter {

@@ -63,7 +63,7 @@ func viewToPublicDTO(v account.View) accountDTO {
 }
 
 func publicConfigJSON(raw string) string {
-	const fallback = `{"root_folder_id":"0","status":"unknown","delete_mode":"trash"}`
+	const fallback = `{"root_folder_id":"0","status":"unknown","delete_mode":"unknown"}`
 	var in map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(raw), &in); err != nil {
 		return fallback
@@ -82,7 +82,7 @@ func publicConfigJSON(raw string) string {
 	out := map[string]string{
 		"root_folder_id": readStr("root_folder_id", "0"),
 		"status":         readStr("status", "unknown"),
-		"delete_mode":    readStr("delete_mode", "trash"),
+		"delete_mode":    readStr("delete_mode", "unknown"),
 	}
 	b, err := json.Marshal(out)
 	if err != nil {

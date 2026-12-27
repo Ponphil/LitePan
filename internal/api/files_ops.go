@@ -42,7 +42,7 @@ func (h *Handler) deleteFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, Resp{
 		Success: true,
-		Message: "已删除到回收站 " + strconv.Itoa(len(req.FileIDs)) + " 个项目",
+		Message: "已删除 " + strconv.Itoa(len(req.FileIDs)) + " 个项目",
 		Data: map[string]any{
 			"file_ids": req.FileIDs,
 		},

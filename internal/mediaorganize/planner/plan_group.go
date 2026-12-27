@@ -393,7 +393,6 @@ func (p *Planner) planGroupFile(
 	}
 	newFilename := composeFilename(newBase, mediaInfoTag, ext)
 	newFilename = rules.FitFilenameBytes(newFilename, p.tmdbLang)
-	newMetaBase := stripExt(newFilename, ext)
 
 	isRename := p.actionType == "rename"
 	targetParent, deps := p.resolveGroupFileTarget(key, entry, group, currentSeason, seasonDirCache)
@@ -431,7 +430,7 @@ func (p *Planner) planGroupFile(
 		deps = append(deps, action.ID)
 		seasonDirRename.DependsOn = deps
 	}
-	p.planMetaFollowers(entry, newMetaBase, action.ID)
+	p.planMetaFollowers(entry, action.ID)
 	return nil
 }
 
@@ -661,17 +660,6 @@ func composeFilename(base, mediaTag, ext string) string {
 	return base
 }
 
-func stripExt(filename, ext string) string {
-	if ext == "" {
-		return filename
-	}
-	suffix := "." + ext
-	if strings.HasSuffix(strings.ToLower(filename), strings.ToLower(suffix)) {
-		return filename[:len(filename)-len(suffix)]
-	}
-	return filename
-}
-
 func mergeMeta(base map[string]any, extra map[string]any) map[string]any {
 	out := map[string]any{}
 	for k, v := range base {
@@ -714,7 +702,7 @@ func (p *Planner) buildReason(key groupKey, tmdbID, displayTitle string, season,
 	return strings.Join(bits, " | ")
 }
 
-func (p *Planner) planMetaFollowers(entry batchEntry, newBase, dependActionID string) {
+func (p *Planner) planMetaFollowers(entry batchEntry, dependActionID string) {
 	if len(p.metaExts) == 0 {
 		return
 	}
@@ -730,7 +718,6 @@ func (p *Planner) planMetaFollowers(entry batchEntry, newBase, dependActionID st
 		"old_base":      stem,
 		"match_bases":   rules.BuildMetaMatchBases(stem, entry.fileParsed),
 		"episode_token": rules.ExtractEpisodeToken(entry.item.Name, entry.fileParsed),
-		"new_base":      newBase,
 		"depend_on":     dependActionID,
 		"meta_exts":     metaExts,
 		"action_type":   p.actionType,

@@ -101,7 +101,7 @@ function backupDateParts(value: string) {
 function backupRecordMeta(record: BackupRecord): string {
   const parts = [backupDateParts(record.created_at).label, formatSize(record.size)];
   if (record.scope === "full") parts.push(`${record.account_count} 个账号`, `${record.task_count} 项任务`);
-  else parts.push("不含账号凭据");
+  else parts.push("不含网盘账号、联动规则和任务");
   if (record.app_version) parts.push(record.app_version.startsWith("v") ? record.app_version : `v${record.app_version}`);
   return parts.join(" · ");
 }
@@ -543,7 +543,7 @@ onActivated(() => {
                 <span class="backup-choice__mark" aria-hidden="true"><SvgIcon name="hand-database" :size="20" /></span>
                 <span class="backup-choice__copy">
                   <strong>仅设置</strong>
-                  <small>界面、STRM 与自动联动规则。不含登录凭据和任务。</small>
+                  <small>系统、界面、STRM 等设置。不含网盘账号、自动联动规则和任务。</small>
                 </span>
                 <span class="backup-choice__check" aria-hidden="true" />
               </label>
@@ -583,7 +583,7 @@ onActivated(() => {
                 </FormField>
               </div>
               <p class="backup-form__help">
-                备份可能包含管理员用户名和密码、API 密钥及网盘账号数据。备份不会保存管理员两步验证，恢复后需要重新开启。
+                两种备份都可能包含管理员用户名、密码哈希和第三方服务密钥。完整备份还包含网盘登录凭据。两步验证需在恢复后重新开启。
               </p>
             </template>
 
@@ -593,7 +593,7 @@ onActivated(() => {
               <p class="backup-wizard__lead">确认后将生成一个加密的 .lpb 文件，并出现在恢复点列表里。</p>
               <dl class="backup-review">
                 <div><dt>备份范围</dt><dd>{{ createForm.includeAccounts ? "完整备份" : "仅设置" }}</dd></div>
-                <div><dt>包含</dt><dd>{{ createForm.includeAccounts ? "设置、账号凭据、自动联动和任务" : "设置与规则，不含账号凭据" }}</dd></div>
+                <div><dt>包含</dt><dd>{{ createForm.includeAccounts ? "设置、网盘账号及凭据、自动联动规则和任务" : "仅系统及各功能设置，不含网盘账号、自动联动规则和任务" }}</dd></div>
                 <div v-if="createForm.note.trim()"><dt>备注</dt><dd>{{ createForm.note.trim() }}</dd></div>
                 <div><dt>加密</dt><dd>密码保护</dd></div>
                 <div><dt>保存位置</dt><dd>本机备份列表</dd></div>

@@ -394,13 +394,13 @@ const lastRunLabel = computed(() => {
   }
   return latest ? formatRelativeTimeAgo(latest, "尚未执行") : "尚未执行";
 });
-// 成功率只统计执行过的任务：最近一轮无失败计成功，有失败计失败。
 const organizeSuccessRate = computed<number | null>(() => {
   let ok = 0;
   let bad = 0;
   for (const task of tasks.value) {
-    if (!task.last_run_at) continue;
-    if (Number(task.last_run_result?.failed || 0) > 0) bad += 1;
+    const result = task.last_run_result;
+    if (!task.last_run_at || !result || result.stopped) continue;
+    if (result.failed || result.scan_failed_dirs) bad += 1;
     else ok += 1;
   }
   if (ok + bad === 0) return null;
@@ -450,7 +450,8 @@ function isTaskActive(task: MediaOrganizeTask): boolean {
 
 function organizeStatusVariant(task: MediaOrganizeTask): AdminRunStatusVariant {
   if (isTaskActive(task)) return "running";
-  if (task.last_run_result && (task.last_run_result.failed || 0) > 0) return "error";
+  if (task.last_run_result?.stopped) return "warning";
+  if (task.last_run_result?.failed || task.last_run_result?.scan_failed_dirs) return "error";
   if ((task.last_run_result?.abnormal_skipped || 0) > 0) return "warning";
   if (task.last_run_result) return "success";
   return "pending";
@@ -461,6 +462,7 @@ function statusText(task: MediaOrganizeTask): string {
   if (task.status === "planning") return "生成计划中";
   if (task.status === "running") return "执行中";
   if (task.last_run_result?.stopped) return "已停止";
+  if (task.last_run_result?.scan_failed_dirs) return "扫描不完整";
   if (task.last_run_result && (task.last_run_result.failed || 0) > 0) return "有失败";
   if ((task.last_run_result?.abnormal_skipped || 0) > 0) return "已完成，需关注";
   if (task.last_run_result) return "已完成";
@@ -471,6 +473,7 @@ function resultSummary(task: MediaOrganizeTask): string {
   const r = task.last_run_result;
   if (!r) return "";
   return `${r.total || 0} 项 · 改${r.renamed || 0} · 移${r.moved || 0} · 失${r.failed || 0}` +
+    (r.scan_failed_dirs ? ` · ${r.scan_failed_dirs} 个目录扫描失败` : "") +
     ((r.abnormal_skipped || 0) > 0 ? ` · 需关注 ${r.abnormal_skipped}` : "");
 }
 

@@ -678,6 +678,7 @@ func TestApplyMetadataFollowersOnRenameMerge(t *testing.T) {
 		"d2": {
 			{ID: "mkv2", Name: base + ".mkv"},
 			{ID: "nfo", Name: base + ".nfo"},
+			{ID: "subtitle", Name: base + ".zh.srt"},
 			{ID: "poster", Name: base + "-poster.jpg"},
 		},
 	}}
@@ -703,11 +704,14 @@ func TestApplyMetadataFollowersOnRenameMerge(t *testing.T) {
 				"match_bases":   []string{base},
 				"new_base":      "千与千寻 (2001) [1080p H.264 PCM 2.0]",
 				"depend_on":     "a1",
-				"meta_exts":     []string{"nfo", "jpg", "png"},
+				"meta_exts":     []string{"nfo", "jpg", "png", "srt"},
 				"action_type":   "rename",
 			}},
 		},
 	}
+	// 手动编辑预览后，旧计划中的 new_base 已过期。
+	const edited = "千与千寻 (2001) [H.264 修订版]"
+	plan.Actions[0].TargetName = edited + ".mkv"
 	ex := executor.New(context.Background(), fs, plan, 1, false, func(msg string) { t.Log(msg) }, nil)
 	if _, err := ex.Apply(); err != nil {
 		t.Fatal(err)
@@ -715,10 +719,10 @@ func TestApplyMetadataFollowersOnRenameMerge(t *testing.T) {
 	if len(fs.dirs["d2"]) != 0 {
 		t.Fatalf("losing dir should be empty after meta move, got %v", fs.dirs["d2"])
 	}
-	for _, suffix := range []string{".nfo", "-poster.jpg"} {
+	for _, suffix := range []string{".mkv", ".nfo", ".zh.srt", "-poster.jpg"} {
 		found := false
 		for _, item := range fs.dirs["d1"] {
-			if strings.Contains(item.Name, "千与千寻 (2001)") && strings.Contains(item.Name, suffix) {
+			if item.Name == edited+suffix {
 				found = true
 				break
 			}
@@ -1241,7 +1245,7 @@ func TestPartialMetadataMoveOnlyRenamesConfirmedFiles(t *testing.T) {
 		ID: "a", Kind: moplan.ActionKindRelocate, SourceParentID: "src", SourceID: "media", SourceName: "a.mkv",
 		TargetParentID: "dst", TargetName: "b.mkv",
 	}}, Diagnostics: map[string]any{"meta_followers": []map[string]any{{
-		"depend_on": "a", "old_base": "a", "new_base": "b", "source_dir_id": "src", "meta_exts": []string{"nfo", "srt"},
+		"depend_on": "a", "old_base": "a", "source_dir_id": "src", "meta_exts": []string{"nfo", "srt"},
 	}}}}
 	if _, err := executor.New(t.Context(), fs, plan, 1, false, nil, nil).Apply(); err != nil {
 		t.Fatal(err)

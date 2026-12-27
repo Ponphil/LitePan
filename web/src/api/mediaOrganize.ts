@@ -34,6 +34,7 @@ export interface MediaOrganizeRunResult {
   skipped?: number;
   normal_skipped?: number;
   abnormal_skipped?: number;
+  scan_failed_dirs?: number;
   failed?: number;
   pending?: number;
   stopped?: boolean;

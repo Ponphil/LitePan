@@ -12,6 +12,7 @@ const (
 
 	AutomationRunRunning = "running"
 	AutomationRunSuccess = "success"
+	AutomationRunPartial = "partial"
 	AutomationRunFailed  = "failed"
 
 	AutomationTriggerDaily             = "daily"

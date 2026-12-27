@@ -1,6 +1,24 @@
 package mediaorganize
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestSummaryKeepsScanFailuresSeparateFromFileCounts(t *testing.T) {
+	saved, err := ParsePlan([]byte(`{"diagnostics":{"scan_failed":[{"id":"season"}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := &Plan{Diagnostics: map[string]any{"scan_failed": []map[string]any{{"id": "season"}}}}
+	for _, plan := range []*Plan{fresh, saved} {
+		got := summarizePlan(plan, false)
+		if got["scan_failed_dirs"] != 1 || got["total"] != 0 || got["failed"] != 0 ||
+			!strings.Contains(formatSummaryZh(got), "1 个目录扫描失败") {
+			t.Fatalf("目录扫描失败应单列：%v", got)
+		}
+	}
+}
 
 func TestSummaryCountsPendingAndUnidentifiedDiagnostics(t *testing.T) {
 	plan := &Plan{Actions: []PlanAction{

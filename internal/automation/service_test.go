@@ -524,6 +524,36 @@ func (f *fakeStrmScrapeRunner) requestTaskIDs() []int64 {
 	return ids
 }
 
+func TestPartialRuleContinuesWithoutHidingFailure(t *testing.T) {
+	for _, tc := range []struct {
+		first, second   int64
+		condition, want string
+	}{
+		{1, 2, "prev_success", domain.AutomationRunPartial},
+		{3, 1, "always", domain.AutomationRunFailed},
+		{1, 3, "prev_success", domain.AutomationRunFailed},
+	} {
+		tasks := newStrmTaskRepo()
+		fake := &fakeStrmScrapeRunner{progresses: map[int64]strmscrape.Progress{
+			1: {Total: 3, Done: 3, Failed: 1}, 2: {Total: 1, Done: 1}, 3: {Total: 1, Done: 1, Failed: 1},
+		}}
+		for id := range fake.progresses {
+			tasks.tasks[id] = &domain.StrmTask{ID: id, Status: domain.StrmStatusActive}
+		}
+		rule := &domain.AutomationRule{ID: 1, Actions: mustJSON([]RuleAction{
+			{Type: domain.AutomationActionStrmScrape, Params: map[string]any{"task_id": tc.first}},
+			{Type: domain.AutomationActionStrmScrape, Condition: tc.condition, Params: map[string]any{"task_id": tc.second}},
+		})}
+		runs := &automationRunRepo{}
+		svc := New(Options{Rules: newAutomationRuleRepo(rule), Runs: runs, Strm: strm.NewService(strm.ServiceOptions{Repo: tasks})})
+		svc.strmScrape = fake
+		svc.runRule(queuedRun{ruleID: rule.ID, triggerSource: "manual"})
+		if len(fake.requestTaskIDs()) != 2 || rule.LastRunStatus != tc.want || runs.runs[1].Status != tc.want {
+			t.Fatalf("规则 %+v 执行了 %v，最近结果 %s，记录 %+v", tc, fake.requestTaskIDs(), rule.LastRunStatus, runs.runs[1])
+		}
+	}
+}
+
 func TestRunStrmScrapeAllEnabledTasks(t *testing.T) {
 	repo := newStrmTaskRepo(
 		&domain.StrmTask{ID: 30, Name: "已暂停", Status: domain.StrmStatusPaused},
@@ -711,6 +741,13 @@ func TestEvaluateOrganizeAction(t *testing.T) {
 		riskTotal   int
 		messagePart string
 	}{
+		{
+			name:      "子目录扫描失败不能当作目录为空",
+			summary:   map[string]any{"total": 0, "scan_failed_dirs": 1},
+			maxRisk:   100,
+			completed: true, success: false, risk: 0, riskTotal: 0,
+			messagePart: "1 个目录读取失败",
+		},
 		{
 			name:      "全部正常跳过不阻断",
 			summary:   map[string]any{"total": 67, "skipped": 67, "normal_skipped": 67},

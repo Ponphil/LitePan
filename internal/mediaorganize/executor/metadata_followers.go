@@ -72,7 +72,7 @@ func (e *Executor) collectMetadataFollowers() map[string][]metadataFollower {
 			continue
 		}
 		oldBase := strings.TrimSpace(fmt.Sprint(entry["old_base"]))
-		newBase := fmt.Sprint(entry["new_base"])
+		newBase, _ := rules.SplitBasename(depend.TargetName)
 		sourceDirID := metaStr(entry, "source_dir_id")
 		metaExts := metaExtSet(entry["meta_exts"])
 		if strings.TrimSpace(sourceDirID) == "" || oldBase == "" || strings.TrimSpace(newBase) == "" || len(metaExts) == 0 {

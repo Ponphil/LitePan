@@ -2,7 +2,9 @@
 import { computed, ref } from 'vue'
 import AppButton from '@/components/base/AppButton.vue'
 import AppModal from '@/components/base/AppModal.vue'
+import AppSelect from '@/components/base/AppSelect.vue'
 import SvgIcon from '@/components/icons/SvgIcon.vue'
+import { conditionLabel } from '@/components/admin/automationDefinitions'
 import AutomationFlowRail from '@/components/admin/AutomationFlowRail.vue'
 import SplitDialogFrame from '@/components/admin/SplitDialogFrame.vue'
 import type { AutomationRule } from '@/api/automation'
@@ -69,17 +71,9 @@ const dragGhostStyle = computed(() => ({
 
 const nameTouched = ref(false)
 
-const conditionByIndex = computed(() => {
-  const conditions = new Map<number, string>()
-  for (const item of props.flowPreviewItems) {
-    if (item.type === 'action' && item.actionIndex !== undefined) {
-      conditions.set(item.actionIndex, item.condition || '')
-    }
-  }
-  return conditions
-})
-
-const actionCondition = (index: number) => conditionByIndex.value.get(index) || ''
+const conditionOptions = ['prev_success', 'prev_failed', 'always'].map(value => ({
+  value, label: conditionLabel(value, 1)
+}))
 
 const dropPlaceholderIndex = computed(() => {
   if (!props.actionSortMode || props.draggingActionIndex === null) return null
@@ -257,7 +251,15 @@ const actionTone = (type: string) => {
                   </span>
                 </div>
                 <div class="builder-card-side">
-                  <span v-if="actionCondition(item.index)" class="builder-card-cond">{{ actionCondition(item.index) }}</span>
+                  <span v-if="item.index === 0" class="builder-card-cond">{{ conditionLabel(item.action.condition, 0) }}</span>
+                  <AppSelect
+                    v-else
+                    v-model="item.action.condition"
+                    class="builder-condition"
+                    :options="conditionOptions"
+                    :aria-label="`第 ${item.index + 1} 步执行条件`"
+                    @pointerdown.stop
+                  />
                   <button
                     class="builder-card-del"
                     type="button"
@@ -647,6 +649,16 @@ const actionTone = (type: string) => {
   font-size: 10.5px;
 }
 
+.builder-condition {
+  width: 136px;
+}
+
+.builder-condition :deep(.select__trigger) {
+  padding: 5px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .builder-card-change {
   padding: 2px 0;
   border: 0;
@@ -797,6 +809,19 @@ const actionTone = (type: string) => {
   .builder-step {
     grid-template-columns: 44px minmax(0, 1fr);
     gap: 8px;
+  }
+
+  .builder-step--action .builder-card {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .builder-card-main {
+    flex-basis: 160px;
+  }
+
+  .builder-card-side {
+    margin-left: auto;
   }
 
   .builder-add-after {

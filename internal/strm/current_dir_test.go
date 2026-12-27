@@ -101,7 +101,7 @@ func TestPrepareCurrentDirectoryWorkKeepsSingleLocalFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	work, err := svc.prepareCurrentDirectoryWork(ctx, accountID, "weird-id",
+	work, err := svc.prepareCurrentDirectoryWork(ctx, accountID,
 		"/库/abc/def/ghi", []string{"库", "abc/def/ghi"}, nil)
 	if err != nil {
 		t.Fatalf("准备工作失败: %v", err)
@@ -349,7 +349,7 @@ func TestCurrentDirectorySyncsMetadataSubdirectories(t *testing.T) {
 				t.Fatal("重启后应保留关闭状态")
 			}
 			calls := drv.listCalls["subs"]
-			work, err := svc.prepareCurrentDirectoryWork(ctx, aid, "library", "/库", []string{"库"}, items)
+			work, err := svc.prepareCurrentDirectoryWork(ctx, aid, "/库", []string{"库"}, items)
 			if err != nil || len(work.metadataItems) != 0 || drv.listCalls["subs"] != calls {
 				t.Fatalf("关闭后仍扫描子目录：%+v，err=%v", work, err)
 			}
@@ -381,16 +381,12 @@ func TestCurrentDirectoryKeepsStaleSubtitleOffCloud(t *testing.T) {
 		"library": {{ID: "2", Name: "S01E02.mkv"}, {ID: "subs", Name: "Subs", IsDir: true}}, "subs": {},
 	}}}
 	svc.files = file.NewService(driverexec.New(metadataTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
-	if err := svc.settings.Update(ctx, map[string]string{
-		settings.KeyStrmMetadataSyncMode: MetadataSyncBidirectional, settings.KeyStrmMetadataExtensions: "ass",
-	}); err != nil {
-		t.Fatal(err)
-	}
 	aid, err := st.Accounts.Create(ctx, &domain.Account{Name: "测试账号", DriverType: "mock", IsActive: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = st.StrmTasks.Create(ctx, &domain.StrmTask{Name: "测试任务", AccountID: aid, ParentID: "library", Path: "/库", OutputFolder: "任务", Extensions: "mkv", SyncMetadata: true, Recursive: true, ScanMode: domain.StrmScanModeFullSync, Status: domain.StrmStatusActive})
+	task := &domain.StrmTask{Name: "测试任务", AccountID: aid, ParentID: "library", Path: "/库", OutputFolder: "任务", Extensions: "mkv", SyncMetadata: true, Recursive: true, ScanMode: domain.StrmScanModeFullSync, Status: domain.StrmStatusActive}
+	_, err = st.StrmTasks.Create(ctx, task)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,16 +401,41 @@ func TestCurrentDirectoryKeepsStaleSubtitleOffCloud(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(root, "S01E01.strm"), []byte(BuildPlayURL("", aid, "removed", "S01E01.mkv", token, false, nil)), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(root, "Subs", "S01E01.ass"), []byte("mock-subtitles"), 0644); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"S01E01.nfo", "S01E01-poster.jpg", "Subs/S01E01.ass"} {
+		if err = os.WriteFile(filepath.Join(root, name), []byte("用户元数据"), 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var items []CurrentDirectoryEntry
 	for _, item := range drv.items["library"] {
 		items = append(items, CurrentDirectoryEntry{ID: item.ID, Name: item.Name, IsDir: item.IsDir})
 	}
-	out, err := svc.GenerateCurrentDirectory(ctx, aid, "library", "/库", []string{"库"}, items)
-	if err != nil || out.Deleted != 1 {
-		t.Fatalf("应清理过期 STRM：%+v %v", out, err)
+	for _, mode := range []string{MetadataSyncCloudPrimary, MetadataSyncBidirectional} {
+		if err := svc.settings.Update(ctx, map[string]string{
+			settings.KeyStrmMetadataSyncMode: mode, settings.KeyStrmMetadataExtensions: "ass;nfo;jpg",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		status, err := svc.CheckCurrentDirectoryStatus(ctx, aid, "library", "/库", []string{"库"}, items)
+		if err != nil || status.PendingMetadata != 0 {
+			t.Fatalf("快捷生成预览不应计入清理或回传：%+v %v", status, err)
+		}
+		out, err := svc.GenerateCurrentDirectory(ctx, aid, "library", "/库", []string{"库"}, items)
+		if err != nil || out.Deleted != 0 || out.MetadataDeleted != 0 || out.MetadataUploaded != 0 || len(drv.uploaded) != 0 {
+			t.Fatalf("快捷生成不应按页面清单清理或回传：%+v %v", out, err)
+		}
+		for _, name := range []string{"S01E01.strm", "S01E01.nfo", "S01E01-poster.jpg", "Subs/S01E01.ass", "S01E02.strm"} {
+			if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+				t.Fatalf("快捷生成后缺少 %s：%v", name, err)
+			}
+		}
+	}
+	_, err = ScanTask(ctx, task, ScanDeps{Files: svc.files, StrmDir: svc.strmDir, Token: token, Settings: svc.scanSettings()}, domain.StrmRunModeFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "S01E01.strm")); !os.IsNotExist(err) {
+		t.Fatalf("正式扫描应清理过期 STRM：%v", err)
 	}
 	if len(drv.uploaded) > 0 {
 		t.Fatalf("向网盘传回了已删除剧集的字幕 %q", drv.uploaded[0].FileName)
@@ -422,7 +443,6 @@ func TestCurrentDirectoryKeepsStaleSubtitleOffCloud(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "Subs", "S01E01.ass")); !os.IsNotExist(err) {
 		t.Fatalf("旧字幕应和对应 STRM 一起清理：%v", err)
 	}
-
 }
 
 func TestCurrentDirectoryReturnsWriteFailure(t *testing.T) {

@@ -310,13 +310,12 @@ const { sortKey, sortOrder, sortBy, sortClass } = useFileSort(files, sortAccount
 const { selectedFiles } = useFileSelection(files, selectedIds);
 
 function getDeleteMode(): DeleteMode {
-  const account = accounts.value.find((a) => a.id === currentAccountId.value);
-  if (!account?.config) return "recycle";
   try {
-    const cfg = JSON.parse(account.config) as { delete_mode?: string };
-    return cfg.delete_mode === "delete" || cfg.delete_mode === "permanent" ? "permanent" : "recycle";
+    const mode = JSON.parse(selectedAccount.value?.config || "{}").delete_mode;
+    if (mode === "delete" || mode === "permanent") return "permanent";
+    return mode === "trash" ? "recycle" : "unknown";
   } catch {
-    return "recycle";
+    return "unknown";
   }
 }
 
@@ -660,15 +659,14 @@ async function handleGenerateCurrentDirectoryStrm() {
     const parts: string[] = [];
     if (result.created > 0) parts.push(`新增 ${result.created}`);
     if (result.updated > 0) parts.push(`更新 ${result.updated}`);
-    if (result.deleted > 0) parts.push(`删除 ${result.deleted}`);
     if (result.skipped_conflict > 0) parts.push(`冲突跳过 ${result.skipped_conflict}`);
     if (result.skipped_path_too_long > 0) parts.push(`路径过长跳过 ${result.skipped_path_too_long}`);
     if (result.skipped_conflict > 0 || result.skipped_path_too_long > 0) {
       toast.warning(`STRM 同步：${parts.join(" · ")}`);
     } else if (parts.length) {
       toast.success(`STRM 同步完成：${parts.join(" · ")}`);
-    } else if (result.metadata_created > 0 || result.metadata_uploaded > 0 || result.metadata_deleted > 0) {
-      toast.success("STRM 元数据同步完成");
+    } else if (result.metadata_created > 0) {
+      toast.success("已补齐本地 STRM 元数据");
     } else if (result.media_count > 0) {
       toast.success("STRM 已是最新");
     } else {

@@ -61,6 +61,7 @@ const stepStatusText = (status?: string) => {
 
 const runStatusText = (status: string) => {
   if (status === 'success') return '成功'
+  if (status === 'partial') return '部分完成'
   if (status === 'running') return '执行中'
   return '失败'
 }
@@ -451,6 +452,7 @@ const closeDrawer = () => {
 
 .runs-step-dot.failed::after { content: '!'; }
 
+.runs-status-mini.partial,
 .runs-step-dot.partial {
   background: color-mix(in srgb, var(--warn) 14%, var(--panel));
   color: var(--warn);

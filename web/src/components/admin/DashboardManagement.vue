@@ -219,7 +219,7 @@ const taskSummaries = computed(() => [
 ]);
 
 const organizeTaskDetail = computed(() => {
-  const failed = organizeTasks.value.filter((task) => (task.last_run_result?.failed ?? 0) > 0).length;
+  const failed = organizeTasks.value.filter(({ last_run_result: r }) => r?.failed || r?.scan_failed_dirs).length;
   if (failed > 0) return `${failed} 个任务最近有失败项`;
   const renamed = organizeTasks.value.reduce((sum, task) => sum + (task.last_run_result?.renamed ?? 0), 0);
   return renamed > 0 ? `最近整理 ${renamed} 个条目` : "可预览后手动确认执行";

@@ -47,12 +47,14 @@ const lastStatusLabel = (rule: AutomationRule) => {
   if (isRuleRunning(rule)) return '执行中'
   if (!rule.last_run_status) return '未运行'
   if (rule.last_run_status === 'success') return '成功'
+  if (rule.last_run_status === 'partial') return '部分完成'
   return '失败'
 }
 
 const lastStatusVariant = (rule: AutomationRule): AdminRunStatusVariant => {
   if (isRuleRunning(rule)) return 'running'
   if (rule.last_run_status === 'success') return 'success'
+  if (rule.last_run_status === 'partial') return 'warning'
   if (rule.last_run_status === 'failed') return 'error'
   return 'pending'
 }

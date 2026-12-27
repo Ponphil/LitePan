@@ -95,6 +95,11 @@ func (s *Service) runRule(queued queuedRun) {
 			}
 			ok, _ := step["success"].(bool)
 			previousSuccess = ok
+			// 是否继续按步骤策略判断，整条规则仍保留已经发生的异常。
+			if step["status"] == "partial" && status == domain.AutomationRunSuccess {
+				status = domain.AutomationRunPartial
+				message = fmt.Sprintf("第 %d 步「%s」部分完成", i+1, name)
+			}
 			if step["status"] == "failed" {
 				status = domain.AutomationRunFailed
 				if msg := strings.TrimSpace(anyString(step["message"])); msg != "" {
@@ -252,7 +257,11 @@ func (s *Service) runOrganize(ctx context.Context, params organizeActionParams) 
 		summary = map[string]any{}
 	}
 	outcome := evaluateOrganizeAction(summary, params.maxRiskPercent, runCompleted)
-	return actionResult(ternaryStatus(outcome.success), outcome.success, outcome.message, map[string]any{
+	stepStatus := ternaryStatus(outcome.success)
+	if outcome.success && outcome.abnormalSkipped > 0 {
+		stepStatus = "partial"
+	}
+	return actionResult(stepStatus, outcome.success, outcome.message, map[string]any{
 		"task_id":          task.ID,
 		"name":             task.TaskName,
 		"summary":          summary,
@@ -277,6 +286,7 @@ type organizeActionOutcome struct {
 func evaluateOrganizeAction(summary map[string]any, maxRisk int, runCompleted bool) organizeActionOutcome {
 	total := max(0, anyInt(summary["total"]))
 	failed := max(0, anyInt(summary["failed"]))
+	scanFailed := anyInt(summary["scan_failed_dirs"])
 	skipped := max(0, anyInt(summary["skipped"]))
 	normalSkipped := max(0, anyInt(summary["normal_skipped"]))
 	abnormalSkipped := max(0, skipped-normalSkipped)
@@ -289,13 +299,15 @@ func evaluateOrganizeAction(summary map[string]any, maxRisk int, runCompleted bo
 		risk = math.Round(float64(failed+abnormalSkipped)/float64(riskTotal)*10000) / 100
 	}
 	stopped, _ := summary["stopped"].(bool)
-	success := runCompleted && !stopped && failed == 0 && risk <= float64(maxRisk)
+	success := runCompleted && !stopped && failed == 0 && scanFailed == 0 && risk <= float64(maxRisk)
 	message := "整理完成，异常比例 " + strconv.FormatFloat(risk, 'f', -1, 64) + "%"
 	switch {
 	case !runCompleted:
 		message = "整理任务未正常完成"
 	case stopped:
 		message = "整理任务已停止"
+	case scanFailed > 0:
+		message = fmt.Sprintf("整理扫描不完整，%d 个目录读取失败", scanFailed)
 	case failed > 0:
 		message = fmt.Sprintf("整理存在失败项：%d 个", failed)
 	case risk > float64(maxRisk):
@@ -331,8 +343,12 @@ func (s *Service) runStrm(ctx context.Context, params strmScanParams) map[string
 				return actionFailure("STRM 任务未正常完成")
 			}
 			success := outcome.Success
+			status := ternaryStatus(success)
 			message := "STRM 任务执行完成"
-			if !success {
+			if outcome.LastScanStatus == "partial" || outcome.LastScanStatus == "protected" {
+				status = "partial"
+				message = "STRM 任务部分完成：" + outcome.ErrorMessage
+			} else if !success {
 				if outcome.LastScanStatus == "stopped" {
 					message = "STRM 任务已停止"
 				} else if msg := strings.TrimSpace(outcome.ErrorMessage); msg != "" {
@@ -341,7 +357,7 @@ func (s *Service) runStrm(ctx context.Context, params strmScanParams) map[string
 					message = "STRM 任务执行失败"
 				}
 			}
-			return actionResult(ternaryStatus(success), success, message, map[string]any{
+			return actionResult(status, success, message, map[string]any{
 				"task_id":          task.ID,
 				"name":             task.Name,
 				"last_scan_status": outcome.LastScanStatus,

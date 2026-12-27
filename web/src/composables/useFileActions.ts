@@ -6,10 +6,10 @@ import { toast } from "@/composables/useToast";
 import { confirm } from "@/composables/useConfirm";
 import { fileKey } from "@/composables/useFileSelection";
 import { FileNameError, validateFileName } from "@/utils/fileName";
-import type { ConfirmIcon } from "@/types/confirm";
+import type { ConfirmOptions } from "@/types/confirm";
 import type { FileRowOperation } from "@/types/file-browser";
 
-export type DeleteMode = "recycle" | "permanent";
+export type DeleteMode = "recycle" | "permanent" | "unknown";
 
 export type DeleteFileHooks = {
   onRequestStart?: () => void | Promise<void>;
@@ -29,47 +29,28 @@ export function buildSelectedCountText(selectedFiles: FileItem[]) {
   return `${count} 个项目`;
 }
 
-function buildBatchDeleteConfirm(selectedFiles: FileItem[], mode: DeleteMode) {
-  const countText = buildSelectedCountText(selectedFiles);
-  if (mode === "permanent") {
-    return {
-      title: "确认批量彻底删除",
-      message: `确定要彻底删除选中的${countText}吗？删除后无法恢复！`,
-      icon: "trash" as ConfirmIcon,
-      confirmText: "彻底删除",
-    };
-  }
+function buildDeleteConfirm(target: FileItem | FileItem[], mode: DeleteMode): ConfirmOptions {
+  const batch = Array.isArray(target);
+  const label = batch
+    ? `选中的 ${buildSelectedCountText(target)}`
+    : `${target.is_dir ? "文件夹" : "文件"} "${target.name}"`;
+  const permanent = mode === "permanent";
+  const action = permanent ? "彻底删除" : "删除";
   return {
-    title: "确认批量删除",
-    message: `确定要将选中的${countText}移入回收站吗？`,
-    icon: "warning" as ConfirmIcon,
-    confirmText: "删除",
+    title: `确认${batch ? "批量" : ""}${action}`,
+    message: mode === "recycle"
+      ? `确定要将${label}移入回收站吗？`
+      : `确定要${action}${label}吗？删除后${permanent ? "" : "可能"}无法恢复。`,
+    icon: permanent ? "trash" : "warning",
+    confirmText: action,
+    danger: true,
+    size: "md",
   };
 }
 
 function deleteSuccessMessage(mode: DeleteMode, count = 1): string {
-  if (mode === "permanent") {
-    return count > 1 ? `已彻底删除 ${count} 个项目` : "已彻底删除";
-  }
-  return count > 1 ? `已删除到回收站 ${count} 个项目` : "已删除到回收站";
-}
-
-function buildSingleDeleteConfirm(file: FileItem, mode: DeleteMode) {
-  const kind = file.is_dir ? "文件夹" : "文件";
-  if (mode === "permanent") {
-    return {
-      title: "确认彻底删除",
-      message: `确定要彻底删除${kind} "${file.name}" 吗？删除后无法恢复！`,
-      icon: "trash" as ConfirmIcon,
-      confirmText: "彻底删除",
-    };
-  }
-  return {
-    title: "确认删除",
-    message: `确定要将${kind} "${file.name}" 移入回收站吗？`,
-    icon: "warning" as ConfirmIcon,
-    confirmText: "删除",
-  };
+  const message = mode === "recycle" ? "已移入回收站" : mode === "permanent" ? "已彻底删除" : "已删除";
+  return count > 1 ? `${message} ${count} 个项目` : message;
 }
 
 export function useFileActions(options: {
@@ -78,7 +59,7 @@ export function useFileActions(options: {
   files: Ref<FileItem[]>;
   selectedIds: Ref<string[]>;
   selectedFiles: Ref<FileItem[]>;
-  getDeleteMode?: () => DeleteMode;
+  getDeleteMode: () => DeleteMode;
   removeFilesLocally: (ids: string[]) => void;
   renameFileLocally: (fileId: string, newName: string) => void;
   addFolderLocally: (folder: FileItem) => void;
@@ -308,9 +289,9 @@ export function useFileActions(options: {
     const accountId = options.getAccountId();
     if (accountId == null) return false;
 
-    const modal = buildSingleDeleteConfirm(file, options.getDeleteMode?.() ?? "recycle");
+    const deleteMode = options.getDeleteMode();
     try {
-      await confirm({ ...modal, danger: true, size: "md" });
+      await confirm(buildDeleteConfirm(file, deleteMode));
     } catch {
       return false;
     }
@@ -333,7 +314,7 @@ export function useFileActions(options: {
       const key = fileKey(file);
       options.selectedIds.value = options.selectedIds.value.filter((id) => id !== key);
       options.removeFilesLocally([key]);
-      toast.success(deleteSuccessMessage(options.getDeleteMode?.() ?? "recycle"));
+      toast.success(deleteSuccessMessage(deleteMode));
     }
 
     await hooks?.onRequestEnd?.();
@@ -363,28 +344,24 @@ export function useFileActions(options: {
   }
 
   async function requestBatchDelete() {
-    if (!options.selectedIds.value.length) {
+    const targets = options.selectedFiles.value;
+    if (!targets.length) {
       toast.info("请先选择要删除的文件");
-      return;
-    }
-
-    const deleteMode = options.getDeleteMode?.() ?? "recycle";
-    const modal = buildBatchDeleteConfirm(options.selectedFiles.value, deleteMode);
-
-    try {
-      await confirm({ ...modal, danger: true, size: "md" });
-    } catch {
       return;
     }
 
     const accountId = options.getAccountId();
     if (accountId == null) return;
+    const parentId = options.getParentId();
+    const ids = targets.map((file) => file.id);
+    const rowKeys = targets.map(fileKey);
+    const deleteMode = options.getDeleteMode();
 
-    const ids = options.selectedIds.value.map((id) => {
-      const hit = options.selectedFiles.value.find((f) => fileKey(f) === id);
-      return hit?.id || id;
-    });
-    const rowKeys = options.selectedFiles.value.map((f) => fileKey(f));
+    try {
+      await confirm(buildDeleteConfirm(targets, deleteMode));
+    } catch {
+      return;
+    }
 
     markRowOps(rowKeys, "delete");
     acting.value = true;
@@ -392,9 +369,9 @@ export function useFileActions(options: {
       await filesApi.deleteFiles({
         account_id: accountId,
         file_ids: ids,
-        parent_id: options.getParentId(),
+        parent_id: parentId,
       });
-      options.removeFilesLocally(ids.map(String));
+      options.removeFilesLocally(rowKeys);
       options.selectedIds.value = [];
       toast.success(deleteSuccessMessage(deleteMode, ids.length));
     } catch (e) {

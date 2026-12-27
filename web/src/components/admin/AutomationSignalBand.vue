@@ -10,12 +10,13 @@ const props = defineProps<{ stats: AutomationSignalStats }>();
 const emit = defineEmits<{ dismiss: [event?: MouseEvent]; "open-runs": [] }>();
 
 const successRate = computed<number | null>(() => {
-  const finished = props.stats.success + props.stats.failed;
+  const finished = props.stats.success + props.stats.partial + props.stats.failed;
   return finished > 0 ? (props.stats.success / finished) * 100 : null;
 });
 
 const barSegments = computed(() => [
   { key: "healthy", label: "正常启用", value: props.stats.healthy, tone: "success" as const },
+  { key: "partial", label: "部分完成", value: props.stats.partial, tone: "warn" as const },
   { key: "failed", label: "上次失败", value: props.stats.failed, tone: "warn" as const },
   { key: "running", label: "执行中", value: props.stats.running, tone: "brand" as const },
   { key: "paused", label: "已停用", value: props.stats.paused, tone: "muted" as const },

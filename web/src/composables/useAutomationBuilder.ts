@@ -489,7 +489,6 @@ export function useAutomationBuilder({
       form.actions = normalizeActions(rule.actions || [])
     }
     form.actions.forEach(action => ensureStrmRunMode(action))
-    normalizeActionConditions()
     scheduleValidation()
     viewMode.value = 'builder'
   }
@@ -605,7 +604,6 @@ export function useAutomationBuilder({
 
   const insertAction = (action: AutomationActionDraft) => {
     form.actions.splice(actionInsertIndex, 0, action)
-    normalizeActionConditions()
   }
 
   const chooseAction = (type: AutomationActionType) => {
@@ -726,7 +724,6 @@ export function useAutomationBuilder({
     }
     const normalizedTarget = fromIndex < targetIndex ? targetIndex - 1 : targetIndex
     form.actions.splice(normalizedTarget, 0, moved)
-    normalizeActionConditions()
     scheduleValidation()
     endActionDrag()
   }
@@ -950,7 +947,9 @@ export function useAutomationBuilder({
     id: action.id || `${Date.now()}-${index}`,
     type: action.type,
     name: action.name || '',
-    condition: index === 0 ? 'always' : (action.condition || 'prev_success'),
+    // 首步的 always 只在展示和提交时生效，移到后面时默认依赖上一步成功。
+    condition: index > 0 && (action.condition === 'always' || action.condition === 'prev_failed')
+      ? action.condition : 'prev_success',
     params: normalizeParams(action.type, action.params || {})
   }))
 
@@ -960,7 +959,7 @@ export function useAutomationBuilder({
     id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
     type,
     name: '',
-    condition: form.actions.length === 0 ? 'always' : 'prev_success',
+    condition: 'prev_success',
     params: normalizeParams(type)
   })
 
@@ -969,20 +968,7 @@ export function useAutomationBuilder({
     if (sortableActionItems.value.length <= 1) {
       actionSortMode.value = false
     }
-    normalizeActionConditions()
     scheduleValidation()
-  }
-
-  const normalizeActionConditions = () => {
-    // 首步无条件执行，其余步骤保留有效条件，缺失或非法时回落 prev_success。
-    form.actions.forEach((action, index) => {
-      if (!action) return
-      if (index === 0) {
-        action.condition = 'always'
-      } else if (!['prev_success', 'prev_failed', 'always'].includes(action.condition)) {
-        action.condition = 'prev_success'
-      }
-    })
   }
 
   const buildPayload = (): AutomationRuleInput => ({
