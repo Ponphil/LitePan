@@ -138,7 +138,8 @@ func resolveLibrary(filePath string) (string, error) {
 		return "", err
 	}
 	idx := episode.Index - 1
-	if idx < 0 || idx >= len(detail.Episodes) {
+	label := strings.TrimSpace(episode.Label)
+	if idx < 0 || idx >= len(detail.Episodes) || (label != "" && label != detail.Episodes[idx].Label) {
 		return "", fmt.Errorf("片源分集已变化，请重新加入片库")
 	}
 	return detail.Episodes[idx].URL, nil

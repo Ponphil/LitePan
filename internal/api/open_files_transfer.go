@@ -5,13 +5,11 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"litepan/internal/domain"
 	"litepan/internal/driver"
-	"litepan/internal/driver/uploadutil"
 	filesvc "litepan/internal/file"
 	"litepan/internal/playback"
 )
@@ -47,6 +45,11 @@ func (h *Handler) openFileUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxOpenUploadBytes+(1<<20))
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			writeErr(w, domain.Errorf(domain.CodeInternal, "暂存上传表单失败"))
+			return
+		}
 		writeErr(w, domain.Errorf(domain.CodeValidation, "上传表单不合法或文件超过 64 MiB"))
 		return
 	}
@@ -68,11 +71,11 @@ func (h *Handler) openFileUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	fileName := strings.TrimSpace(r.FormValue("filename"))
-	if fileName == "" {
-		fileName = filepath.Base(header.Filename)
+	fileName := r.FormValue("filename")
+	if !r.Form.Has("filename") {
+		fileName = header.Filename
 	}
-	if err := uploadutil.ValidateFileName(fileName); err != nil {
+	if err := validateOpenFileName(fileName); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -94,7 +97,11 @@ func (h *Handler) openFileUpload(w http.ResponseWriter, r *http.Request) {
 	defer os.Remove(tmpPath)
 	written, copyErr := io.Copy(tmp, io.LimitReader(file, maxOpenUploadBytes+1))
 	closeErr := tmp.Close()
-	if copyErr != nil || closeErr != nil || written > maxOpenUploadBytes {
+	if copyErr != nil || closeErr != nil {
+		writeErr(w, domain.Errorf(domain.CodeInternal, "写入上传临时文件失败"))
+		return
+	}
+	if written > maxOpenUploadBytes {
 		writeErr(w, domain.Errorf(domain.CodeValidation, "上传文件不能超过 64 MiB"))
 		return
 	}

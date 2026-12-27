@@ -104,17 +104,17 @@ func wireHTTPServer(cfg config.Config, logs *logx.Manager, st *storeBundle, core
 }
 
 func pluginAPIBaseURL(listenAddr string) string {
-	addr := strings.TrimSpace(listenAddr)
-	if addr == "" {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(listenAddr))
+	if err != nil || port == "" {
 		return "http://127.0.0.1:5211"
 	}
-	if _, port, err := net.SplitHostPort(addr); err == nil && port != "" {
-		return "http://127.0.0.1:" + port
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
 	}
-	if strings.HasPrefix(addr, ":") {
-		return "http://127.0.0.1" + addr
-	}
-	return "http://127.0.0.1:5211"
+	return "http://" + net.JoinHostPort(host, port)
 }
 
 func cacheSettingsHook(cacheSvc *cache.Service, settingsSvc *settings.Service, dataDir string) func(map[string]string) {

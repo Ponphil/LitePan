@@ -181,6 +181,7 @@ const servicesDirty = computed(() => systemChangedCount.value > 0);
 function revertSecurityDraft() {
   securityForm.admin_username = securityOriginal.admin_username;
   securityForm.session_timeout = securityOriginal.session_timeout;
+  securityForm.public_index_enabled = securityOriginal.public_index_enabled;
   newPassword.value = "";
   confirmPassword.value = "";
 }

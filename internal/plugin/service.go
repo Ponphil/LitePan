@@ -302,7 +302,9 @@ func (s *Service) Stage(file io.Reader) (Staged, error) {
 	if err != nil {
 		return Staged{}, domain.Wrap(domain.CodeInternal, err)
 	}
-	filename := filepath.Join(s.root, ".staging", id+".lpp")
+	stageDir := filepath.Join(s.root, ".staging")
+	s.cleanStaleStaging(stageDir)
+	filename := filepath.Join(stageDir, id+".lpp")
 	out, err := os.OpenFile(filename, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return Staged{}, domain.Errorf(domain.CodeInternal, "创建插件上传文件失败")

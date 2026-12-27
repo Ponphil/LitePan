@@ -34,8 +34,10 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, req Reques
 		size = res.Link.Size
 	}
 	if size <= 0 {
-		if probed, err := s.probeSizeViaRange0(r.Context(), lh); err == nil && probed > 0 {
+		if probed, err := s.probeSizeViaRange0(r.Context(), lh); err == nil {
 			size = probed
+		} else {
+			size = -1
 		}
 	}
 
@@ -62,16 +64,16 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, req Reques
 		return nil
 	}
 
-	if inm := r.Header.Get("If-None-Match"); inm != "" && inm == etag && strings.TrimSpace(r.Header.Get("Range")) == "" {
+	rangeHdr := strings.TrimSpace(r.Header.Get("Range"))
+	if inm := r.Header.Get("If-None-Match"); inm != "" && inm == etag && rangeHdr == "" {
 		w.Header().Set("ETag", etag)
 		w.WriteHeader(http.StatusNotModified)
 		return nil
 	}
 
-	rangeHdr := strings.TrimSpace(r.Header.Get("Range"))
 	// 无法探测大小时，续传使用的是上游 ETag，由上游校验 If-Range。
-	if rangeHdr != "" && size <= 0 {
-		return s.passthrough(w, r, req, res, ua)
+	if size < 0 {
+		return s.streamUnknownSize(w, r, lh, headers, rangeHdr)
 	}
 	if rangeHdr != "" && ifRangeMatches(r, etag, modTime) {
 		ranges, perr := parseRanges(rangeHdr, size)
@@ -93,17 +95,10 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, req Reques
 		}
 	}
 
-	if size > 0 {
-		headers.contentLength = size
-		writeStreamHeaders(w, headers)
-		w.WriteHeader(http.StatusOK)
-		return s.streamUpstreamBody(r.Context(), w, lh, 0, size-1, partSize)
-	}
-
-	seeker := s.newHTTPSeeker(r.Context(), req.AccountID, req.FileID, ua, res)
-	defer seeker.Close()
-	serveContent(w, r, seeker, etag, name, size, modTime)
-	return nil
+	headers.contentLength = size
+	writeStreamHeaders(w, headers)
+	w.WriteHeader(http.StatusOK)
+	return s.streamUpstreamBody(r.Context(), w, lh, 0, size-1, partSize)
 }
 
 // SVG 可能含脚本，不 inline

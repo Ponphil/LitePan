@@ -269,7 +269,8 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 			resume = nil
 		}
 	}
-	if resume == nil {
+	newTemp := resume == nil
+	if newTemp {
 		if stale := localUploadTempFromState(req.ResumeState, parent); stale != "" {
 			if info, err := os.Lstat(stale); err == nil && info.Mode().IsRegular() {
 				if err := os.Remove(stale); err != nil && !os.IsNotExist(err) {
@@ -297,6 +298,9 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 		resume.uploadedBytes = uploaded
 		persistLocalUploadResumeState(req.OnResumeState, resume)
 	}); err != nil {
+		if newTemp && req.OnResumeState == nil {
+			_ = os.Remove(tmp)
+		}
 		return nil, err
 	}
 	finalPath, skipped, err := commitLocalUpload(tmp, dst, parent, name, policy)

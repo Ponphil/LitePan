@@ -124,3 +124,23 @@ func TestCleanupDeletedAccountTasksReportsPlanCleanupError(t *testing.T) {
 		t.Fatal("整理计划删不掉时账号删除清理必须返回错误，让上层生成警告")
 	}
 }
+
+func TestQuickTaskRemovalClearsRunState(t *testing.T) {
+	svc := NewService(ServiceOptions{})
+	for _, id := range []string{"quick-close", "quick-expired", "saved"} {
+		if isQuickTaskID(id) {
+			svc.quickTasks[id] = &quickTask{}
+		}
+		svc.runVersions[id] = 1
+		svc.storeRunOutcome(id, domain.MediaOrganizeStatusIdle, nil)
+	}
+	if _, err := svc.DeleteTask(t.Context(), "quick-close"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.getQuickTask("quick-expired"); err == nil {
+		t.Fatal("过期任务仍可用")
+	}
+	if len(svc.runVersions) != 1 || svc.runVersions["saved"] != 1 || len(svc.runOutcomes) != 1 || svc.runOutcomes["saved"].version != 1 {
+		t.Fatal("关闭或过期后应仅保留持久任务的运行版本和结果")
+	}
+}

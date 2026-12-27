@@ -132,9 +132,8 @@ function applySettings(data: Awaited<ReturnType<typeof fetchStrmSettings>>) {
 
 async function loadSettings(options?: { silent?: boolean }) {
   emit("loading", true);
-  await runLoad(async () => {
-    applySettings(await fetchStrmSettings());
-  }, "加载 STRM 设置失败", options);
+  const data = await runLoad(fetchStrmSettings, "加载 STRM 设置失败", options);
+  if (data && !settingsChanged.value) applySettings(data);
   emit("loading", false);
 }
 

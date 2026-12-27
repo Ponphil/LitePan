@@ -146,7 +146,7 @@ func savePosterAction(env pluginEnv, input map[string]any) (*toolResult, error) 
 	if accountID <= 0 {
 		return nil, errors.New("account_id 必须是正整数")
 	}
-	parentID := textValue(input["parent_id"])
+	parentID, _ := input["parent_id"].(string)
 	filename := textValue(input["filename"])
 	if filename == "" {
 		filename = "poster.jpg"
@@ -214,8 +214,8 @@ func fileInput(input map[string]any) (int64, string, error) {
 	if accountID <= 0 {
 		return 0, "", errors.New("account_id 必须是正整数")
 	}
-	fileID := textValue(input["file_id"])
-	if fileID == "" {
+	fileID, _ := input["file_id"].(string)
+	if strings.TrimSpace(fileID) == "" {
 		return 0, "", errors.New("缺少 file_id")
 	}
 	return accountID, fileID, nil

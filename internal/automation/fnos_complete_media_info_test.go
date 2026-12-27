@@ -78,3 +78,24 @@ func TestValidateFnosCompleteMediaInfoAction(t *testing.T) {
 		t.Fatalf("未配置管理权限应报错: %+v", result)
 	}
 }
+
+func TestFnosRefreshMode(t *testing.T) {
+	if got := parseFnosLibraryActionParams(nil); got.refreshMode != 1 {
+		t.Fatalf("全库默认应只补缺失，得到 %+v", got)
+	}
+	for _, value := range []any{0, "0"} {
+		if got := parseFnosLibraryActionParams(map[string]any{"refresh_mode": value}); got.refreshMode != 0 {
+			t.Fatalf("显式模式 %v 应替换全部，得到 %+v", value, got)
+		}
+	}
+
+	service := New(Options{Fnos: newFnosAutomationService(t)})
+	for _, value := range []any{nil, "", "0abc", 0.5, 2} {
+		result, err := service.ValidateRuleForTrigger(t.Context(), "", nil, []RuleAction{{
+			Type: domain.AutomationActionFnosRefreshMetadata, Params: map[string]any{"refresh_mode": value},
+		}})
+		if err != nil || result.OK {
+			t.Fatalf("非法刷新模式 %#v 应校验失败，得到 %+v，错误 %v", value, result, err)
+		}
+	}
+}

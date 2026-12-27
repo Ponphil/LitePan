@@ -140,12 +140,13 @@ export function useAutomationBuilder({
   })
 
   const normalizeEmbyActionParams = (params: Record<string, unknown>) => {
+    const embyId = String(params.emby_id || defaultEmbyConfig()?.id || '')
     const libraryId = String(params.library_id || '').trim()
     return {
-      emby_id: String(params.emby_id || defaultEmbyConfig()?.id || ''),
+      emby_id: embyId,
       mode: libraryId ? 'library' : 'global',
       library_id: libraryId,
-      library_name: libraryId ? String(params.library_name || '') : ''
+      library_name: libraryId ? findEmbyLibraryName(libraryId, embyId) || String(params.library_name || '').trim() : ''
     }
   }
 
@@ -570,7 +571,7 @@ export function useAutomationBuilder({
     configAction.value = action
     ensureStrmRunMode(action)
     if (isEmbyScopedAction(action)) {
-      normalizeEmbyScopedAction(action)
+      if (!findEmbyConfig(action.params.emby_id)) action.params.emby_id = ''
       void ensureEmbyLibrariesLoaded()
     }
     if (isFnosAction(action)) void ensureFnosLibrariesLoaded()
@@ -776,7 +777,7 @@ export function useAutomationBuilder({
     const action = configAction.value
     if (action) {
       ensureStrmRunMode(action)
-      if (isEmbyScopedAction(action)) normalizeEmbyScopedAction(action)
+      if (isEmbyScopedAction(action)) action.params = normalizeEmbyActionParams(action.params)
       if (isFnosAction(action)) onFnosLibraryChange(action, action.params.library_id)
       if (configActionIndex < 0) insertAction(action)
       else form.actions[configActionIndex] = action
@@ -861,19 +862,6 @@ export function useAutomationBuilder({
   const isEmbyScopedAction = (action: AutomationActionDraft | null | undefined): action is AutomationActionDraft => (
     ['emby_refresh', 'emby_complete_media_info'].includes(action?.type || '')
   )
-
-  const normalizeEmbyScopedAction = (action: AutomationActionDraft | null) => {
-    if (!isEmbyScopedAction(action)) return
-    if (!findEmbyConfig(action.params.emby_id)) action.params.emby_id = defaultEmbyConfig()?.id || ''
-    action.params.library_id = String(action.params.library_id || '').trim()
-    action.params.mode = action.params.library_id ? 'library' : 'global'
-    if (!action.params.library_id) {
-      action.params.library_id = ''
-      action.params.library_name = ''
-      return
-    }
-    action.params.library_name = findEmbyLibraryName(action.params.library_id, action.params.emby_id) || String(action.params.library_name || '').trim()
-  }
 
   const ensureEmbyLibrariesLoaded = async (force = false) => {
     const action = configAction.value
@@ -1076,16 +1064,14 @@ export function useAutomationBuilder({
     }
   }
 
-  const embyDisplayLabel = (action: AutomationActionDraft | null | undefined) => {
-    const config = findEmbyConfig(action?.params?.emby_id) || defaultEmbyConfig()
-    return config?.name || '未选择 Emby/Jellyfin'
-  }
-
   const embyRefreshTargetLabel = (action: AutomationActionDraft | null | undefined) => {
-    const embyName = embyDisplayLabel(action)
+    const embyId = action?.params?.emby_id
+    const config = embyId ? findEmbyConfig(embyId) : defaultEmbyConfig()
+    if (embyId && !config) return '原配置已删除，请重新选择 Emby/Jellyfin'
+    const embyName = config?.name || '未选择 Emby/Jellyfin'
     const libraryId = String(action?.params?.library_id || '').trim()
     if (libraryId) {
-      const libraryName = findEmbyLibraryName(libraryId, action?.params?.emby_id) || String(action?.params?.library_name || '').trim() || '未选择媒体库'
+      const libraryName = findEmbyLibraryName(libraryId, embyId) || String(action?.params?.library_name || '').trim() || '未选择媒体库'
       return `${embyName} · ${libraryName}`
     }
     return `${embyName} · 全部媒体库`

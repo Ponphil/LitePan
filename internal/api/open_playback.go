@@ -22,23 +22,22 @@ type openPlaybackRequest struct {
 	Range             string `json:"range,omitempty"`
 }
 
-func (h *Handler) openPlaybackTarget(w http.ResponseWriter, r *http.Request, accountID int64, fileID, userAgent string) (int64, string, string, bool) {
+func (h *Handler) openPlaybackTarget(w http.ResponseWriter, r *http.Request, accountID int64, fileID, userAgent string) (string, bool) {
 	if h.playback == nil || h.accountSvc == nil {
 		writeErr(w, domain.Errorf(domain.CodeNotImplement, "播放服务不可用"))
-		return 0, "", "", false
+		return "", false
 	}
 	if accountID <= 0 {
 		writeErr(w, domain.Errorf(domain.CodeValidation, "account_id 必须是正整数"))
-		return 0, "", "", false
+		return "", false
 	}
-	fileID = strings.TrimSpace(fileID)
-	if fileID == "" {
+	if strings.TrimSpace(fileID) == "" {
 		writeErr(w, domain.Errorf(domain.CodeValidation, "缺少 file_id"))
-		return 0, "", "", false
+		return "", false
 	}
 	if err := h.accountSvc.RequireActive(r.Context(), accountID); err != nil {
 		writeOpenReadError(w, err)
-		return 0, "", "", false
+		return "", false
 	}
 	ua := strings.TrimSpace(userAgent)
 	if ua == "" {
@@ -46,9 +45,9 @@ func (h *Handler) openPlaybackTarget(w http.ResponseWriter, r *http.Request, acc
 	}
 	if len(ua) > 512 || strings.ContainsAny(ua, "\r\n") {
 		writeErr(w, domain.Errorf(domain.CodeValidation, "user_agent 不合法"))
-		return 0, "", "", false
+		return "", false
 	}
-	return accountID, fileID, ua, true
+	return ua, true
 }
 
 func (h *Handler) openPlaybackDescribe(w http.ResponseWriter, r *http.Request) {
@@ -58,11 +57,11 @@ func (h *Handler) openPlaybackDescribe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	accountID, fileID, ua, ok := h.openPlaybackTarget(w, r, req.AccountID, req.FileID, req.UserAgent)
+	ua, ok := h.openPlaybackTarget(w, r, req.AccountID, req.FileID, req.UserAgent)
 	if !ok {
 		return
 	}
-	out, err := h.playback.Describe(r.Context(), accountID, fileID, ua)
+	out, err := h.playback.Describe(r.Context(), req.AccountID, req.FileID, ua)
 	if err != nil {
 		writeOpenReadError(w, err)
 		return
@@ -77,11 +76,11 @@ func (h *Handler) openPlaybackRequest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	accountID, fileID, ua, ok := h.openPlaybackTarget(w, r, req.AccountID, req.FileID, req.UserAgent)
+	ua, ok := h.openPlaybackTarget(w, r, req.AccountID, req.FileID, req.UserAgent)
 	if !ok {
 		return
 	}
-	out, err := h.playback.Request(r.Context(), accountID, fileID, ua, req.Method, req.Range, req.OverrideUserAgent)
+	out, err := h.playback.Request(r.Context(), req.AccountID, req.FileID, ua, req.Method, req.Range, req.OverrideUserAgent)
 	if err != nil {
 		writeOpenReadError(w, err)
 		return

@@ -204,6 +204,26 @@ func TestProbeFallsBackToTemporaryRapidUpload(t *testing.T) {
 	}
 }
 
+func TestTemporaryProbeReportsUploadErrorAndContinues(t *testing.T) {
+	drv := &rapidOnlyDriver{
+		cleanupDriver: newCleanupDriver(),
+		uploadErrors:  map[string]error{"a.bin": driver.StopRapidProbe(errors.New("试传失败"))},
+	}
+	var messages []any
+	err := newCleanupService(t, drv).ProbeStream(t.Context(), 1, 1, "root", "md5", []TransferFile{
+		{Name: "a.bin", Size: 1, Hash: "11111111111111111111111111111111"},
+		{Name: "b.bin", Size: 1, Hash: "22222222222222222222222222222222"},
+	}, func(event StreamEvent) error {
+		if event["event"] == "item" {
+			messages = append(messages, event["error"])
+		}
+		return nil
+	})
+	if err != nil || len(messages) != 2 || messages[0] != "试传失败" || messages[1] != "" {
+		t.Fatalf("临时试传失败应仅报告当前文件，消息=%v err=%v", messages, err)
+	}
+}
+
 func TestExecuteRapidUploadInvalidatesTargetDirCache(t *testing.T) {
 	drv := &rapidHitDriver{cleanupDriver: newCleanupDriver()}
 	exec := driverexec.New(cleanupProvider{drv: drv}, nil)

@@ -53,26 +53,7 @@ func (d *Driver) RenameFile(ctx context.Context, fileID, newName string) error {
 	if strings.TrimSpace(name) == "" {
 		return domain.Errorf(domain.CodeValidation, "新名称不能为空")
 	}
-	payload, err := json.Marshal([]map[string]string{{"path": path, "newname": name}})
-	if err != nil {
-		return domain.Wrap(domain.CodeInternal, err)
-	}
-	form := urlValues(map[string]string{
-		"async":    "0",
-		"ondup":    "fail",
-		"filelist": string(payload),
-	})
-	params := urlValues(map[string]string{"opera": "rename"})
-	var result struct{ Info []map[string]json.RawMessage }
-	if err := d.apiCall(ctx, http.MethodPost, opFileMgr, params, form, &result); err != nil {
-		return err
-	}
-	for _, entry := range result.Info {
-		if err := checkBaiduSuccess(entry); err != nil {
-			return err
-		}
-	}
-	return nil
+	return d.manageFiles(ctx, "rename", "fail", []map[string]string{{"path": path, "newname": name}})
 }
 
 func (d *Driver) DeleteFiles(ctx context.Context, fileIDs []string) error {
@@ -141,6 +122,10 @@ func (d *Driver) transferFiles(ctx context.Context, opera string, fileIDs []stri
 			"newname": name,
 		})
 	}
+	return d.manageFiles(ctx, opera, ondup, filelist)
+}
+
+func (d *Driver) manageFiles(ctx context.Context, opera, ondup string, filelist []map[string]string) error {
 	payload, err := json.Marshal(filelist)
 	if err != nil {
 		return domain.Wrap(domain.CodeInternal, err)

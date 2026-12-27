@@ -2,11 +2,13 @@ package backuprestore
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"litepan/internal/aiorganize"
 	"litepan/internal/cache"
 	"litepan/internal/domain"
 	"litepan/internal/store"
@@ -165,6 +167,46 @@ func TestSettingsRestoreKeepsCurrentAccountsAndAdmin(t *testing.T) {
 	}
 	if len(accounts) != 2 {
 		t.Fatalf("settings restore changed accounts: %d", len(accounts))
+	}
+}
+
+func TestSettingsRestoreMigratesLegacyAI(t *testing.T) {
+	env := newTestEnv(t)
+	env.close(t)
+	payload := settingsPayload{Version: settingsPayloadVersion, Configs: map[string]string{
+		"ai_organize_api_key": " old-key ", "ai_organize_model": " model ", "ai_organize_base_url": " ",
+	}}
+	if err := writeJSONAtomic(filepath.Join(env.root, "settings", "configs.json"), payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyStagedRestore(env.ctx, env.dataDir, env.dbPath, env.root, pendingPlan{Scope: ScopeSettings}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(env.ctx, store.Options{Path: env.dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	values, err := store.New(db).Configs.All(env.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key := range payload.Configs {
+		if _, ok := values[key]; ok {
+			t.Errorf("旧设置 %s 不应回写", key)
+		}
+	}
+	var items []aiorganize.Instance
+	if err := json.Unmarshal([]byte(values["ai_organize_instances"]), &items); err != nil || len(items) != 1 {
+		t.Fatalf("旧模型未恢复，数量 %d，错误 %v", len(items), err)
+	}
+	if it := items[0]; it.ID == "" || !it.Default || it.APIKey != "old-key" || it.Model != "model" || it.BaseURL != "https://api.deepseek.com" {
+		t.Error("恢复的默认模型与 0027 迁移结果不符")
+	}
+	const current = `[{"id":"saved","api_key":"new-key"}]`
+	payload.Configs["ai_organize_instances"] = current
+	if err := migrateLegacyAI(payload.Configs); err != nil || payload.Configs["ai_organize_instances"] != current {
+		t.Fatalf("不应覆盖包内已有实例，错误 %v", err)
 	}
 }
 
@@ -455,14 +497,21 @@ func TestPrepareFullRestoreDropsOldTwoFactor(t *testing.T) {
 	assertNoAdminTwoFactor(t, all)
 }
 
-func TestFilterSettingsConfigsDropsTwoFactor(t *testing.T) {
+func TestFilterSettingsConfigsDropsTwoFactorAndStrmKeys(t *testing.T) {
 	got := filterSettingsConfigs(map[string]string{
-		"cache_ttl":           "15",
-		adminTwoFactorKeys[0]: "true",
-		adminTwoFactorKeys[1]: "old-secret",
-		adminTwoFactorKeys[2]: "[]",
+		"strm_token":                "backup-token",
+		"strm_retired_token_hashes": `["backup-hash"]`,
+		"cache_ttl":                 "15",
+		adminTwoFactorKeys[0]:       "true",
+		adminTwoFactorKeys[1]:       "old-secret",
+		adminTwoFactorKeys[2]:       "[]",
 	})
 	assertNoAdminTwoFactor(t, got)
+	for _, key := range []string{"strm_token", "strm_retired_token_hashes"} {
+		if _, ok := got[key]; ok {
+			t.Errorf("仅设置备份和恢复不应包含 %s", key)
+		}
+	}
 	if got["cache_ttl"] != "15" {
 		t.Fatalf("普通设置不应被过滤：%#v", got)
 	}

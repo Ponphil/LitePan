@@ -158,7 +158,7 @@ func (a accountLifecycle) PrepareAccountDeleted(ctx context.Context, accountID i
 		if a.retentionSvc != nil {
 			a.retentionSvc.CleanupDeletedAccountTasks(retentionIDs)
 		}
-		if err := a.OnAccountDeleted(cleanupCtx, accountID); err != nil {
+		if err := a.cleanupAccount(cleanupCtx, accountID, true); err != nil {
 			errs = append(errs, err)
 		}
 		return errors.Join(errs...)
@@ -198,6 +198,10 @@ func (a accountLifecycle) CleanupUploadsBeforeAccountDelete(ctx context.Context,
 }
 
 func (a accountLifecycle) OnAccountDeleted(ctx context.Context, accountID int64) error {
+	return a.cleanupAccount(ctx, accountID, false)
+}
+
+func (a accountLifecycle) cleanupAccount(ctx context.Context, accountID int64, rowsDeleted bool) error {
 	if accountID <= 0 {
 		return nil
 	}
@@ -207,27 +211,33 @@ func (a accountLifecycle) OnAccountDeleted(ctx context.Context, accountID int64)
 			errs = append(errs, fmt.Errorf("%s: %w", prefix, err))
 		}
 	}
-	if a.fuse != nil {
-		add("清理 FUSE 挂载失败", a.fuse.OnAccountDeleted(ctx, accountID))
+	// 事务路径已检查挂载、删除关联行，并按快照清理任务运行态。
+	if !rowsDeleted {
+		if a.fuse != nil {
+			add("清理 FUSE 挂载失败", a.fuse.OnAccountDeleted(ctx, accountID))
+		}
+		if a.strm != nil {
+			_, err := a.strm.RemoveTasksByAccount(ctx, accountID)
+			add("清理 STRM 任务失败", err)
+		}
+		if a.strmSvc != nil {
+			_, err := a.strmSvc.ClearDirCache(ctx, accountID)
+			add("清理 STRM 路径映射表失败", err)
+		}
+		if a.retention != nil {
+			_, err := a.retention.RemoveTasksByAccount(ctx, accountID)
+			add("清理缓存保持任务失败", err)
+		}
+		if a.media != nil {
+			_, err := a.media.RemoveTasksByAccount(ctx, accountID)
+			add("清理媒体整理任务失败", err)
+		}
+		if a.quarktv != nil {
+			add("清理夸克 TV 绑定失败", a.quarktv.DeleteBinding(ctx, accountID))
+		}
 	}
 	if a.readCache != nil {
 		add("清理 FUSE 读缓存失败", a.readCache.InvalidateAccount(ctx, accountID))
-	}
-	if a.strm != nil {
-		_, err := a.strm.RemoveTasksByAccount(ctx, accountID)
-		add("清理 STRM 任务失败", err)
-	}
-	if a.strmSvc != nil {
-		_, err := a.strmSvc.ClearDirCache(ctx, accountID)
-		add("清理 STRM 路径映射表失败", err)
-	}
-	if a.retention != nil {
-		_, err := a.retention.RemoveTasksByAccount(ctx, accountID)
-		add("清理缓存保持任务失败", err)
-	}
-	if a.media != nil {
-		_, err := a.media.RemoveTasksByAccount(ctx, accountID)
-		add("清理媒体整理任务失败", err)
 	}
 	if a.favorites != nil {
 		add("清理收藏夹失败", a.favorites.Delete(ctx, accountID))
@@ -239,9 +249,6 @@ func (a accountLifecycle) OnAccountDeleted(ctx context.Context, accountID int64)
 	if a.uploads != nil {
 		_, err := a.uploads.RemoveTasksByAccount(ctx, accountID)
 		add("清理上传任务失败", err)
-	}
-	if a.quarktv != nil {
-		add("清理夸克 TV 绑定失败", a.quarktv.DeleteBinding(ctx, accountID))
 	}
 	return errors.Join(errs...)
 }

@@ -304,10 +304,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Teleport v-if="plugin?.ui_bare" to="body">
+  <Teleport v-if="plugin?.ui_bare && !loadError" to="body">
     <div v-if="open" class="plugin-ui-fullscreen" :class="{ 'plugin-ui-fullscreen--pending': dialogPending }" :inert="dialogPending">
       <div class="plugin-ui-dialog plugin-ui-dialog--fullscreen">
-        <div v-if="loadError" class="plugin-ui-dialog__state">{{ loadError }}</div>
         <iframe
           v-if="token"
           ref="frame"
@@ -357,7 +356,6 @@ onBeforeUnmount(() => {
 .plugin-ui-fullscreen { position: fixed; inset: 0; z-index: var(--z-modal); }
 .plugin-ui-dialog--fullscreen { width: 100vw; height: 100vh; min-height: 0; background: transparent; }
 .plugin-ui-dialog--fullscreen .plugin-ui-dialog__frame { height: 100%; background: transparent; }
-.plugin-ui-dialog--fullscreen .plugin-ui-dialog__state { min-height: 100vh; background: rgba(15, 23, 42, 0.45); }
 .plugin-ui-dialog__state {
   display: grid;
   place-items: center;

@@ -77,7 +77,7 @@
 
 ## ▎ 快速开始
 
-**Docker Compose 部署** · 镜像标签：`v1.0.1`
+**Docker Compose 部署** · 本例使用 `beta` 测试版镜像
 
 ```yaml
 services:

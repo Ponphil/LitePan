@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"litepan/internal/domain"
 )
@@ -233,6 +234,34 @@ func TestValidateManifestFileFilter(t *testing.T) {
 	manifest.Tools[0].Inputs[0].FileFilter = "media"
 	if err := ValidateManifest(manifest); err == nil {
 		t.Fatal("file_filter on a text field should be rejected")
+	}
+}
+
+func TestStageCleansExpiredPackages(t *testing.T) {
+	svc, err := New(Options{RootDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := testPluginZip(t, testPluginManifest(), pluginTestScript(), nil)
+	stage := func() string {
+		t.Helper()
+		preview, err := svc.Stage(bytes.NewReader(pkg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(svc.root, ".staging", preview.UploadID+".lpp")
+	}
+	expired, pending := stage(), stage()
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(expired, old, old); err != nil {
+		t.Fatal(err)
+	}
+	stage()
+	if _, err := os.Stat(expired); !os.IsNotExist(err) {
+		t.Errorf("过期暂存包未删除，错误 %v", err)
+	}
+	if _, err := os.Stat(pending); err != nil {
+		t.Errorf("应保留仍在确认期的暂存包，错误 %v", err)
 	}
 }
 

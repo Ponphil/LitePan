@@ -657,30 +657,22 @@ async function handleGenerateCurrentDirectoryStrm() {
         is_dir: file.is_dir,
       })),
     });
-    if (
-      (result.media_count || 0) <= 0 &&
-      (result.deleted || 0) <= 0 &&
-      (result.metadata_created || 0) <= 0 &&
-      (result.metadata_uploaded || 0) <= 0 &&
-      (result.metadata_deleted || 0) <= 0
-    ) {
-      toast.info("当前目录没有需要同步的 STRM");
-      return;
-    }
     const parts: string[] = [];
-    if ((result.created || 0) > 0) parts.push(`新增 ${result.created}`);
-    if ((result.updated || 0) > 0) parts.push(`更新 ${result.updated}`);
-    if ((result.deleted || 0) > 0) parts.push(`删除 ${result.deleted}`);
-    if (parts.length > 0) {
+    if (result.created > 0) parts.push(`新增 ${result.created}`);
+    if (result.updated > 0) parts.push(`更新 ${result.updated}`);
+    if (result.deleted > 0) parts.push(`删除 ${result.deleted}`);
+    if (result.skipped_conflict > 0) parts.push(`冲突跳过 ${result.skipped_conflict}`);
+    if (result.skipped_path_too_long > 0) parts.push(`路径过长跳过 ${result.skipped_path_too_long}`);
+    if (result.skipped_conflict > 0 || result.skipped_path_too_long > 0) {
+      toast.warning(`STRM 同步：${parts.join(" · ")}`);
+    } else if (parts.length) {
       toast.success(`STRM 同步完成：${parts.join(" · ")}`);
-    } else if (
-      (result.metadata_created || 0) > 0 ||
-      (result.metadata_uploaded || 0) > 0 ||
-      (result.metadata_deleted || 0) > 0
-    ) {
+    } else if (result.metadata_created > 0 || result.metadata_uploaded > 0 || result.metadata_deleted > 0) {
       toast.success("STRM 元数据同步完成");
-    } else {
+    } else if (result.media_count > 0) {
       toast.success("STRM 已是最新");
+    } else {
+      toast.info("当前目录没有需要同步的 STRM");
     }
   } catch (error) {
     toast.error(getApiErrorMessage(error, "当前目录 STRM 生成失败"));

@@ -98,6 +98,8 @@ func (s *Service) pruneQuickTasksLocked() {
 
 func (s *Service) removeQuickTaskLocked(id string) {
 	delete(s.quickTasks, id)
+	delete(s.runVersions, id)
+	delete(s.runOutcomes, id)
 	delete(s.taskLogs, id)
 	delete(s.taskProgress, id)
 	delete(s.stopRequests, id)

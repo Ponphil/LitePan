@@ -81,36 +81,33 @@ type Options struct {
 }
 
 type Config struct {
-	ID                   string `json:"id"`
-	Name                 string `json:"name"`
-	EmbyURL              string `json:"emby_url"`
-	APIKey               string `json:"api_key"`
-	Port                 string `json:"proxy_port"`
-	DirectSTRMClients    string `json:"direct_strm_clients"`
-	AllowConnectExchange bool   `json:"allow_connect_exchange"`
-	ProxyURL             string `json:"proxy_url"`
-	Running              bool   `json:"running"`
-	LastError            string `json:"last_error,omitempty"`
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	EmbyURL           string `json:"emby_url"`
+	APIKey            string `json:"api_key"`
+	Port              string `json:"proxy_port"`
+	DirectSTRMClients string `json:"direct_strm_clients"`
+	ProxyURL          string `json:"proxy_url"`
+	Running           bool   `json:"running"`
+	LastError         string `json:"last_error,omitempty"`
 }
 
 type storedConfig struct {
-	ID                   string `json:"id"`
-	Name                 string `json:"name"`
-	EmbyURL              string `json:"emby_url"`
-	APIKey               string `json:"api_key"`
-	Port                 string `json:"proxy_port"`
-	DirectSTRMClients    string `json:"direct_strm_clients,omitempty"`
-	AllowConnectExchange bool   `json:"allow_connect_exchange,omitempty"`
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	EmbyURL           string `json:"emby_url"`
+	APIKey            string `json:"api_key"`
+	Port              string `json:"proxy_port"`
+	DirectSTRMClients string `json:"direct_strm_clients,omitempty"`
 }
 
 type UpdateRequest struct {
-	ID                   string                   `json:"id"`
-	Name                 string                   `json:"name"`
-	EmbyURL              string                   `json:"emby_url"`
-	APIKey               string                   `json:"api_key"`
-	Port                 jsonvalue.FlexibleString `json:"proxy_port"`
-	DirectSTRMClients    string                   `json:"direct_strm_clients"`
-	AllowConnectExchange bool                     `json:"allow_connect_exchange"`
+	ID                string                   `json:"id"`
+	Name              string                   `json:"name"`
+	EmbyURL           string                   `json:"emby_url"`
+	APIKey            string                   `json:"api_key"`
+	Port              jsonvalue.FlexibleString `json:"proxy_port"`
+	DirectSTRMClients string                   `json:"direct_strm_clients"`
 }
 
 type State struct {
@@ -262,7 +259,7 @@ func storedConfigs(configs []Config) []storedConfig {
 	for _, cfg := range configs {
 		out = append(out, storedConfig{
 			ID: cfg.ID, Name: cfg.Name, EmbyURL: cfg.EmbyURL, APIKey: cfg.APIKey, Port: cfg.Port,
-			DirectSTRMClients: cfg.DirectSTRMClients, AllowConnectExchange: cfg.AllowConnectExchange,
+			DirectSTRMClients: cfg.DirectSTRMClients,
 		})
 	}
 	return out
@@ -565,13 +562,12 @@ func ConfigFromUpdate(in UpdateRequest) (Config, error) {
 		return Config{}, err
 	}
 	return Config{
-		ID:                   strings.TrimSpace(in.ID),
-		Name:                 name,
-		EmbyURL:              embyURL,
-		APIKey:               strings.TrimSpace(in.APIKey),
-		Port:                 port,
-		DirectSTRMClients:    proxybase.NormalizeClientKeywords(in.DirectSTRMClients),
-		AllowConnectExchange: in.AllowConnectExchange,
+		ID:                strings.TrimSpace(in.ID),
+		Name:              name,
+		EmbyURL:           embyURL,
+		APIKey:            strings.TrimSpace(in.APIKey),
+		Port:              port,
+		DirectSTRMClients: proxybase.NormalizeClientKeywords(in.DirectSTRMClients),
 	}, nil
 }
 
@@ -756,12 +752,6 @@ func (s *Service) handleWithConfig(cfg Config, w http.ResponseWriter, r *http.Re
 		http.Error(w, "Emby proxy is not enabled", http.StatusNotFound)
 		return
 	}
-	// Emby Connect 的 /Connect/Exchange 会换取登录会话；反代端口经公网暴露时
-	// 默认阻断。需要时可在该反代配置中显式允许。
-	if !cfg.AllowConnectExchange && isConnectExchangePath(r.URL.Path) {
-		http.Error(w, "Emby Connect 登录交换已禁用", http.StatusForbidden)
-		return
-	}
 	// WebSocket 等升级请求走 101 隧道，普通转发会剥掉 Upgrade 头、握手必然失败。
 	if proxybase.IsUpgradeRequest(r) {
 		s.proxyUpgrade(w, r, cfg)
@@ -781,15 +771,6 @@ func (s *Service) handleWithConfig(cfg Config, w http.ResponseWriter, r *http.Re
 		return
 	}
 	s.proxyRequest(w, r, cfg, fullPath)
-}
-
-func isConnectExchangePath(rawPath string) bool {
-	clean := proxybase.CleanRequestPath(rawPath)
-	if parsed, err := url.Parse(clean); err == nil {
-		clean = parsed.Path
-	}
-	path := strings.Trim(path.Clean("/"+strings.TrimPrefix(clean, "/")), "/")
-	return strings.EqualFold(path, "Connect/Exchange") || strings.EqualFold(path, "emby/Connect/Exchange")
 }
 
 // proxyUpgrade 把 WebSocket 等升级请求隧道到上游 Emby（101 后双向转发）。

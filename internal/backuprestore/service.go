@@ -43,6 +43,7 @@ var neverRestoreConfigKeys = map[string]struct{}{
 	"admin_session_generation":               {},
 	"log_error_ack_at":                       {},
 	"strm_token":                             {},
+	"strm_retired_token_hashes":              {},
 	adminauth.KeyAdminTwoFactorEnabled:       {},
 	adminauth.KeyAdminTwoFactorSecret:        {},
 	adminauth.KeyAdminTwoFactorRecoveryCodes: {},

@@ -10,7 +10,7 @@ import (
 	"litepan/internal/driver"
 )
 
-// MoveAndRenameFile 在一个操作里完成跨目录移动和改名，并返回移动后的文件信息。
+// MoveAndRenameFile 按指定名称移动，覆盖时优先使用驱动原生能力。
 func (s *Service) MoveAndRenameFile(ctx context.Context, accountID int64, item domain.FileItem, sourceParentID, targetParentID, newName string, overwrite bool) (domain.FileItem, error) {
 	sourceParentID = cache.NormalizeDirParentID(sourceParentID)
 	targetParentID = cache.NormalizeDirParentID(targetParentID)
@@ -34,13 +34,12 @@ func (s *Service) moveAndRenameFileWithOverwrite(ctx context.Context, accountID 
 			s.invalidateFileCaches(accountID, result.ID)
 		}
 	}()
-	sourceParentID = cache.NormalizeDirParentID(sourceParentID)
-	targetParentID = cache.NormalizeDirParentID(targetParentID)
 	crossDir := sourceParentID != targetParentID
 	moved := item
-	if crossDir {
+	// 覆盖到另一个名称时，入口已确认 NamedMover，无原生能力的路径走备份后传入 false。
+	if crossDir || (overwrite && newName != item.Name) {
 		// 部分驱动遇到重名会自动另存，移动后按原名查找会误选目标目录的已有文件。
-		if item.IDKind == domain.IDPath && newName != item.Name {
+		if !overwrite && item.IDKind == domain.IDPath && newName != item.Name {
 			namedMover, err := s.hasNamedMover(ctx, accountID)
 			if err != nil {
 				return item, err

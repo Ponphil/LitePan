@@ -193,6 +193,74 @@ func TestProxyPlaybackRespectsIfRange(t *testing.T) {
 	}
 }
 
+func TestUnknownSizeStreamsWithoutForwardingCredentials(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Driver") != "driver" {
+			t.Errorf("上游请求头不符合预期：%v", r.Header)
+		}
+		w.Header().Set("Set-Cookie", "upstream=1")
+		w.Header().Set("Content-Disposition", "inline")
+		w.Header().Set("ETag", `"origin"`)
+		w.(http.Flusher).Flush() // 不声明总长度，也忽略 Range
+		_, _ = io.WriteString(w, "0123456789")
+	}))
+	defer upstream.Close()
+	svc := &Service{clientHTTP1: upstream.Client()}
+	res := Resolved{Link: domain.DownloadInfo{URL: upstream.URL, Headers: http.Header{"X-Driver": {"driver"}}}}
+	for _, tc := range []struct{ method, byteRange, body string }{
+		{http.MethodHead, "", ""},
+		{http.MethodGet, "", "0123456789"},
+		{http.MethodGet, "bytes=3-5", "0123456789"},
+	} {
+		r := httptest.NewRequest(tc.method, "/movie.bin", nil)
+		r.Header.Set("Authorization", "Bearer client")
+		r.Header.Set("Cookie", "session=client")
+		r.Header.Set("Range", tc.byteRange)
+		w := httptest.NewRecorder()
+		if err := svc.serveStream(w, r, Request{AccountID: 1}, res, "movie.bin", "test", Intent{}); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusOK || w.Body.String() != tc.body || w.Header().Get("Content-Length") != "" {
+			t.Fatalf("%s %q 返回 %d %q，响应头 %v", tc.method, tc.byteRange, w.Code, w.Body.String(), w.Header())
+		}
+		if w.Header().Get("Set-Cookie") != "" || !strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment") {
+			t.Fatalf("上游响应头不应覆盖下载策略：%v", w.Header())
+		}
+	}
+}
+
+func TestUnknownSizeUpstreamBreakAbortsClientResponse(t *testing.T) {
+	payload := strings.Repeat("0123456789", 8192)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		w.(http.Flusher).Flush()
+		_, _ = io.WriteString(w, payload)
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	defer upstream.Close()
+
+	svc := &Service{clientHTTP1: upstream.Client()}
+	res := Resolved{Link: domain.DownloadInfo{URL: upstream.URL}}
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = svc.serveStream(w, r, Request{AccountID: 1}, res, "movie.bin", "test", Intent{})
+	}))
+	defer downstream.Close()
+
+	resp, err := downstream.Client().Get(downstream.URL + "/movie.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, readErr := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(payload, string(body)) {
+		t.Fatalf("断流前部分响应异常：状态 %d，body=%q", resp.StatusCode, body)
+	}
+	if readErr == nil {
+		t.Fatal("上游断流应让客户端读到截断错误，不能正常 EOF")
+	}
+}
+
 func TestUnknownSizeDelegatesIfRangeToUpstream(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Range") == "bytes=0-0" {
@@ -221,6 +289,9 @@ func TestUnknownSizeDelegatesIfRangeToUpstream(t *testing.T) {
 		}
 		if w.Code != tc.status || w.Body.String() != tc.body {
 			t.Fatalf("上游校验 %s 得到 %d %q", tc.tag, w.Code, w.Body.String())
+		}
+		if w.Header().Get("ETag") != `"origin"` || (tc.status == http.StatusPartialContent && w.Header().Get("Content-Range") != "bytes 3-5/10") {
+			t.Fatalf("未知大小时应沿用上游续传信息：%v", w.Header())
 		}
 	}
 }

@@ -11,8 +11,19 @@ import (
 	"litepan/internal/domain"
 	"litepan/internal/favorites"
 	"litepan/internal/store"
+	"litepan/internal/strm"
 	"litepan/internal/upload"
 )
+
+type accountTaskRunner struct {
+	strm.TaskRunner
+	removed []int64
+}
+
+func (r *accountTaskRunner) RemoveTasksByAccount(_ context.Context, id int64) (int, error) {
+	r.removed = append(r.removed, id)
+	return 0, nil
+}
 
 func TestAccountLifecycleDeleteRemovesFavorites(t *testing.T) {
 	t.Parallel()
@@ -36,7 +47,8 @@ func TestAccountLifecycleDeleteRemovesFavorites(t *testing.T) {
 		}
 	}
 
-	lifecycle := accountLifecycle{favorites: favoritesSvc}
+	runner := &accountTaskRunner{}
+	lifecycle := accountLifecycle{favorites: favoritesSvc, strm: strm.NewCoordinator(strm.Options{Runner: runner})}
 	if err := lifecycle.OnAccountDeleted(ctx, 11); err != nil {
 		t.Fatalf("执行账号删除生命周期失败: %v", err)
 	}
@@ -53,6 +65,20 @@ func TestAccountLifecycleDeleteRemovesFavorites(t *testing.T) {
 	}
 	if len(kept.Items) != 1 {
 		t.Fatalf("其他账号收藏被误清理: %#v", kept)
+	}
+
+	cleanup, err := lifecycle.PrepareAccountDeleted(ctx, 22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := favoritesSvc.Get(ctx, 22); err != nil || len(got.Items) != 0 {
+		t.Fatalf("事务删除后仍应清理收藏: %#v, %v", got, err)
+	}
+	if len(runner.removed) != 1 || runner.removed[0] != 11 {
+		t.Fatalf("仅非事务删除需要再次移除任务: %v", runner.removed)
 	}
 }
 

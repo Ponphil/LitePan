@@ -113,9 +113,19 @@ type fnosLibraryActionParams struct {
 }
 
 func parseFnosLibraryActionParams(params map[string]any) fnosLibraryActionParams {
-	return fnosLibraryActionParams{
+	parsed := fnosLibraryActionParams{
 		libraryID:   strings.TrimSpace(anyString(params["library_id"])),
 		libraryName: strings.TrimSpace(anyString(params["library_name"])),
-		refreshMode: anyInt(params["refresh_mode"]),
 	}
+	if raw, ok := params["refresh_mode"]; ok {
+		mode, err := strconv.Atoi(strings.TrimSpace(anyString(raw)))
+		if err != nil {
+			mode = -1
+		}
+		parsed.refreshMode = mode
+	} else if parsed.libraryID == "" {
+		// 全库默认只补缺失，旧单库规则缺省时仍按 0 替换。
+		parsed.refreshMode = 1
+	}
+	return parsed
 }

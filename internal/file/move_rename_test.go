@@ -71,10 +71,12 @@ func newPathIDMoveService(drv driver.Driver) *Service {
 type pathIDNamedMoveDriver struct {
 	*pathIDMoveDriver
 	namedName string
+	overwrite bool
 	named     bool
 }
 
-func (d *pathIDNamedMoveDriver) MoveFileTo(_ context.Context, _, _, name string, _ bool) error {
+func (d *pathIDNamedMoveDriver) MoveFileTo(_ context.Context, _, _, name string, overwrite bool) error {
+	d.overwrite = overwrite
 	d.namedName = name
 	d.named = true
 	return nil
@@ -151,6 +153,19 @@ func TestMoveAndRenameAllowsExistingNewNameToBeOverwritten(t *testing.T) {
 	got, err := newPathIDMoveService(drv).MoveAndRenameFile(t.Context(), 1, item, "src", "dest", "new", true)
 	if err != nil || got.ID != "/dest/new" || got.Name != "new" {
 		t.Fatalf("新名字冲突应交给驱动覆盖语义处理：got=%+v err=%v", got, err)
+	}
+}
+
+func TestSameDirOverwriteUsesNamedMover(t *testing.T) {
+	dest := domain.FileItem{ID: "/dest/new", Name: "new", IDKind: domain.IDPath}
+	drv := &pathIDNamedMoveDriver{pathIDMoveDriver: &pathIDMoveDriver{
+		target: []domain.FileItem{dest}, afterRename: []domain.FileItem{dest},
+		renameErr: errors.New("普通改名不允许覆盖"),
+	}}
+	src := domain.FileItem{ID: "/dest/tmp", Name: "tmp", IDKind: domain.IDPath}
+	got, err := newPathIDMoveService(drv).MoveAndRenameFile(t.Context(), 1, src, "dest", "dest", dest.Name, true)
+	if err != nil || !drv.overwrite || drv.namedName != dest.Name || got.ID != dest.ID || len(drv.renameIDs) != 0 {
+		t.Fatalf("同目录覆盖应直接移动到目标名称：got=%+v overwrite=%v name=%q err=%v", got, drv.overwrite, drv.namedName, err)
 	}
 }
 

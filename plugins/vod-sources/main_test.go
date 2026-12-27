@@ -168,6 +168,20 @@ func TestSearchAddToLibraryAndReResolve(t *testing.T) {
 	if err != nil || url != "https://cdn.example.com/new-1.m3u8" {
 		t.Fatalf("resolve refreshed: %q %v", url, err)
 	}
+
+	setPlayURLs(mock, "", "https://cdn.example.com/new-2.m3u8")
+	if url, err := resolveLibrary(folder + "/第01集.m3u8"); err == nil || url != "" {
+		t.Fatalf("第一集失效后不应播放第二集：%q %v", url, err)
+	}
+
+	state.Library[0].Episodes[0].Label = ""
+	if err := saveState(state); err != nil {
+		t.Fatal(err)
+	}
+	setPlayURLs(mock, "https://cdn.example.com/legacy.m3u8", "")
+	if url, err := resolveLibrary(folder + "/第01集.m3u8"); err != nil || url != "https://cdn.example.com/legacy.m3u8" {
+		t.Fatalf("无标签的旧条目应继续按序号播放：%q %v", url, err)
+	}
 }
 
 func TestManualLibraryEntry(t *testing.T) {

@@ -61,11 +61,50 @@ func TestOpenV1FilesUploadAndContent(t *testing.T) {
 	exec := driverexec.New(drivers, nil)
 	files := file.NewService(exec, dirCache, repos.Accounts, nil, nil, nil)
 
+	t.Run("本地上传中断只保留可续传文件", func(t *testing.T) {
+		for _, resumable := range []bool{false, true} {
+			dir, err := os.MkdirTemp(root, "cancel-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cancelCtx, cancel := context.WithCancel(ctx)
+			req := driver.LocalUploadRequest{
+				LocalPath: sourceID, FileName: "test.mkv", ParentID: dir,
+				OnProgress: func(int64, int64, string) { cancel() },
+			}
+			if resumable {
+				req.OnResumeState = func(state map[string]any) { req.ResumeState = state }
+			}
+			_, err = files.UploadLocal(cancelCtx, accountID, req)
+			cancel()
+			if err == nil {
+				t.Fatal("复制中途已取消，应返回错误")
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !resumable {
+				if len(entries) != 0 {
+					t.Errorf("不可续传的临时文件未清理：%v", entries)
+				}
+				continue
+			}
+			if len(entries) != 1 || filepath.Join(dir, entries[0].Name()) != req.ResumeState["temp_path"] {
+				t.Fatalf("断点文件未保留：%v", entries)
+			}
+			req.OnProgress = nil
+			if _, err := files.UploadLocal(ctx, accountID, req); err != nil {
+				t.Fatalf("续传失败：%v", err)
+			}
+		}
+	})
+
 	pluginRoot := t.TempDir()
 	const token = "lpp_files_transfer_token"
 	manifest := map[string]any{
 		"id": "files-transfer", "name": "Files Transfer", "version": "1.0.0", "api_version": 1,
-		"permissions": []string{"files.stream", "files.upload"},
+		"permissions": []string{"files.stream", "files.upload", "playback.read"},
 		"executables": map[string]string{plugin.CurrentPlatformKey(): "bin/test"},
 		"tools":       []map[string]any{{"id": "test", "name": "Test"}},
 	}
@@ -107,13 +146,16 @@ func TestOpenV1FilesUploadAndContent(t *testing.T) {
 		router.ServeHTTP(response, request)
 		return response
 	}
-	uploadForm := func(parentID, name, content, policy string) *httptest.ResponseRecorder {
+	uploadForm := func(parentID, name, content, policy string, filename ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		var body bytes.Buffer
 		writer := multipart.NewWriter(&body)
 		_ = writer.WriteField("account_id", fmt.Sprint(accountID))
 		_ = writer.WriteField("parent_id", parentID)
 		_ = writer.WriteField("conflict_policy", policy)
+		if len(filename) > 0 {
+			_ = writer.WriteField("filename", filename[0])
+		}
 		part, err := writer.CreateFormFile("file", name)
 		if err != nil {
 			t.Fatal(err)
@@ -174,6 +216,12 @@ func TestOpenV1FilesUploadAndContent(t *testing.T) {
 		t.Fatalf("overwrite did not replace poster: %q", data)
 	}
 
+	for _, name := range []string{"", "   "} {
+		if res := uploadForm(folderID, "blob", "invalid", "overwrite", name); res.Code != http.StatusBadRequest {
+			t.Errorf("显式空白文件名 %q 应拒绝，得到 %d", name, res.Code)
+		}
+	}
+
 	t.Run("路径型ID保留尾空格", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("Windows 常规路径不区分名称末尾的空格")
@@ -186,6 +234,19 @@ func TestOpenV1FilesUploadAndContent(t *testing.T) {
 		resp := do(http.MethodGet, endpoint, bytes.NewReader(nil), "")
 		if resp.Code != http.StatusOK || resp.Body.String() != "另一个文件" {
 			t.Errorf("读取带空格的文件：状态 %d，内容 %q", resp.Code, resp.Body.String())
+		}
+
+		payload, _ := json.Marshal(openPlaybackDescribeRequest{AccountID: accountID, FileID: spacedFile})
+		resp = do(http.MethodPost, "/api/open/v1/playback/describe", bytes.NewReader(payload), "application/json")
+		var desc playback.Description
+		decodeOpenData(t, resp, &desc)
+		if desc.FileID != spacedFile {
+			t.Errorf("诊断目标变成 %q", desc.FileID)
+		}
+
+		resp = uploadForm(folderID, "blob", "尾空格", "overwrite", "poster.jpg ")
+		if data, err := os.ReadFile(poster + " "); resp.Code != http.StatusOK || err != nil || string(data) != "尾空格" {
+			t.Fatalf("未保留显式文件名：%d %q %v", resp.Code, data, err)
 		}
 
 		spacedDir := folderID + " "
