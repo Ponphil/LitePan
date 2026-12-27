@@ -1,22 +1,25 @@
 import { http } from "./client";
 
-export interface AnnouncementSection {
+export interface AnnouncementEntry {
   title: string;
   body: string;
 }
 
+export interface AnnouncementUpdateGroup {
+  category: string;
+  items: AnnouncementEntry[];
+}
+
 export interface AnnouncementItem {
-  /** 判重版本：日期字符串（如 2026-08-20）或内容哈希 */
+  /** 判重/已读标签：日期字符串（如 2026-12-27-1）或内容哈希 */
   notice_version: string;
-  badge: string;
+  /** 公告声明的客户端版本，用于与 APP_VERSION 比较 */
+  version: string;
   dialog_title: string;
-  /** 黄色警示区（纯文字） */
-  banner: string;
-  /** 特别说明区：banner 之下、正文之上，仅展示纯文本 */
-  special: string;
   lead: string;
-  issues: AnnouncementSection[];
-  footnote: string;
+  highlights: AnnouncementEntry[];
+  updates: AnnouncementUpdateGroup[];
+  notes: string[];
   fetched_at: string;
 }
 

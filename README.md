@@ -77,12 +77,12 @@
 
 ## ▎ 快速开始
 
-**Docker Compose 部署** · 本例使用 `beta` 测试版镜像
+**Docker Compose 部署** · 本例固定使用 `latest` 镜像
 
 ```yaml
 services:
   litepan:
-    image: ponphil/litepan:beta
+    image: ponphil/litepan:latest
     container_name: litepan
     restart: unless-stopped
     ports:
@@ -113,9 +113,8 @@ services:
 打开 `http://你的IP:5211`，默认管理员密码均为admin。  
 需要 FUSE 时请确保宿主机具备 `/dev/fuse` 权限。
 
-> [!WARNING]
-> **不要用 `ponphil/litepan:latest` 部署本仓库对应的 Go 版。**  
-> `latest` 仍是 Python 旧版镜像。若你需要旧版程序与 Compose 脚本，请前往归档仓库：[LitePan-old](https://github.com/Ponphil/LitePan-old)。
+> [!NOTE]
+> 若你需要旧版 Python 程序与 Compose 脚本，请前往归档仓库：[LitePan-old](https://github.com/Ponphil/LitePan-old)。
 
 ## ▎ 支持
 
@@ -151,7 +150,7 @@ services:
 第三方依赖见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。请遵守各网盘服务条款与当地法规。
 
 [docker-pulls-shield]: https://img.shields.io/docker/pulls/ponphil/litepan?logo=docker&logoColor=white&style=flat-square
-[version-shield]: https://img.shields.io/badge/Version-v1.0.1-6C63FF?style=flat-square
+[version-shield]: https://img.shields.io/badge/Version-v1.1.0-6C63FF?style=flat-square
 [license-shield]: https://img.shields.io/badge/License-PolyForm%20NC-red?style=flat-square
 [docker-url]: https://hub.docker.com/r/ponphil/litepan
 [license-url]: ./LICENSE

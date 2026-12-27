@@ -2,6 +2,7 @@ package announcement
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,45 +11,132 @@ import (
 	"time"
 )
 
-func TestParseJSON(t *testing.T) {
-	raw := []byte(`{
-  "notice_version": "2026-08-20",
-  "badge": "重要公告",
-  "dialog_title": "LitePan v0.5.2 发布",
-  "banner": "本版本包含重要安全更新",
-  "lead": "请尽快升级到最新版本",
-  "issues": [
-    { "title": "新增", "body": "新增后台公告功能" },
-    { "title": "修复", "body": "修复若干问题" }
-  ],
-  "footnote": "如遇问题请查看文档站"
-}`)
-	a := parse(raw)
-	if a.Version != "2026-08-20" {
-		t.Fatalf("version=%q", a.Version)
-	}
-	if a.Badge != "重要公告" || a.Title != "LitePan v0.5.2 发布" || a.Banner != "本版本包含重要安全更新" {
-		t.Fatalf("badge/title/banner mismatch: %+v", a)
-	}
-	if a.Lead != "请尽快升级到最新版本" {
-		t.Fatalf("lead=%q", a.Lead)
-	}
-	if len(a.Sections) != 2 || a.Sections[0].Title != "新增" || a.Sections[1].Body != "修复若干问题" {
-		t.Fatalf("sections mismatch: %+v", a.Sections)
-	}
-	if a.Footnote != "如遇问题请查看文档站" {
-		t.Fatalf("footnote=%q", a.Footnote)
+func TestDefaultURLUsesNewAnnouncementFile(t *testing.T) {
+	if !strings.HasSuffix(DefaultURL, "/announcement-v2.json") {
+		t.Fatalf("DefaultURL=%q want announcement-v2.json", DefaultURL)
 	}
 }
 
-func TestParseJSONMissingVersionFallsBackToHash(t *testing.T) {
-	raw := []byte(`{"dialog_title":"公告","lead":"正文"}`)
+func TestParseJSON(t *testing.T) {
+	raw := []byte(`{
+  "notice_version": "2026-12-27-1",
+  "version": "v1.2.0",
+  "dialog_title": "LitePan v1.2.0",
+  "lead": "本期重点",
+  "highlights": [
+    { "title": "公告中心重做", "body": "空模块自动隐藏" },
+    { "title": "版本提示", "body": "只有存在新版本才显示" }
+  ],
+  "updates": [
+    {
+      "category": "公告与版本",
+      "items": [
+        { "title": "新版公告弹窗", "body": "左右分栏展示" },
+        { "title": "只读取新公告", "body": "不解析旧结构" }
+      ]
+    },
+    {
+      "category": "播放与媒体库",
+      "items": [{ "title": "STRM 刮削增强", "body": "海报墙轮播" }]
+    }
+  ],
+  "notes": ["升级前请先备份", "逆向驱动请自行评估"]
+}`)
 	a := parse(raw)
-	if a.Version == "" || a.Version == "2026-08-20" {
-		t.Fatalf("version should fall back to content hash: %q", a.Version)
+	if a == nil {
+		t.Fatal("parse returned nil")
+	}
+	if a.NoticeVersion != "2026-12-27-1" || a.Version != "v1.2.0" {
+		t.Fatalf("versions mismatch: %+v", a)
+	}
+	if a.Title != "LitePan v1.2.0" || a.Lead != "本期重点" {
+		t.Fatalf("title/lead mismatch: %+v", a)
+	}
+	if len(a.Highlights) != 2 || a.Highlights[0].Title != "公告中心重做" || a.Highlights[1].Body != "只有存在新版本才显示" {
+		t.Fatalf("highlights mismatch: %+v", a.Highlights)
+	}
+	if len(a.Updates) != 2 || a.Updates[0].Category != "公告与版本" || len(a.Updates[0].Items) != 2 {
+		t.Fatalf("updates mismatch: %+v", a.Updates)
+	}
+	if a.Updates[1].Items[0].Title != "STRM 刮削增强" {
+		t.Fatalf("update item mismatch: %+v", a.Updates[1])
+	}
+	if len(a.Notes) != 2 || a.Notes[1] != "逆向驱动请自行评估" {
+		t.Fatalf("notes mismatch: %+v", a.Notes)
+	}
+}
+
+func TestParseJSONRequiresVersion(t *testing.T) {
+	cases := []string{
+		`{"dialog_title":"旧公告","issues":[{"title":"旧版条目","body":"正文"}]}`,
+		`{"version":"   ","dialog_title":"缺少版本"}`,
+		`{"version":null,"dialog_title":"版本为空"}`,
+	}
+	for _, raw := range cases {
+		if a := parse([]byte(raw)); a != nil {
+			t.Fatalf("missing version should be rejected: %+v", a)
+		}
+	}
+}
+
+func TestParseJSONNoticeVersionFallsBackToHash(t *testing.T) {
+	a := parse([]byte(`{"version":"v1.2.0","dialog_title":"公告","lead":"正文"}`))
+	if a == nil || a.NoticeVersion == "" {
+		t.Fatalf("notice_version should fall back to content hash: %+v", a)
+	}
+	if a.Version != "v1.2.0" || a.Title != "公告" {
+		t.Fatalf("unexpected announcement: %+v", a)
+	}
+}
+
+func TestParseJSONDefaultsAndEmptyArrays(t *testing.T) {
+	a := parse([]byte(`{"version":"v1.2.0"}`))
+	if a == nil {
+		t.Fatal("version-only notice should parse")
 	}
 	if a.Title != "公告" {
-		t.Fatalf("title=%q", a.Title)
+		t.Fatalf("title=%q want 公告", a.Title)
+	}
+	if a.Highlights == nil || a.Updates == nil || a.Notes == nil {
+		t.Fatalf("empty sections should be non-nil slices: %+v", a)
+	}
+	data, err := json.Marshal(a)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, key := range []string{`"highlights":[]`, `"updates":[]`, `"notes":[]`} {
+		if !strings.Contains(string(data), key) {
+			t.Fatalf("json should contain %s: %s", key, data)
+		}
+	}
+}
+
+func TestParseJSONFiltersBlankEntries(t *testing.T) {
+	raw := []byte(`{
+  "version": "v1.2.0",
+  "dialog_title": "   ",
+  "highlights": [{"title":"","body":""},{"title":"有效","body":"内容"}],
+  "updates": [
+    {"category":"空分类","items":[{"title":"","body":""}]},
+    {"category":"有效分类","items":[{"title":"","body":""},{"title":"","body":"仅正文"}]}
+  ],
+  "notes": [" 第一条 ", "", "   "]
+}`)
+	a := parse(raw)
+	if a == nil {
+		t.Fatal("parse returned nil")
+	}
+	if a.Title != "公告" {
+		t.Fatalf("title should fall back to 公告, got %q", a.Title)
+	}
+	if len(a.Highlights) != 1 || a.Highlights[0].Title != "有效" {
+		t.Fatalf("blank highlights should be filtered: %+v", a.Highlights)
+	}
+	if len(a.Updates) != 1 || a.Updates[0].Category != "有效分类" || len(a.Updates[0].Items) != 1 || a.Updates[0].Items[0].Body != "仅正文" {
+		t.Fatalf("blank update groups/items should be filtered: %+v", a.Updates)
+	}
+	if len(a.Notes) != 1 || a.Notes[0] != "第一条" {
+		t.Fatalf("blank notes should be filtered: %+v", a.Notes)
 	}
 }
 
@@ -58,56 +146,10 @@ func TestNormalizeVisibleHiddenValues(t *testing.T) {
 			t.Fatalf("normalizeVisible(%q)=%q want empty", v, got)
 		}
 	}
-	for _, v := range []string{"重要公告", "重要警告", "NEW"} {
+	for _, v := range []string{"本期重点", "列表", "NEW"} {
 		if got := normalizeVisible(v); got == "" {
 			t.Fatalf("normalizeVisible(%q) should keep value", v)
 		}
-	}
-}
-
-func TestParseJSONSpecialNoneHidden(t *testing.T) {
-	a := parse([]byte(`{"dialog_title":"标题","special":"none"}`))
-	if a.Special != "" {
-		t.Fatalf("special=none should be hidden, got %q", a.Special)
-	}
-	a2 := parse([]byte(`{"dialog_title":"标题","banner":"false"}`))
-	if a2.Banner != "" {
-		t.Fatalf("banner=false should be hidden, got %q", a2.Banner)
-	}
-}
-
-func TestParseJSONBadgeNoneHidden(t *testing.T) {
-	a := parse([]byte(`{"dialog_title":"标题","badge":"none"}`))
-	if a.Badge != "" {
-		t.Fatalf("badge=none should be hidden, got %q", a.Badge)
-	}
-}
-
-func TestParseJSONSpecialSection(t *testing.T) {
-	raw := []byte(`{
-  "notice_version": "2026-08-20",
-  "dialog_title": "标题",
-  "banner": "警示文字",
-  "special": "最近发生的事\n请查看文档站了解详情",
-  "lead": "引导"
-}`)
-	a := parse(raw)
-	if a.Banner != "警示文字" {
-		t.Fatalf("banner=%q", a.Banner)
-	}
-	if !strings.Contains(a.Special, "最近发生的事") || !strings.Contains(a.Special, "请查看文档站") {
-		t.Fatalf("special=%q", a.Special)
-	}
-	if a.Lead != "引导" {
-		t.Fatalf("lead=%q", a.Lead)
-	}
-}
-
-func TestParseJSONBlankSectionsFiltered(t *testing.T) {
-	raw := []byte(`{"dialog_title":"t","issues":[{"title":"","body":""},{"title":"有效","body":"b"}]}`)
-	a := parse(raw)
-	if len(a.Sections) != 1 || a.Sections[0].Title != "有效" {
-		t.Fatalf("blank section should be filtered: %+v", a.Sections)
 	}
 }
 
@@ -148,7 +190,15 @@ func TestFetchFromRemoteAndCache(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"notice_version":"2026-08-20","dialog_title":"标题","lead":"正文"}`))
+		_, _ = w.Write([]byte(`{
+			"notice_version":"2026-12-27-1",
+			"version":"v1.2.0",
+			"dialog_title":"标题",
+			"lead":"正文",
+			"highlights":[{"title":"看点","body":"内容"}],
+			"updates":[{"category":"分类","items":[{"title":"条目","body":"说明"}]}],
+			"notes":["注意"]
+		}`))
 	}))
 	defer ts.Close()
 
@@ -159,8 +209,11 @@ func TestFetchFromRemoteAndCache(t *testing.T) {
 	if err != nil || first == nil {
 		t.Fatalf("first fetch: item=%v err=%v", first, err)
 	}
-	if first.Title != "标题" {
-		t.Fatalf("title=%q", first.Title)
+	if first.NoticeVersion != "2026-12-27-1" || first.Version != "v1.2.0" {
+		t.Fatalf("versions mismatch: %+v", first)
+	}
+	if len(first.Highlights) != 1 || len(first.Updates) != 1 || len(first.Notes) != 1 {
+		t.Fatalf("new sections mismatch: %+v", first)
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("hits=%d want 1", hits.Load())
@@ -170,8 +223,8 @@ func TestFetchFromRemoteAndCache(t *testing.T) {
 	if err != nil || second == nil {
 		t.Fatalf("second fetch: item=%v err=%v", second, err)
 	}
-	if second.Version != first.Version {
-		t.Fatalf("version mismatch: %q vs %q", second.Version, first.Version)
+	if second.NoticeVersion != first.NoticeVersion || second.Version != first.Version {
+		t.Fatalf("version mismatch: %+v vs %+v", second, first)
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("cache should avoid re-fetch, hits=%d", hits.Load())
@@ -181,14 +234,14 @@ func TestFetchFromRemoteAndCache(t *testing.T) {
 func TestFetchInvalidContentSilentlyIgnored(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"dialog_title":`))
+		_, _ = w.Write([]byte(`{"dialog_title":"旧结构"}`))
 	}))
 	defer ts.Close()
 
 	s := New(ts.URL)
 	item, err := s.Fetch(context.Background())
 	if err != nil || item != nil {
-		t.Fatalf("异常公告应静默返回暂无公告: item=%v err=%v", item, err)
+		t.Fatalf("缺少 version 的公告应静默返回暂无公告: item=%v err=%v", item, err)
 	}
 }
 
@@ -200,7 +253,7 @@ func TestFetchFailureKeepsPrevious(t *testing.T) {
 			http.Error(w, "boom", http.StatusInternalServerError)
 			return
 		}
-		_, _ = w.Write([]byte(`{"dialog_title":"标题","lead":"正文"}`))
+		_, _ = w.Write([]byte(`{"notice_version":"2026-12-27-1","version":"v1.2.0","dialog_title":"标题","lead":"正文"}`))
 	}))
 	defer ts.Close()
 
@@ -225,7 +278,7 @@ func TestFetchFailureKeepsPrevious(t *testing.T) {
 	s.failedAt = time.Time{}
 	fail.Store(true)
 	item2, err := s.Fetch(ctx)
-	if err != nil || item2 == nil || item2.Version != item.Version {
+	if err != nil || item2 == nil || item2.NoticeVersion != item.NoticeVersion {
 		t.Fatalf("failed fetch should keep previous, item=%v err=%v", item2, err)
 	}
 }

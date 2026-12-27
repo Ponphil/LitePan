@@ -1,6 +1,6 @@
 services:
   litepan:
-    image: ponphil/litepan:beta
+    image: ponphil/litepan:latest
     container_name: litepan
     environment:
       - TZ=Asia/Shanghai

@@ -30,7 +30,7 @@ func (h *Handler) getAnnouncement(w http.ResponseWriter, r *http.Request) {
 	}
 	read := false
 	if item != nil {
-		read = isAnnouncementVersionRead(h.settings, item.Version)
+		read = isAnnouncementVersionRead(h.settings, item.NoticeVersion)
 	}
 	writeOK(w, map[string]any{"enabled": true, "item": item, "read": read})
 }
