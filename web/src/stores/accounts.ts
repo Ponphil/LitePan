@@ -44,14 +44,12 @@ export const useAccountsStore = defineStore("accounts", () => {
     drivers.value = await driversApi.list();
   }
 
-  async function create(payload: AccountPayload) {
-    await accountsApi.create(payload);
-    await loadAccounts();
-  }
-
-  async function update(id: number, payload: AccountPayload) {
-    await accountsApi.update(id, payload);
-    await loadAccounts();
+  async function save(payload: AccountPayload, id?: number) {
+    if (id === undefined) await accountsApi.create(payload);
+    else await accountsApi.update(id, payload);
+    void loadAccounts().catch(() => {
+      toast.warning("账号已保存，但列表刷新失败，请刷新页面查看。");
+    });
   }
 
   async function remove(id: number) {
@@ -88,8 +86,7 @@ export const useAccountsStore = defineStore("accounts", () => {
     loading,
     loadAccounts,
     loadDrivers,
-    create,
-    update,
+    save,
     remove,
     toggle,
     setDefault,

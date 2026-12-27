@@ -9,13 +9,24 @@ import { useOAuthAuth } from "@/composables/useOAuthAuth";
 import AppModal from "@/components/base/AppModal.vue";
 import AppButton from "@/components/base/AppButton.vue";
 import AppInput from "@/components/base/AppInput.vue";
+import BusySpinner from "@/components/base/BusySpinner.vue";
 import FormField from "@/components/base/FormField.vue";
+import DriverIcon from "@/components/driver/DriverIcon.vue";
+import SvgIcon from "@/components/icons/SvgIcon.vue";
+import { APP_NAME } from "@/version";
 import DriverPickerStep from "./DriverPickerStep.vue";
 import QrLoginModal from "./QrLoginModal.vue";
 import DynamicForm from "@/components/form/DynamicForm.vue";
 
+type AddAccountStep = 1 | 2 | 3;
+type ConnectionTestState = "testing" | "success" | "failure";
+
+const MIN_CONNECTION_TEST_MS = 1200;
+const ECG_PATH =
+  "M0 36H50C54 36 57 31 61 31C65 31 68 36 72 36H78L82 42L87 30L92 8L98 62L104 26L109 36H128C132 36 135 31 139 31C143 31 146 36 150 36H156L160 42L165 30L170 8L176 62L182 26L187 36H240";
+
 const props = defineProps<{ open: boolean; editing: Account | null }>();
-const emit = defineEmits<{ close: []; saved: [] }>();
+const emit = defineEmits<{ close: [] }>();
 
 const store = useAccountsStore();
 const { visibleDrivers, accounts } = storeToRefs(store);
@@ -23,11 +34,13 @@ const { loading: oauthLoading, run: runOAuth, cancel: cancelOAuth } = useOAuthAu
 const credentialFields = ["access_token", "refresh_token", "cookie", "token_expires", "cookie_expires"];
 let initialConfig: Record<string, unknown> = {};
 
-const step = ref<1 | 2>(1);
+const step = ref<AddAccountStep>(1);
 const driverType = ref("");
 const name = ref("");
 const formValues = ref<Record<string, unknown>>({});
 const submitting = ref(false);
+const connectionState = ref<ConnectionTestState>("testing");
+const connectionError = ref("");
 
 const selectedDriver = computed(() => store.driverOf(driverType.value));
 const hasVirtualAccount = computed(() => accounts.value.some((account) => account.driver_type === "virtual"));
@@ -41,20 +54,44 @@ const railKicker = computed(() => (isEdit.value ? "STORAGE / ACCOUNT SETTINGS" :
 const dialogLead = computed(() =>
   isEdit.value
     ? "调整这个账号的授权信息或连接参数，保存后立即生效。"
-    : "选一个网盘，填好授权信息。两步，把它接进 LitePan。",
+    : "选一个网盘，填好授权信息，再确认连接。三步，把它接进 LitePan。",
 );
 const railLead = computed(() =>
-  isEdit.value ? "更新授权信息或连接参数，\n保存后立即生效。" : "把一个网盘接进 LitePan。\n两步，就很顺手。",
+  isEdit.value ? "更新授权信息或连接参数，\n保存后立即生效。" : "把一个网盘接进 LitePan。\n三步，就很顺手。",
 );
+const accountSteps = computed(() => {
+  const steps = [
+    { value: 1 as const, number: "01", title: "选择网盘", hint: "想连接哪个服务？" },
+    { value: 2 as const, number: "02", title: "配置账号", hint: "填授权、起名字，下一步测试连接。" },
+    { value: 3 as const, number: "03", title: "连接测试", hint: "验证并保存账号配置。" },
+  ];
+  return isEdit.value ? steps.slice(1) : steps;
+});
+const accountStepsLabel = computed(() => (isEdit.value ? "编辑账号步骤" : "添加账号步骤"));
 const configurationHeadline = computed(() => (isEdit.value ? "调整这个账号。" : "把账号接进来。"));
 const configurationLead = computed(() =>
   isEdit.value
     ? "按需修改名称、授权信息和连接参数。"
-    : `先起个名字，再填入 ${selectedDriver.value?.display_name ?? "所选网盘"} 的授权信息。`,
+    : `先起个名字，再填入 ${selectedDriver.value?.display_name ?? "所选网盘"} 的授权信息，下一步会测试连接。`,
 );
 const defaultAccountName = computed(() => accounts.value.find((account) => account.is_default)?.name ?? "");
 const supportsOAuth = computed(() => Boolean(selectedDriver.value?.supports_oauth));
 const supportsQRLogin = computed(() => Boolean(selectedDriver.value?.supports_qr_login));
+const driverDisplayName = computed(
+  () => selectedDriver.value?.display_name || driverType.value || "网盘",
+);
+const connectionStatusTitle = computed(() => {
+  if (connectionState.value === "success") return "连通性测试通过";
+  if (connectionState.value === "failure") return "连通性测试失败";
+  return "正在验证账号配置";
+});
+const connectionStatusDetail = computed(() => {
+  if (connectionState.value === "success") return "账号配置验证通过，已保存。";
+  if (connectionState.value === "failure") {
+    return connectionError.value.replace(/^(?:添加失败|保存失败)[：:]\s*/, "") || "连接测试没有通过，请稍后重试。";
+  }
+  return "验证通过后将自动保存，请稍候。";
+});
 const qrOpen = ref(false);
 
 function parseBooleanSelectValue(f: FieldSchema, raw: unknown) {
@@ -81,6 +118,11 @@ function initForm(fs: FieldSchema[], preset: Record<string, unknown> = {}) {
   formValues.value = v;
 }
 
+function resetConnectionTest() {
+  connectionState.value = "testing";
+  connectionError.value = "";
+}
+
 function resetDialog() {
   cancelOAuth();
   step.value = 1;
@@ -88,6 +130,7 @@ function resetDialog() {
   name.value = "";
   formValues.value = {};
   initialConfig = {};
+  resetConnectionTest();
 }
 
 watch(
@@ -100,6 +143,7 @@ watch(
     store.loadDrivers();
     store.loadAccounts();
     if (props.editing) {
+      resetConnectionTest();
       driverType.value = props.editing.driver_type;
       name.value = props.editing.name;
       let preset: Record<string, unknown> = {};
@@ -120,6 +164,7 @@ watch(
 function goPrevStep() {
   cancelOAuth();
   formValues.value = {};
+  resetConnectionTest();
   step.value = 1;
 }
 
@@ -136,6 +181,7 @@ function goStep2() {
     name.value = "虚拟媒体源";
   }
   initForm(fields.value);
+  resetConnectionTest();
   step.value = 2;
 }
 
@@ -195,36 +241,64 @@ function validate(): string | null {
   return null;
 }
 
+function buildPayload() {
+  return {
+    name: name.value.trim(),
+    driver_type: driverType.value,
+    config: buildConfig(),
+    is_active: props.editing?.is_active ?? true,
+    is_default: props.editing?.is_default ?? false,
+    sort_order: props.editing?.sort_order ?? 0,
+  };
+}
+
+function wait(ms: number) {
+  return new Promise<void>((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
+async function waitForMinimumTestTime(startedAt: number) {
+  const remaining = MIN_CONNECTION_TEST_MS - (performance.now() - startedAt);
+  if (remaining > 0) await wait(remaining);
+}
+
 async function submit() {
+  if (submitting.value) return;
   const err = validate();
   if (err) {
     toast.warning(err);
     return;
   }
+  const payload = buildPayload();
+  const editing = props.editing;
+  connectionError.value = "";
+  connectionState.value = "testing";
+  step.value = 3;
   submitting.value = true;
+  const startedAt = performance.now();
   try {
-    const payload = {
-      name: name.value.trim(),
-      driver_type: driverType.value,
-      config: buildConfig(),
-      is_active: props.editing?.is_active ?? true,
-      is_default: props.editing?.is_default ?? false,
-      sort_order: props.editing?.sort_order ?? 0,
-    };
-    if (props.editing) {
-      await store.update(props.editing.id, payload);
-      toast.success("账号已更新");
-    } else {
-      await store.create(payload);
-      toast.success("账号已添加");
-    }
-    emit("saved");
-    emit("close");
+    await store.save(payload, editing?.id);
+    await waitForMinimumTestTime(startedAt);
+    connectionState.value = "success";
   } catch (e) {
-    toast.error(getApiErrorMessage(e, "保存失败"));
+    const message = getApiErrorMessage(e, editing ? "保存失败" : "添加失败");
+    await waitForMinimumTestTime(startedAt);
+    connectionError.value = message;
+    connectionState.value = "failure";
   } finally {
     submitting.value = false;
   }
+}
+
+function returnToConfig() {
+  if (submitting.value) return;
+  resetConnectionTest();
+  step.value = 2;
+}
+
+function finishConnectionTest() {
+  emit("close");
 }
 
 async function handleOAuth() {
@@ -264,29 +338,24 @@ function handleClose() {
         <h1>{{ dialogTitle }}</h1>
         <p class="account-rail__lead">{{ railLead }}</p>
 
-        <ol v-if="!isEdit" class="account-rail__steps" aria-label="添加账号步骤">
-          <li :class="{ 'is-active': step === 1, 'is-done': step === 2 }" :aria-current="step === 1 ? 'step' : undefined">
-            <b>01</b>
-            <span><strong>选择网盘</strong><small>想连接哪个服务？</small></span>
-          </li>
-          <li :class="{ 'is-active': step === 2 }" :aria-current="step === 2 ? 'step' : undefined">
-            <b>02</b>
-            <span><strong>配置账号</strong><small>授权、命名，然后连接。</small></span>
+        <ol class="account-rail__steps" :aria-label="accountStepsLabel">
+          <li
+            v-for="item in accountSteps"
+            :key="item.value"
+            :class="{ 'is-active': step === item.value, 'is-done': step > item.value }"
+            :aria-current="step === item.value ? 'step' : undefined"
+          >
+            <b>{{ item.number }}</b>
+            <span><strong>{{ item.title }}</strong><small>{{ item.hint }}</small></span>
           </li>
         </ol>
-
-        <div v-else class="account-rail__editing">
-          <span>正在编辑</span>
-          <strong>{{ selectedDriver?.display_name || "网盘账号" }}</strong>
-          <small>{{ name.trim() || "未命名账号" }}</small>
-        </div>
 
         <div class="account-rail__stat">
           <span>已连接</span>
           <b>{{ accounts.length }} 个账号</b>
           <span v-if="defaultAccountName">· 默认 {{ defaultAccountName }}</span>
         </div>
-        <p class="account-rail__foot">{{ isEdit ? "ACCOUNT SETTINGS" : "2 STEPS · ABOUT A MINUTE" }}</p>
+        <p class="account-rail__foot">{{ isEdit ? "ACCOUNT SETTINGS" : "3 STEPS · ABOUT A MINUTE" }}</p>
       </aside>
 
       <div class="account-dialog__body">
@@ -297,16 +366,21 @@ function handleClose() {
           <p>{{ dialogLead }}</p>
         </header>
 
-        <ol v-if="!isEdit" class="account-dialog__steps" aria-label="添加账号步骤">
-          <li :class="{ 'is-active': step === 1, 'is-done': step === 2 }" :aria-current="step === 1 ? 'step' : undefined">
-            <span>01</span>选择网盘
-          </li>
-          <li :class="{ 'is-active': step === 2 }" :aria-current="step === 2 ? 'step' : undefined">
-            <span>02</span>配置账号
+        <ol class="account-dialog__steps" :aria-label="accountStepsLabel">
+          <li
+            v-for="item in accountSteps"
+            :key="item.value"
+            :class="{ 'is-active': step === item.value, 'is-done': step > item.value }"
+            :aria-current="step === item.value ? 'step' : undefined"
+          >
+            <span>{{ item.number }}</span>{{ item.title }}
           </li>
         </ol>
 
-        <div class="account-dialog__content">
+        <div
+          class="account-dialog__content"
+          :class="{ 'account-dialog__content--connection': step === 3 }"
+        >
           <template v-if="step === 1">
             <p class="account-dialog__kicker">01 / CHOOSE A SERVICE</p>
             <h2>这次连接哪个网盘？</h2>
@@ -314,7 +388,7 @@ function handleClose() {
             <DriverPickerStep v-model="driverType" :drivers="visibleDrivers" />
           </template>
 
-          <template v-else>
+          <template v-else-if="step === 2">
             <p class="account-dialog__kicker">02 / CONNECT</p>
             <h2>{{ configurationHeadline }}</h2>
             <p class="account-dialog__lead">{{ configurationLead }}</p>
@@ -326,6 +400,82 @@ function handleClose() {
               </FormField>
 
               <DynamicForm :fields="fields" v-model="formValues" />
+            </div>
+          </template>
+
+          <template v-else>
+            <div
+              class="connection-test"
+              :class="`connection-test--${connectionState}`"
+            >
+              <div class="connection-map">
+                <div class="connection-node connection-node--app" :title="APP_NAME">
+                  <span class="connection-node__app-icon" aria-hidden="true">
+                    <img
+                      class="connection-node__app-logo"
+                      src="/static/img/logo-l.png"
+                      alt=""
+                      draggable="false"
+                    />
+                  </span>
+                  <strong class="connection-node__name">{{ APP_NAME }}</strong>
+                </div>
+
+                <div class="connection-ecg" aria-hidden="true">
+                  <svg viewBox="0 0 240 72" preserveAspectRatio="none">
+                    <path
+                      class="connection-ecg__base"
+                      :d="ECG_PATH"
+                      pathLength="100"
+                      vector-effect="non-scaling-stroke"
+                    />
+                    <path
+                      v-if="connectionState === 'testing'"
+                      class="connection-ecg__pulse"
+                      :d="ECG_PATH"
+                      pathLength="100"
+                      vector-effect="non-scaling-stroke"
+                    />
+                  </svg>
+                </div>
+
+                <div class="connection-node connection-node--driver" :title="driverDisplayName">
+                  <span class="connection-node__driver-icon" aria-hidden="true">
+                    <DriverIcon
+                      :logo="selectedDriver?.card_logo"
+                      :color="selectedDriver?.card_color"
+                      :name="driverDisplayName"
+                      :size="36"
+                    />
+                  </span>
+                  <strong class="connection-node__name">{{ driverDisplayName }}</strong>
+                </div>
+              </div>
+
+              <div
+                class="connection-test__status"
+                role="status"
+                aria-live="polite"
+                :aria-busy="connectionState === 'testing'"
+              >
+                <div class="connection-test__status-head">
+                  <span class="connection-test__status-icon" aria-hidden="true">
+                    <BusySpinner
+                      v-if="connectionState === 'testing'"
+                      variant="notch"
+                      :size="18"
+                    />
+                    <SvgIcon
+                      v-else-if="connectionState === 'success'"
+                      name="circle-check"
+                      :size="18"
+                    />
+                    <SvgIcon v-else name="triangle-exclamation" :size="18" />
+                  </span>
+                  <strong>{{ connectionStatusTitle }}</strong>
+                </div>
+                <p>{{ connectionStatusDetail }}</p>
+              </div>
             </div>
           </template>
         </div>
@@ -350,18 +500,48 @@ function handleClose() {
             </AppButton>
           </div>
           <div class="account-dialog__foot-actions">
-            <AppButton v-if="!isEdit && step === 2" variant="ghost" @click="goPrevStep">← 上一步</AppButton>
-            <AppButton
-              v-if="!isEdit && step === 1"
-              variant="primary"
-              :disabled="!driverType"
-              @click="goStep2"
-            >
-              下一步 <span aria-hidden="true">→</span>
-            </AppButton>
-            <AppButton v-else variant="primary" :disabled="submitting" @click="submit">
-              {{ submitting ? "测试中…" : isEdit ? "保存修改" : "添加账号" }}
-            </AppButton>
+            <template v-if="step === 3">
+              <AppButton
+                v-if="connectionState === 'failure'"
+                variant="ghost"
+                :disabled="submitting"
+                @click="returnToConfig"
+              >
+                ← 返回修改
+              </AppButton>
+              <AppButton
+                v-if="connectionState === 'success'"
+                variant="primary"
+                @click="finishConnectionTest"
+              >
+                完成
+              </AppButton>
+              <AppButton
+                v-else-if="connectionState === 'failure'"
+                variant="primary"
+                :disabled="submitting"
+                @click="submit"
+              >
+                重新测试
+              </AppButton>
+              <AppButton v-else variant="primary" disabled>正在测试…</AppButton>
+            </template>
+            <template v-else-if="!isEdit && step === 1">
+              <AppButton variant="primary" :disabled="!driverType" @click="goStep2">
+                下一步 <span aria-hidden="true">→</span>
+              </AppButton>
+            </template>
+            <template v-else-if="!isEdit && step === 2">
+              <AppButton variant="ghost" @click="goPrevStep">← 上一步</AppButton>
+              <AppButton variant="primary" :disabled="submitting" @click="submit">
+                下一步
+              </AppButton>
+            </template>
+            <template v-else>
+              <AppButton variant="primary" :disabled="submitting" @click="submit">
+                保存并测试
+              </AppButton>
+            </template>
           </div>
         </footer>
       </div>
@@ -452,8 +632,7 @@ function handleClose() {
   white-space: pre-line;
 }
 
-.account-rail__steps,
-.account-rail__editing {
+.account-rail__steps {
   display: grid;
   gap: 0;
   margin: 34px 0 0;
@@ -499,17 +678,6 @@ function handleClose() {
   background: var(--brand);
 }
 .account-rail__steps li.is-done { color: var(--text-muted); }
-
-.account-rail__editing {
-  gap: 4px;
-  margin-top: 34px;
-  padding-top: 15px;
-  border-top: 1px solid var(--brand);
-}
-
-.account-rail__editing span { color: var(--text-muted); font-size: 10.5px; }
-.account-rail__editing strong { color: var(--text); font-size: 25px; font-weight: 650; letter-spacing: -.03em; line-height: 1.25; }
-.account-rail__editing small { color: var(--text-muted); font-size: 11px; }
 
 .account-rail__stat {
   display: flex;
@@ -618,6 +786,7 @@ function handleClose() {
 .account-dialog__steps span { margin-right: 7px; color: var(--brand); font-size: 10px; font-weight: 500; }
 
 .account-dialog__content { flex: 1; }
+.account-dialog__content--connection { display: flex; align-items: center; justify-content: center; }
 
 .account-dialog__kicker {
   margin: 0 0 12px;
@@ -659,6 +828,171 @@ function handleClose() {
   line-height: 1.65;
 }
 
+.connection-test {
+  --connection-tone: var(--brand);
+  width: 100%;
+  max-width: 620px;
+}
+
+.connection-test--success {
+  --connection-tone: var(--success);
+}
+
+.connection-test--failure {
+  --connection-tone: var(--danger);
+}
+
+.connection-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 180px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 16px;
+  min-height: 64px;
+}
+
+.connection-node {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.connection-node--app {
+  justify-self: start;
+}
+
+.connection-node--driver {
+  justify-self: end;
+}
+
+.connection-node__app-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: var(--brand);
+}
+
+.connection-node__app-logo {
+  display: block;
+  width: auto;
+  height: 20px;
+}
+
+.connection-node__name {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.connection-node__driver-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+
+.connection-ecg {
+  min-width: 0;
+  color: var(--connection-tone);
+  transition: color .25s ease;
+}
+
+.connection-ecg svg {
+  display: block;
+  width: 100%;
+  height: 64px;
+  overflow: visible;
+}
+
+.connection-ecg__base,
+.connection-ecg__pulse {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.connection-ecg__base {
+  stroke-width: 1.6;
+  opacity: .22;
+  transition: opacity .25s ease;
+}
+
+.connection-test--success .connection-ecg__base {
+  opacity: .82;
+}
+
+.connection-test--failure .connection-ecg__base {
+  opacity: .68;
+}
+
+.connection-ecg__pulse {
+  stroke-width: 2;
+  stroke-dasharray: 18 82;
+  stroke-dashoffset: 0;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--connection-tone) 55%, transparent));
+  animation: connection-ecg-run 1.2s linear infinite;
+}
+
+.connection-test__status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 20px;
+  text-align: center;
+}
+
+.connection-test__status-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.connection-test__status-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--connection-tone);
+}
+
+.connection-test__status strong {
+  display: block;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.connection-test__status p {
+  max-width: 520px;
+  margin: 5px 0 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+@keyframes connection-ecg-run {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+
 .account-dialog__auth-actions {
   display: flex;
   align-items: center;
@@ -689,7 +1023,7 @@ function handleClose() {
   .account-rail { display: none; }
   .account-dialog__body { padding: 28px 32px 22px; }
   .account-dialog__head { display: block; }
-  .account-dialog__steps { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0; margin: 22px 0 23px; padding: 0; list-style: none; }
+  .account-dialog__steps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; margin: 22px 0 23px; padding: 0; list-style: none; }
   .account-dialog__kicker { display: none; }
 }
 
@@ -697,7 +1031,17 @@ function handleClose() {
   .account-dialog__body { padding: 24px 20px 18px; }
   .account-dialog__head h1 { font-size: 30px; }
   .account-dialog__content h2 { font-size: 25px; }
+  .connection-map { grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr); column-gap: 8px; min-height: 58px; }
+  .connection-node { gap: 8px; }
+  .connection-node__name { font-size: 11.5px; -webkit-line-clamp: 3; }
+  .connection-ecg svg { height: 58px; }
   .account-dialog__foot-actions { width: 100%; justify-content: flex-end; }
   .account-dialog__footer { align-items: flex-start; }
+}
+
+@media (max-width: 380px) {
+  .connection-map { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); column-gap: 6px; }
+  .connection-node { gap: 6px; }
+  .connection-node__name { font-size: 11px; }
 }
 </style>

@@ -1,0 +1,1 @@
+var e=`/static/img/logo-l.png`;export{e as t};

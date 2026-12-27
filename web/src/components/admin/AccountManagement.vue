@@ -126,7 +126,6 @@ onBeforeUnmount(() => window.clearTimeout(refreshTimer));
       :open="dialogOpen"
       :editing="editing"
       @close="dialogOpen = false"
-      @saved="store.loadAccounts"
     />
   </section>
 </template>
