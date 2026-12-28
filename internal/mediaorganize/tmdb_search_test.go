@@ -1,7 +1,11 @@
 package mediaorganize
 
 import (
+	"context"
 	"testing"
+
+	"litepan/internal/domain"
+	"litepan/internal/settings"
 )
 
 func TestParseTMDBQueryID(t *testing.T) {
@@ -41,5 +45,33 @@ func TestNormalizeTMDBDetailIDAcceptsFourDigitSeriesID(t *testing.T) {
 		if _, err := normalizeTMDBDetailID(in); err == nil {
 			t.Fatalf("normalizeTMDBDetailID(%q) 应失败", in)
 		}
+	}
+}
+
+type organizeConfigRepo struct {
+	domain.ConfigRepository
+	values map[string]string
+}
+
+func (r organizeConfigRepo) All(context.Context) (map[string]string, error) { return r.values, nil }
+
+func TestPlannerAndAPISettings(t *testing.T) {
+	if got := PlannerSettings(nil); len(got) != 0 || PlannerTMDBLanguage(got) != "zh-CN" {
+		t.Fatal("未配置时应使用默认语言")
+	}
+	svc, err := settings.New(t.Context(), organizeConfigRepo{values: map[string]string{
+		settings.KeyMOTmdbAPIKey: "sample", settings.KeyMOTmdbLanguage: "en-US", settings.KeyMOAPIRequestIntervalMS: "310",
+		settings.KeyMOMediaTagOrder: "[]", settings.KeyMOOverwriteExisting: "true",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := PlannerSettings(svc)
+	if PlannerTMDBAPIKey(got) != "sample" || PlannerTMDBLanguage(got) != "en-US" || got["mo_media_tag_order"] != "[]" || got["mo_api_request_interval_ms"] != 310 || got["mo_overwrite_existing"] != true {
+		t.Fatalf("规划器配置或类型异常: %+v", got)
+	}
+	dict := SettingsDict(svc)
+	if dict["media_tag_order"] != "[]" || dict["overwrite_existing"] != true || dict["api_request_interval_ms"] != 310 {
+		t.Fatalf("接口或执行器配置被改变: %+v", dict)
 	}
 }

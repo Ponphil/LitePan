@@ -38,7 +38,6 @@ func (s *Service) ApplyBindingToPlan(ctx context.Context, taskID, groupUID, tmdb
 	if err != nil {
 		return nil, err
 	}
-	settingsDict := SettingsDict(s.settings)
 
 	_, actionMediaKind := collectBindingActionIndexes(plan, groupUID)
 	group := bindingFindManualMatchGroup(plan, groupUID, actionMediaKind)
@@ -64,7 +63,7 @@ func (s *Service) ApplyBindingToPlan(ctx context.Context, taskID, groupUID, tmdb
 		return nil, domain.Errorf(domain.CodeDriverError, "TMDB 影片信息解析失败")
 	}
 
-	replanned, err := s.replanMatchedGroup(ctx, taskID, task, cfg, settingsDict, group, raw)
+	replanned, err := s.replanMatchedGroup(ctx, taskID, task, cfg, group, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +79,6 @@ func (s *Service) replanMatchedGroup(
 	taskID string,
 	task *domain.MediaOrganizeTask,
 	cfg map[string]any,
-	settingsDict map[string]any,
 	group planner.ManualMatchGroup,
 	raw map[string]any,
 ) (*Plan, error) {
@@ -88,7 +86,7 @@ func (s *Service) replanMatchedGroup(
 	if accountID == 0 && task != nil {
 		accountID = task.AccountID
 	}
-	plannerSettings := EnrichPlannerSettings(s.settings, settingsDict)
+	plannerSettings := PlannerSettings(s.settings)
 	tmdbClient := tmdb.NewClient(tmdb.Options{
 		APIKey:        PlannerTMDBAPIKey(plannerSettings),
 		Language:      PlannerTMDBLanguage(plannerSettings),

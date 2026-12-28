@@ -35,22 +35,29 @@ var validMediaTagKeys = map[string]struct{}{
 	"audio_codec": {}, "audio_channels": {},
 }
 
+func organizeSetting(svc *settings.Service, key string) any {
+	switch key {
+	case settings.KeyMOProxyEnabled, settings.KeyMOAlignMediaTags, settings.KeyMOOverwriteExisting:
+		return svc.Bool(key)
+	case settings.KeyMOAPIRequestIntervalMS, settings.KeyMOTmdbRequestIntervalMS, settings.KeyMOMaxWorksPerRun:
+		return svc.Int(key)
+	default:
+		return svc.String(key)
+	}
+}
+
 func SettingsDict(svc *settings.Service) map[string]any {
 	if svc == nil {
 		return map[string]any{}
 	}
 	out := make(map[string]any, len(moSettingFieldToKey))
 	for field, key := range moSettingFieldToKey {
-		switch field {
-		case "proxy_enabled", "align_media_tags", "overwrite_existing":
-			out[field] = svc.Bool(key)
-		case "api_request_interval_ms", "tmdb_request_interval_ms", "max_works_per_run":
-			out[field] = svc.Int(key)
-		default:
-			out[field] = svc.String(key)
+		if key == settings.KeyMOMediaTagOrder {
+			out[field] = mediaTagOrderJSON(svc.String(key))
+		} else {
+			out[field] = organizeSetting(svc, key)
 		}
 	}
-	out["media_tag_order"] = mediaTagOrderJSON(svc.String(settings.KeyMOMediaTagOrder))
 	return out
 }
 

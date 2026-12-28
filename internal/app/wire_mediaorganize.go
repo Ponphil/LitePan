@@ -15,7 +15,6 @@ import (
 	"litepan/internal/mediaorganize/executor"
 	"litepan/internal/mediaorganize/planner"
 	"litepan/internal/mediaorganize/tmdb"
-	"litepan/internal/settings"
 )
 
 func wireMediaOrganize(
@@ -37,7 +36,6 @@ func wireMediaOrganize(
 		Classification: classifier,
 		Planner: plannerAdapter{
 			files:          files,
-			settings:       st.settings,
 			recognition:    ai,
 			classification: classifier,
 		},
@@ -47,7 +45,6 @@ func wireMediaOrganize(
 
 type plannerAdapter struct {
 	files          *file.Service
-	settings       *settings.Service
 	recognition    *aiorganize.Service
 	classification *classifyorganize.Service
 }
@@ -57,14 +54,13 @@ func (a plannerAdapter) Build(
 	taskID string,
 	task *domain.MediaOrganizeTask,
 	cfg map[string]any,
-	settings map[string]any,
+	plannerSettings map[string]any,
 	hooks mediaorganize.PlannerHooks,
 ) (*mediaorganize.Plan, error) {
 	accountID := mediaorganize.CfgAccountID(cfg)
 	if accountID == 0 && task != nil {
 		accountID = task.AccountID
 	}
-	plannerSettings := mediaorganize.EnrichPlannerSettings(a.settings, settings)
 	apiKey := mediaorganize.PlannerTMDBAPIKey(plannerSettings)
 	tmdbClient := tmdb.NewClient(tmdb.Options{
 		APIKey:        apiKey,

@@ -82,14 +82,6 @@ func NewService(opts ServiceOptions) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	p := opts.Planner
-	if p == nil {
-		p = StubPlanner{}
-	}
-	e := opts.Executor
-	if e == nil {
-		e = StubExecutor{}
-	}
 	return &Service{
 		repo:            opts.Repo,
 		files:           opts.Files,
@@ -97,8 +89,8 @@ func NewService(opts ServiceOptions) *Service {
 		dataDir:         opts.DataDir,
 		log:             log,
 		bus:             opts.Bus,
-		planner:         p,
-		executor:        e,
+		planner:         opts.Planner,
+		executor:        opts.Executor,
 		classification:  opts.Classification,
 		quickTasks:      make(map[string]*quickTask),
 		taskLogs:        make(map[string][]LogEntry),
@@ -277,9 +269,6 @@ func (s *Service) PlanTask(ctx context.Context, taskID string) (map[string]any, 
 	s.resetProgress(taskID)
 	s.appendLog(taskID, "[MediaOrganize] 生成计划开始")
 
-	settingsDict := SettingsDict(s.settings)
-	ctx = s.withAPIDelay(ctx)
-
 	task.Status = domain.MediaOrganizeStatusPlanning
 	_ = s.updateRunTask(ctx, task)
 
@@ -289,7 +278,7 @@ func (s *Service) PlanTask(ctx context.Context, taskID string) (map[string]any, 
 		_ = s.updateRunTask(context.Background(), task)
 	}()
 
-	plan, err = s.buildPlan(ctx, taskID, task, settingsDict)
+	plan, err = s.buildPlan(ctx, taskID, task)
 	if err != nil {
 		return nil, err
 	}
@@ -337,13 +326,6 @@ func (s *Service) ApplyTask(ctx context.Context, taskID string) (map[string]any,
 	return map[string]any{"task_id": taskID, "submitted": true}, nil
 }
 
-// withAPIDelay 按全局 API 间隔设置给上下文叠加请求延迟。
-func (s *Service) withAPIDelay(ctx context.Context) context.Context {
-	settingsDict := SettingsDict(s.settings)
-	delayMS := intFromAny(settingsDict["api_request_interval_ms"], 300)
-	return driver.WithExtraAPIDelay(ctx, delayMS)
-}
-
 func (s *Service) RunTask(ctx context.Context, taskID string) (map[string]any, error) {
 	return s.runTask(ctx, taskID, true)
 }
@@ -372,12 +354,9 @@ func (s *Service) runTask(ctx context.Context, taskID string, notifyOnComplete b
 	s.appendLog(taskID, "[MediaOrganize] 任务已提交，开始生成计划")
 	s.log.Info("整理任务开始执行", "task_id", taskID, "task_name", task.TaskName, "account_id", accountID)
 	s.launchRunner(taskID, notifyOnComplete, func(runCtx context.Context) map[string]any {
-		settingsDict := SettingsDict(s.settings)
-		runCtx = s.withAPIDelay(runCtx)
-
 		task.Status = domain.MediaOrganizeStatusPlanning
 		_ = s.repo.Update(runCtx, task)
-		plan, buildErr := s.buildPlan(runCtx, taskID, task, settingsDict)
+		plan, buildErr := s.buildPlan(runCtx, taskID, task)
 		if buildErr != nil {
 			aborted := errors.Is(buildErr, ErrTaskAborted)
 			if aborted {
@@ -458,6 +437,9 @@ func (s *Service) prepareRun(ctx context.Context, taskID string) (*domain.MediaO
 	accountID, err := s.resolveAccountID(task, cfg)
 	if err != nil {
 		return nil, nil, 0, err
+	}
+	if s.executor == nil {
+		return nil, nil, 0, domain.Errorf(domain.CodeInternal, "媒体整理执行器未配置")
 	}
 	return task, cfg, accountID, nil
 }
@@ -737,7 +719,10 @@ func (s *Service) loadTaskConfig(task *domain.MediaOrganizeTask) (map[string]any
 	return cfg, nil
 }
 
-func (s *Service) buildPlan(ctx context.Context, taskID string, task *domain.MediaOrganizeTask, settingsDict map[string]any) (*Plan, error) {
+func (s *Service) buildPlan(ctx context.Context, taskID string, task *domain.MediaOrganizeTask) (*Plan, error) {
+	if s.planner == nil {
+		return nil, domain.Errorf(domain.CodeInternal, "媒体整理规划器未配置")
+	}
 	cfg, err := s.loadTaskConfig(task)
 	if err != nil {
 		return nil, err
@@ -749,8 +734,9 @@ func (s *Service) buildPlan(ctx context.Context, taskID string, task *domain.Med
 	if err := validateTaskActionConfig(cfg); err != nil {
 		return nil, err
 	}
-	_ = accountID
-	plan, err := s.planner.Build(ctx, taskID, task, cfg, settingsDict, PlannerHooks{
+	plannerSettings := PlannerSettings(s.settings)
+	ctx = driver.WithExtraAPIDelay(ctx, intFromAny(plannerSettings[settings.KeyMOAPIRequestIntervalMS], 300))
+	plan, err := s.planner.Build(ctx, taskID, task, cfg, plannerSettings, PlannerHooks{
 		Log:       func(msg string) { s.appendLog(taskID, msg) },
 		CheckStop: func() error { return s.checkStop(taskID) },
 		Progress:  func(info map[string]any) { s.updateProgress(taskID, info) },
@@ -770,7 +756,7 @@ func (s *Service) buildPlan(ctx context.Context, taskID string, task *domain.Med
 
 func (s *Service) applyPlanRunner(ctx context.Context, taskID string, plan *Plan, task *domain.MediaOrganizeTask, cfg map[string]any, accountID int64) map[string]any {
 	settingsDict := SettingsDict(s.settings)
-	ctx = s.withAPIDelay(ctx)
+	ctx = driver.WithExtraAPIDelay(ctx, intFromAny(settingsDict["api_request_interval_ms"], 300))
 
 	aborted := false
 	task.Status = domain.MediaOrganizeStatusRunning

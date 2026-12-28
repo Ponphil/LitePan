@@ -20,12 +20,12 @@ func (s *Service) GetSettings() Settings {
 	if s.settings == nil {
 		return out
 	}
-	enriched := mediaorganize.EnrichPlannerSettings(s.settings, nil)
+	enriched := mediaorganize.PlannerSettings(s.settings)
 	out.TmdbAPIKey = mediaorganize.PlannerTMDBAPIKey(enriched)
 	out.TmdbLanguage = mediaorganize.PlannerTMDBLanguage(enriched)
 	out.TmdbAPIHost = mediaorganize.PlannerTMDBAPIHost(enriched)
 	out.TmdbImageHost = mediaorganize.PlannerTMDBImageHost(enriched)
-	out.TmdbRequestIntervalMS = s.settings.Int(settings.KeyMOTmdbRequestIntervalMS)
+	out.TmdbRequestIntervalMS, _ = enriched[settings.KeyMOTmdbRequestIntervalMS].(int)
 	out.EpisodeInfo = s.settings.Bool(settings.KeyStrmScrapeEpisodeInfo)
 	out.Fanart = s.settings.Bool(settings.KeyStrmScrapeFanart)
 	out.Actors = s.settings.Bool(settings.KeyStrmScrapeActors)

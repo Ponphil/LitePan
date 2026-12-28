@@ -21,9 +21,10 @@ func newPlanTestService(t *testing.T, taskID string) (*Service, *lifecycleTaskRe
 		},
 	}}
 	svc := NewService(ServiceOptions{
-		Repo:    repo,
-		DataDir: t.TempDir(),
-		Planner: &blockingPlanner{started: make(chan struct{}), release: make(chan struct{})},
+		Repo:     repo,
+		DataDir:  t.TempDir(),
+		Planner:  &blockingPlanner{started: make(chan struct{}), release: make(chan struct{})},
+		Executor: unexpectedExecutor{t},
 	})
 	return svc, repo
 }
