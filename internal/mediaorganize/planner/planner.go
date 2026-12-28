@@ -327,10 +327,11 @@ func (p *Planner) add(action moplan.PlanAction) moplan.PlanAction {
 	return action
 }
 
-func (p *Planner) skip(item domain.FileItem, reason string) {
+func (p *Planner) skip(item domain.FileItem, kind, reason string) {
 	p.skippedItems = append(p.skippedItems, map[string]any{
 		"file_id":   item.ID,
 		"file_name": item.Name,
+		"skip_kind": kind,
 		"reason":    reason,
 	})
 }

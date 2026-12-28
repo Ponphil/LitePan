@@ -1,9 +1,46 @@
 package mediaorganize
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"litepan/internal/mediaorganize/moplan"
 )
+
+func reloadPlan(t *testing.T, plan *Plan) *Plan {
+	t.Helper()
+	data, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := ParsePlan(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return saved
+}
+
+func TestSummaryUsesSkipKindRegardlessOfMessage(t *testing.T) {
+	for _, tc := range []struct {
+		kind, text string
+		normal     int
+	}{
+		{moplan.SkipNormal, "文件已就位", 2},
+		{moplan.SkipAbnormal, "已整理", 0},
+	} {
+		plan := &Plan{
+			Actions: []PlanAction{{Kind: ActionKindRelocate, SourceID: "a", Status: "skipped", SkipKind: tc.kind, Error: tc.text}},
+			Skipped: []map[string]any{{"file_id": "b", "skip_kind": tc.kind, "reason": tc.text}},
+		}
+		for _, p := range []*Plan{plan, reloadPlan(t, plan)} {
+			got := summarizePlan(p, false)
+			if got["normal_skipped"] != tc.normal || got["abnormal_skipped"] != 2-tc.normal {
+				t.Fatalf("跳过类别 %s 不应受提示 %q 影响：%v", tc.kind, tc.text, got)
+			}
+		}
+	}
+}
 
 func TestSummaryKeepsScanFailuresSeparateFromFileCounts(t *testing.T) {
 	saved, err := ParsePlan([]byte(`{"diagnostics":{"scan_failed":[{"id":"season"}]}}`))
@@ -27,9 +64,9 @@ func TestSummaryCountsPendingAndUnidentifiedDiagnostics(t *testing.T) {
 		{Kind: ActionKindRelocate, SourceID: "move", Status: "done", SourceParentID: "a", TargetParentID: "b"},
 		{Kind: "mkdir", SourceID: "directory", Status: "done"},
 	}, Skipped: []map[string]any{
-		{"file_id": "pending", "reason": "未识别"},
-		{"reason": "已整理"},
-		{"reason": "未识别"},
+		{"file_id": "pending", "skip_kind": moplan.SkipAbnormal, "reason": "未识别"},
+		{"skip_kind": moplan.SkipNormal, "reason": "已整理"},
+		{"skip_kind": moplan.SkipAbnormal, "reason": "未识别"},
 	}}
 	got := summarizePlan(plan, true)
 	for key, want := range map[string]int{"total": 5, "renamed": 1, "moved": 1, "skipped": 2, "normal_skipped": 1, "abnormal_skipped": 1, "failed": 0, "pending": 1} {
@@ -52,12 +89,12 @@ func TestSummaryCountsPendingAndUnidentifiedDiagnostics(t *testing.T) {
 
 func TestSummaryDeduplicatesConflictDiagnostics(t *testing.T) {
 	p := &Plan{Actions: []PlanAction{
-		{Kind: ActionKindRelocate, SourceID: "1", Status: "skipped", Error: "目标已存在同名（未开启覆盖）"},
+		{Kind: ActionKindRelocate, SourceID: "1", Status: "skipped", SkipKind: moplan.SkipNormal, Error: "目标已存在同名（未开启覆盖）"},
 		{Kind: ActionKindRelocate, SourceID: "2", Status: "done"},
 	}, Skipped: []map[string]any{
-		{"file_id": "1", "reason": "目标已存在同名（未开启覆盖）"},
-		{"file_id": "3", "reason": "已整理"},
-		{"file_id": "3", "reason": "已整理"},
+		{"file_id": "1", "skip_kind": moplan.SkipAbnormal, "reason": "旧冲突记录"},
+		{"file_id": "3", "skip_kind": moplan.SkipNormal, "reason": "已整理"},
+		{"file_id": "3", "skip_kind": moplan.SkipNormal, "reason": "已整理"},
 	}}
 	got := summarizePlan(p, false)
 	for k, want := range map[string]int{"total": 3, "skipped": 2, "normal_skipped": 2, "abnormal_skipped": 0, "failed": 0} {
@@ -67,7 +104,7 @@ func TestSummaryDeduplicatesConflictDiagnostics(t *testing.T) {
 	}
 }
 
-func TestSkipClassification(t *testing.T) {
+func TestLegacyPlanSkipClassification(t *testing.T) {
 	for _, tc := range []struct {
 		reason string
 		normal bool
@@ -78,10 +115,22 @@ func TestSkipClassification(t *testing.T) {
 		{"作品已在「作品」整理，文件已自动并入", true},
 		{"无法识别", false}, {"未匹配 TMDB", false}, {"无法识别集数", false},
 		{"目标已存在同名（未开启覆盖）", true}, {"执行期间目标已存在同名", true},
+		{"执行期间目标已存在同名目录", false}, {"目录非空（2 项）", true},
 		{"另一项也将生成同名「已整理.mkv」", false},
 	} {
-		if got := isNormalSkip(tc.reason, ""); got != tc.normal {
-			t.Errorf("%s=%v", tc.reason, got)
+		plan := reloadPlan(t, &Plan{
+			Actions: []PlanAction{
+				{Status: "skipped", Error: tc.reason, Reason: "已整理"},
+				{Status: "skipped", Reason: tc.reason},
+			},
+			Skipped: []map[string]any{{"reason": tc.reason}},
+		})
+		want := moplan.SkipAbnormal
+		if tc.normal {
+			want = moplan.SkipNormal
+		}
+		if plan.Actions[0].SkipKind != want || plan.Actions[1].SkipKind != want || plan.Skipped[0]["skip_kind"] != want {
+			t.Errorf("旧计划中 %q 应归为 %s，得到 %+v", tc.reason, want, plan)
 		}
 	}
 }
@@ -93,7 +142,7 @@ func TestSummaryPolicySkipsKeepRealConflictsAndFailures(t *testing.T) {
 		{Kind: ActionKindRelocate, SourceID: "3", Status: "skipped", Error: "另一项也将生成同名「剧集.S01E01.mkv」"},
 		{Kind: ActionKindRelocate, SourceID: "4", Status: "failed", Error: "覆盖冲突文件失败: 权限不足"},
 	}}
-	got := summarizePlan(plan, false)
+	got := summarizePlan(reloadPlan(t, plan), false)
 	for key, want := range map[string]int{"total": 4, "skipped": 3, "normal_skipped": 2, "abnormal_skipped": 1, "failed": 1} {
 		if got[key] != want {
 			t.Fatalf("%s=%v，期望%d", key, got[key], want)
@@ -106,7 +155,7 @@ func TestSummaryNormalMergeAndFailedAction(t *testing.T) {
 		{"file_id": "1", "reason": "已整理"},
 		{"file_id": "2", "reason": "已合并到「作品」；源目录内文件将自动搬入该目录"},
 	}}
-	got := summarizePlan(p, false)
+	got := summarizePlan(reloadPlan(t, p), false)
 	if got["total"] != 2 || got["failed"] != 1 || got["normal_skipped"] != 1 || got["abnormal_skipped"] != 0 {
 		t.Fatal(got)
 	}

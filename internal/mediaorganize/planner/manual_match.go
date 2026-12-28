@@ -37,7 +37,7 @@ func (p *Planner) ReplanMatchedGroup(group ManualMatchGroup, raw map[string]any)
 	}
 	groups, pending := p.groupEntries(entries, false)
 	for _, ps := range pending {
-		p.skip(ps.item, ps.reason)
+		p.skip(ps.item, moplan.SkipAbnormal, ps.reason)
 	}
 	alignDefaults := map[groupKey]map[bucketKey]map[string]any{}
 	if p.alignMediaTags {

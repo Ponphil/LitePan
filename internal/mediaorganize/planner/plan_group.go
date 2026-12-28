@@ -65,14 +65,14 @@ func (p *Planner) resolveGroupMatch(
 		rules.FindTMDBIDInName(key.dirName) == "" && (knownMatch != nil || existingID != "")
 	if !needsSelectedID && p.isAlreadyOrganizedRenameGroup(key, items) {
 		for _, entry := range items {
-			p.skip(entry.item, "已整理")
+			p.skip(entry.item, moplan.SkipNormal, "已整理")
 		}
 		return tmdbMatchResult{}, false, nil
 	}
 	if knownMatch == nil && key.tmdbTypeIssue != "" {
 		p.recordNeedsMatch(key, items, key.tmdbTypeIssue, nil)
 		for _, entry := range items {
-			p.skip(entry.item, key.tmdbTypeIssue)
+			p.skip(entry.item, moplan.SkipAbnormal, key.tmdbTypeIssue)
 		}
 		return tmdbMatchResult{}, false, nil
 	}
@@ -94,7 +94,7 @@ func (p *Planner) resolveGroupMatch(
 		}
 		p.recordNeedsMatch(key, items, "无法识别标题，请手动匹配", nil)
 		for _, entry := range items {
-			p.skip(entry.item, "无法识别")
+			p.skip(entry.item, moplan.SkipAbnormal, "无法识别")
 		}
 		return tmdbMatchResult{}, false, nil
 	}
@@ -104,7 +104,7 @@ func (p *Planner) resolveGroupMatch(
 		}
 		p.recordNeedsMatch(key, items, "识别置信度过低，请手动匹配", nil)
 		for _, entry := range items {
-			p.skip(entry.item, "识别置信度过低")
+			p.skip(entry.item, moplan.SkipAbnormal, "识别置信度过低")
 		}
 		return tmdbMatchResult{}, false, nil
 	}
@@ -143,7 +143,7 @@ func (p *Planner) resolveGroupMatch(
 		}
 		p.recordNeedsMatch(key, items, "TMDB 存在多个版本，请手动选择", map[string]any{"candidates": cands})
 		for _, entry := range items {
-			p.skip(entry.item, reason)
+			p.skip(entry.item, moplan.SkipAbnormal, reason)
 		}
 		return tmdbMatchResult{}, false, nil
 	}
@@ -350,13 +350,17 @@ func (p *Planner) planGroupFile(
 	}
 
 	if group.isTV && currentEpisode == nil && entry.specialLabel == "" {
-		p.skip(entry.item, "无法识别集数")
+		p.skip(entry.item, moplan.SkipAbnormal, "无法识别集数")
 		return nil
 	}
 	if p.actionType == "rename" && rules.IsAlreadyOrganized(entry.item.Name, p.marker) &&
 		!p.renameEntryNeedsPlacement(key, entry) &&
 		!p.shouldKeepStructuredFileForTMDBDir(entry, items, group.match.tmdbID) {
-		p.skip(entry.item, p.structuredSkipReason(items, group.match.tmdbID))
+		if p.useTMDB && p.tmdbAvailable && group.match.tmdbID == "" && p.findExistingTMDBIDInGroup(items) == "" {
+			p.skip(entry.item, moplan.SkipAbnormal, "未匹配 TMDB")
+		} else {
+			p.skip(entry.item, moplan.SkipNormal, "已整理")
+		}
 		return nil
 	}
 
@@ -381,7 +385,7 @@ func (p *Planner) planGroupFile(
 	}
 	base := rules.BuildTargetFilename(fileInfo, p.marker, group.match.tmdbID)
 	if base == "" {
-		p.skip(entry.item, "无法生成新名")
+		p.skip(entry.item, moplan.SkipAbnormal, "无法生成新名")
 		return nil
 	}
 	newBase := rules.SanitizeFilename(base)
@@ -400,7 +404,7 @@ func (p *Planner) planGroupFile(
 	if isRename {
 		mode = "rename"
 		if rules.IsSameGeneratedName(entry.item.Name, newFilename) && targetParent == entry.sourceDirID {
-			p.skip(entry.item, "已是目标名")
+			p.skip(entry.item, moplan.SkipNormal, "已是目标名")
 			return nil
 		}
 	}
@@ -547,13 +551,6 @@ func (p *Planner) shouldKeepStructuredFileForTMDBDir(entry batchEntry, items []b
 	}
 	srcDirName := p.scannedDirNames[entry.sourceDirID]
 	return entry.sourceDirID == p.parentID || rules.IsGenericMediaDir(srcDirName)
-}
-
-func (p *Planner) structuredSkipReason(items []batchEntry, tmdbID string) string {
-	if p.useTMDB && p.tmdbAvailable && tmdbID == "" && p.findExistingTMDBIDInGroup(items) == "" {
-		return "未匹配 TMDB"
-	}
-	return "已整理"
 }
 
 func (p *Planner) isAlreadyOrganizedRenameGroup(key groupKey, items []batchEntry) bool {

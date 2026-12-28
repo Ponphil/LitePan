@@ -459,8 +459,8 @@ func TestDetectSameWorkDirConflicts(t *testing.T) {
 	planner.DetectSameWorkDirConflicts(p)
 	actions := p.Actions()
 	// 确定性排序：d2 计划内文件更多（a3），应稳定胜出；d1 被并入
-	if actions[0].Status != "skipped" {
-		t.Fatalf("losing dir rename (fewer files) should be skipped, status=%q", actions[0].Status)
+	if actions[0].Status != "skipped" || actions[0].SkipKind != moplan.SkipNormal {
+		t.Fatalf("同作品目录归并应为正常跳过：%+v", actions[0])
 	}
 	if actions[1].Status == "skipped" {
 		t.Fatalf("winning dir rename should not be skipped")
@@ -1086,8 +1086,8 @@ func checkOrganizedTVRename(t *testing.T, tmdb *mockTMDB) {
 		t.Fatalf("want %d skipped files, got %d: %+v", len(files), len(plan.Skipped), plan.Skipped)
 	}
 	for _, item := range plan.Skipped {
-		if item["reason"] != "已整理" {
-			t.Fatalf("skip reason = %v, want 已整理", item["reason"])
+		if item["reason"] != "已整理" || item["skip_kind"] != moplan.SkipNormal {
+			t.Fatalf("已整理应为正常跳过：%+v", item)
 		}
 	}
 }
@@ -1430,8 +1430,8 @@ func TestRenamePlanReportsMissingTMDBForStructuredMovieDir(t *testing.T) {
 	if len(plan.Skipped) != 1 {
 		t.Fatalf("want 1 skipped file, got %+v", plan.Skipped)
 	}
-	if plan.Skipped[0]["reason"] != "未匹配 TMDB" {
-		t.Fatalf("skip reason = %v, want 未匹配 TMDB", plan.Skipped[0]["reason"])
+	if plan.Skipped[0]["reason"] != "未匹配 TMDB" || plan.Skipped[0]["skip_kind"] != moplan.SkipAbnormal {
+		t.Fatalf("未匹配 TMDB 应列为需关注：%+v", plan.Skipped[0])
 	}
 }
 
@@ -1642,8 +1642,11 @@ func TestMovePlanSkipsAlreadyOrganizedTVFileWhenTargetExists(t *testing.T) {
 		t.Fatalf("expected file move action, actions=%+v", plan.Actions)
 	}
 	fileAction := plan.Actions[fileIdx]
-	if fileAction.Status != "skipped" {
+	if fileAction.Status != "skipped" || fileAction.SkipKind != moplan.SkipNormal {
 		t.Fatalf("expected target conflict skip, status=%q action=%+v", fileAction.Status, fileAction)
+	}
+	if len(plan.Skipped) != 1 || plan.Skipped[0]["skip_kind"] != fileAction.SkipKind {
+		t.Fatalf("同名文件的跳过记录应与动作分类一致：%+v", plan.Skipped)
 	}
 	if !strings.Contains(fileAction.Error, "目标已存在同名") {
 		t.Fatalf("unexpected skip error: %q", fileAction.Error)
@@ -1717,7 +1720,7 @@ func TestMovePlanAllowsOverwritingOnlyFiles(t *testing.T) {
 				t.Fatalf("新计划不应保存预览中的覆盖目标 ID：%+v", fileAction)
 			}
 			if tc.isDir {
-				if fileAction.Status != "skipped" || !strings.Contains(fileAction.Error, "同名目录") {
+				if fileAction.Status != "skipped" || fileAction.SkipKind != moplan.SkipAbnormal || !strings.Contains(fileAction.Error, "同名目录") {
 					t.Fatalf("预览应跳过同名目录：%+v", fileAction)
 				}
 				return

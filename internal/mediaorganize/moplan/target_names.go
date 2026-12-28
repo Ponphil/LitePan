@@ -8,6 +8,7 @@ import (
 
 type TargetNameConflict struct {
 	Action      *PlanAction
+	SkipKind    string
 	SkipReason  string
 	OverwriteID string
 }
@@ -42,21 +43,21 @@ func TargetNameConflicts(items []domain.FileItem, actions []*PlanAction, overwri
 			continue
 		}
 		if _, ok := claimed[action.TargetName]; ok {
-			conflicts = append(conflicts, TargetNameConflict{Action: action, SkipReason: fmt.Sprintf("另一项也将生成同名「%s」", action.TargetName)})
+			conflicts = append(conflicts, TargetNameConflict{Action: action, SkipKind: SkipAbnormal, SkipReason: fmt.Sprintf("另一项也将生成同名「%s」", action.TargetName)})
 			continue
 		}
 		target := nameIndex[action.TargetName]
 		if target != nil && target.IsDir {
-			conflicts = append(conflicts, TargetNameConflict{Action: action, SkipReason: "目标已存在同名目录"})
+			conflicts = append(conflicts, TargetNameConflict{Action: action, SkipKind: SkipAbnormal, SkipReason: "目标已存在同名目录"})
 			continue
 		}
 		if target != nil && target.ID != "" && target.ID != action.SourceID {
 			if IsSameDirRename(action) {
-				conflicts = append(conflicts, TargetNameConflict{Action: action, SkipReason: "目标已存在同名文件"})
+				conflicts = append(conflicts, TargetNameConflict{Action: action, SkipKind: SkipAbnormal, SkipReason: "目标已存在同名文件"})
 				continue
 			}
 			if !overwrite {
-				conflicts = append(conflicts, TargetNameConflict{Action: action, SkipReason: "目标已存在同名（未开启覆盖）"})
+				conflicts = append(conflicts, TargetNameConflict{Action: action, SkipKind: SkipNormal, SkipReason: "目标已存在同名（未开启覆盖）"})
 				continue
 			}
 			conflicts = append(conflicts, TargetNameConflict{Action: action, OverwriteID: target.ID})

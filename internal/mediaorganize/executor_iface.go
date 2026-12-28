@@ -1,6 +1,10 @@
 package mediaorganize
 
-import "context"
+import (
+	"context"
+
+	"litepan/internal/mediaorganize/moplan"
+)
 
 type ExecutorHooks struct {
 	Log       func(string)
@@ -26,6 +30,7 @@ func (StubExecutor) Apply(_ context.Context, plan *Plan, _ string, _ int64, _ ma
 		for i := range plan.Actions {
 			if plan.Actions[i].Status == "" {
 				plan.Actions[i].Status = "skipped"
+				plan.Actions[i].SkipKind = moplan.SkipAbnormal
 				plan.Actions[i].Reason = "执行器尚未就绪"
 			}
 		}

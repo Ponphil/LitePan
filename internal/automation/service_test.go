@@ -913,11 +913,14 @@ func TestRunOrganizeDoesNotReusePreviousSuccessWhenPersistenceFails(t *testing.T
 func TestManualOrganizeCompletionTriggersAutomation(t *testing.T) {
 	t.Parallel()
 
+	abnormal := []map[string]any{{"skip_kind": moplan.SkipAbnormal, "reason": "无法识别"}}
+	normal := []map[string]any{{"skip_kind": moplan.SkipNormal, "reason": "文件已就位"}}
+	legacy := []map[string]any{{"reason": "已整理"}}
 	for _, tc := range []struct {
 		name, taskID, kind        string
 		maxRisk                   int
 		preview, apply, automated bool
-		abnormal, normalSkip      bool
+		skipped                   []map[string]any
 		assertEvent, assertQueued bool
 		runRule                   bool
 		applyErr                  error
@@ -929,9 +932,10 @@ func TestManualOrganizeCompletionTriggersAutomation(t *testing.T) {
 		{name: "无实际改动"},
 		{name: "执行器失败", kind: moplan.ActionKindRelocate, applyErr: errors.New("模拟执行失败")},
 		{name: "任务停止", kind: moplan.ActionKindRelocate, applyErr: mediaorganize.ErrTaskAborted},
-		{name: "异常比例超标", kind: moplan.ActionKindRelocate, abnormal: true, assertEvent: true},
-		{name: "异常比例在上限以内", kind: moplan.ActionKindRelocate, abnormal: true, maxRisk: 50, assertEvent: true, assertQueued: true},
-		{name: "正常跳过不计入异常", kind: moplan.ActionKindRelocate, normalSkip: true, assertEvent: true, assertQueued: true},
+		{name: "异常比例超标", kind: moplan.ActionKindRelocate, skipped: abnormal, assertEvent: true},
+		{name: "异常比例在上限以内", kind: moplan.ActionKindRelocate, skipped: abnormal, maxRisk: 50, assertEvent: true, assertQueued: true},
+		{name: "正常跳过不计入异常", kind: moplan.ActionKindRelocate, skipped: normal, assertEvent: true, assertQueued: true},
+		{name: "旧预览的正常跳过不计入异常", kind: moplan.ActionKindRelocate, skipped: legacy, preview: true, apply: true, assertEvent: true, assertQueued: true},
 		{name: "另一项整理任务", taskID: "other", kind: moplan.ActionKindRelocate, assertEvent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -940,15 +944,9 @@ func TestManualOrganizeCompletionTriggersAutomation(t *testing.T) {
 				taskID = "organize"
 			}
 			task := &domain.MediaOrganizeTask{ID: taskID, AccountID: 1, Config: mustJSON(map[string]any{"action_type": "rename", "rename_marker": "off"})}
-			fixture := organizeTriggerFixture{err: tc.applyErr}
+			fixture := organizeTriggerFixture{err: tc.applyErr, skipped: tc.skipped}
 			if tc.kind != "" {
 				fixture.actions = []mediaorganize.PlanAction{{Kind: tc.kind, SourceName: "旧名.mkv", TargetName: "新名.mkv"}}
-			}
-			if tc.abnormal {
-				fixture.skipped = []map[string]any{{"reason": "无法识别"}}
-			}
-			if tc.normalSkip {
-				fixture.skipped = []map[string]any{{"reason": "已整理"}}
 			}
 
 			bus := eventbus.New(nil)

@@ -341,7 +341,7 @@ func TestBindingReplacePlanGroupMergesRenameTVSeasonsIntoExistingWorkDir(t *test
 			cleanup = action
 		}
 	}
-	if losingRename == nil || losingRename.Status != "skipped" {
+	if losingRename == nil || losingRename.Status != "skipped" || losingRename.SkipKind != moplan.SkipNormal {
 		t.Fatalf("第二个同作品目录改名应转为归并: %+v", losingRename)
 	}
 	if season2 == nil || season2.TargetParentID != "show2022" || !slices.Contains(season2.DependsOn, "a1") {

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"litepan/internal/domain"
+	"litepan/internal/mediaorganize/moplan"
 	"litepan/internal/mediaorganize/rules"
 )
 
@@ -52,7 +53,7 @@ func (p *Planner) planBatch(entries []batchEntry, label string) error {
 		return err
 	}
 	for _, ps := range pendingSkips {
-		p.skip(ps.item, ps.reason)
+		p.skip(ps.item, moplan.SkipAbnormal, ps.reason)
 	}
 	p.log(fmt.Sprintf("[计划] 分组为 %d 个作品", len(groups)))
 	for key, items := range groups {

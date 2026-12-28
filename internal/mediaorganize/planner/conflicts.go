@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"litepan/internal/domain"
 	"litepan/internal/mediaorganize/moplan"
 )
 
@@ -35,8 +36,7 @@ func (p *Planner) detectSameWorkDirConflicts() {
 		winningDirID := winning.SourceID
 		for _, losing := range conflicts[1:] {
 			losingDirID := losing.SourceID
-			losing.Status = "skipped"
-			losing.Error = fmt.Sprintf("作品已在「%s」整理，文件已自动并入", winning.SourceName)
+			losing.MarkSkipped(moplan.SkipNormal, fmt.Sprintf("作品已在「%s」整理，文件已自动并入", winning.SourceName))
 			for i := range p.actions {
 				fa := &p.actions[i]
 				if fa == losing || fa == winning {
@@ -57,11 +57,8 @@ func (p *Planner) detectSameWorkDirConflicts() {
 				}
 				fa.Reason += fmt.Sprintf("（从「%s」合并到「%s」）", losing.SourceName, winning.TargetName)
 			}
-			p.skippedItems = append(p.skippedItems, map[string]any{
-				"file_id":   losingDirID,
-				"file_name": losing.SourceName,
-				"reason":    fmt.Sprintf("已合并到「%s」（同一部作品，文件已自动并入，空目录将清理）", winning.TargetName),
-			})
+			p.skip(domain.FileItem{ID: losingDirID, Name: losing.SourceName}, losing.SkipKind,
+				fmt.Sprintf("已合并到「%s」（同一部作品，文件已自动并入，空目录将清理）", winning.TargetName))
 			p.log(fmt.Sprintf("[计划] 同作品合并：「%s」内文件自动并入「%s」（目标「%s」）",
 				losing.SourceName, winning.SourceName, winning.TargetName))
 		}
@@ -99,8 +96,7 @@ func (p *Planner) detectSameWorkDirConflicts() {
 		winningSourceID := strMeta(aMetadata(winning, "source_dir_id"), winning.SourceID)
 		for _, losing := range conflicts[1:] {
 			losingSourceID := strMeta(aMetadata(losing, "source_dir_id"), losing.SourceID)
-			losing.Status = "skipped"
-			losing.Error = fmt.Sprintf("已并入「%s」", winning.TargetName)
+			losing.MarkSkipped(moplan.SkipNormal, fmt.Sprintf("已并入「%s」", winning.TargetName))
 			if losingSourceID == "" || losingSourceID == winningSourceID {
 				continue
 			}
@@ -118,11 +114,8 @@ func (p *Planner) detectSameWorkDirConflicts() {
 				}
 				fa.Reason += fmt.Sprintf("（合并到「%s」）", winning.TargetName)
 			}
-			p.skippedItems = append(p.skippedItems, map[string]any{
-				"file_id":   losingSourceID,
-				"file_name": p.scannedDirNames[losingSourceID],
-				"reason":    fmt.Sprintf("已合并到「%s」；源目录内文件将自动搬入该目录", winning.TargetName),
-			})
+			p.skip(domain.FileItem{ID: losingSourceID, Name: p.scannedDirNames[losingSourceID]}, losing.SkipKind,
+				fmt.Sprintf("已合并到「%s」；源目录内文件将自动搬入该目录", winning.TargetName))
 		}
 	}
 }
@@ -221,12 +214,12 @@ func (p *Planner) detectTargetNameConflicts() {
 		}
 		for _, conflict := range moplan.TargetNameConflicts(items, actions, p.overwriteExisting) {
 			action := conflict.Action
-			if conflict.SkipReason == "" {
+			if conflict.SkipKind == "" {
 				continue
 			}
-			action.Status = "skipped"
-			action.Error = conflict.SkipReason
-			p.addTargetConflictSkip(action, action.Error)
+			action.MarkSkipped(conflict.SkipKind, conflict.SkipReason)
+			p.skip(domain.FileItem{ID: action.SourceID, Name: action.SourceName}, action.SkipKind, action.Error)
+			p.log(fmt.Sprintf("[计划] 跳过 %s: %s", action.SourceName, action.Error))
 		}
 	}
 }
@@ -263,15 +256,6 @@ func (p *Planner) resolveExistingTargetParent(parentRef string) string {
 		break
 	}
 	return ""
-}
-
-func (p *Planner) addTargetConflictSkip(action *moplan.PlanAction, reason string) {
-	p.skippedItems = append(p.skippedItems, map[string]any{
-		"file_id":   action.SourceID,
-		"file_name": action.SourceName,
-		"reason":    reason,
-	})
-	p.log(fmt.Sprintf("[计划] 跳过 %s: %s", action.SourceName, reason))
 }
 
 func ensurePlanMeta(meta map[string]any) map[string]any {

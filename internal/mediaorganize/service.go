@@ -1054,7 +1054,7 @@ func summarizePlan(plan *Plan, aborted bool) map[string]any {
 			}
 		case "skipped":
 			skipped++
-			if isNormalSkip(action.Error, action.Reason) {
+			if action.SkipKind == moplan.SkipNormal {
 				normalSkipped++
 			}
 		case "failed":
@@ -1074,7 +1074,7 @@ func summarizePlan(plan *Plan, aborted bool) map[string]any {
 		}
 		total++
 		skipped++
-		if isNormalSkip("", stringFromAny(item["reason"])) {
+		if item["skip_kind"] == moplan.SkipNormal {
 			normalSkipped++
 		}
 	}
@@ -1112,23 +1112,6 @@ func formatSummaryZh(summary map[string]any) string {
 		line += "（已中止）"
 	}
 	return line
-}
-
-func isNormalSkip(errText, reason string) bool {
-	text := errText
-	if text == "" {
-		text = reason
-	}
-	text = strings.TrimSpace(text)
-	// 限定原因格式，避免冲突文件名含“已整理”等字样时被误判。
-	return text == "已整理" || text == "已是目标名" ||
-		text == "目标已存在同名（未开启覆盖）" || text == "执行期间目标已存在同名" ||
-		strings.HasPrefix(text, "已并入「") ||
-		(strings.HasPrefix(text, "已合并到「") &&
-			(strings.HasSuffix(text, "（同一部作品，文件已自动并入，空目录将清理）") ||
-				strings.HasSuffix(text, "；源目录内文件将自动搬入该目录"))) ||
-		(strings.HasPrefix(text, "作品已在「") && strings.HasSuffix(text, "整理，文件已自动并入")) ||
-		strings.HasPrefix(text, "目录非空（")
 }
 
 func buildProxyURL(settingsDict map[string]any) string {

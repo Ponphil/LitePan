@@ -308,8 +308,7 @@ func bindingMergeDuplicateRenameWorkDirs(plan *Plan) {
 		if losingDirID == "" || winningDirID == "" || losingDirID == winningDirID {
 			continue
 		}
-		action.Status = "skipped"
-		action.Error = fmt.Sprintf("作品已在「%s」整理，文件已自动并入", winner.SourceName)
+		action.MarkSkipped(moplan.SkipNormal, fmt.Sprintf("作品已在「%s」整理，文件已自动并入", winner.SourceName))
 		cleanup := cleanupSpec{
 			sourceID:       losingDirID,
 			sourceName:     action.SourceName,

@@ -6,6 +6,7 @@ import (
 	"path"
 	"strings"
 
+	"litepan/internal/mediaorganize/moplan"
 	"litepan/internal/mediaorganize/recognition"
 )
 
@@ -294,7 +295,7 @@ func (p *Planner) finishDeferred(group *deferredGroup) error {
 	}
 	p.recordNeedsMatch(group.key, group.items, group.matchReason, nil)
 	for _, entry := range group.items {
-		p.skip(entry.item, group.skipReason)
+		p.skip(entry.item, moplan.SkipAbnormal, group.skipReason)
 	}
 	return nil
 }
@@ -302,7 +303,7 @@ func (p *Planner) finishDeferred(group *deferredGroup) error {
 func (p *Planner) finishDeferredAsSkippedWithReason(group *deferredGroup, reason string) {
 	p.recordNeedsMatch(group.key, group.items, reason, nil)
 	for _, entry := range group.items {
-		p.skip(entry.item, reason)
+		p.skip(entry.item, moplan.SkipAbnormal, reason)
 	}
 }
 
