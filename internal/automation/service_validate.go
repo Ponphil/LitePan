@@ -125,6 +125,14 @@ func (s *Service) validateRule(ctx context.Context, actions []RuleAction, trigge
 					issues = append(issues, actionIssue(index, action.Type, "飞牛影视元数据刷新方式无效"))
 				}
 			}
+		case domain.AutomationActionNotify:
+			params := parseNotifyActionParams(action.Params)
+			if len([]rune(params.title)) > 120 {
+				issues = append(issues, actionIssue(index, action.Type, "通知标题不能超过 120 个字符"))
+			}
+			if len([]rune(params.message)) > 500 {
+				issues = append(issues, actionIssue(index, action.Type, "通知备注不能超过 500 个字符"))
+			}
 		}
 	}
 	issues = s.appendOrganizeStrmIssues(issues, organizeActions, strmActions)
@@ -319,14 +327,14 @@ func (s *Service) normalizeInput(ctx context.Context, in RuleInput) (RuleInput, 
 		}
 		in.Actions[i].Type = strings.TrimSpace(in.Actions[i].Type)
 		switch in.Actions[i].Type {
-		case domain.AutomationActionOrganize, domain.AutomationActionStrm, domain.AutomationActionStrmScrape, domain.AutomationActionCacheClear, domain.AutomationActionDelay, domain.AutomationActionEmbyRefresh, domain.AutomationActionEmbyCompleteMediaInfo, domain.AutomationActionFnosScan, domain.AutomationActionFnosRefreshMetadata, domain.AutomationActionFnosCompleteMediaInfo:
+		case domain.AutomationActionOrganize, domain.AutomationActionStrm, domain.AutomationActionStrmScrape, domain.AutomationActionCacheClear, domain.AutomationActionDelay, domain.AutomationActionEmbyRefresh, domain.AutomationActionEmbyCompleteMediaInfo, domain.AutomationActionFnosScan, domain.AutomationActionFnosRefreshMetadata, domain.AutomationActionFnosCompleteMediaInfo, domain.AutomationActionNotify:
 		default:
 			return in, domain.Errorf(domain.CodeValidation, "存在不支持的动作")
 		}
 		if in.Actions[i].Params == nil {
 			in.Actions[i].Params = map[string]any{}
 		}
-		in.Actions[i].Condition = normalizedCondition(in.Actions[i].Condition, i)
+		in.Actions[i].Condition = normalizedCondition(in.Actions[i], i)
 	}
 	validation := s.validateRule(ctx, in.Actions, triggerTask, in.TriggerType)
 	if !validation.OK {

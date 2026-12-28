@@ -150,6 +150,26 @@ export function createActionDefinitions({
       nodeTitle: action => `延迟 ${Number(action.params.seconds || 60)} 秒`,
       previewTitle: action => `延迟${formatDelay(action.params.seconds)}`
     },
+    notify: {
+      group: 'flow',
+      label: '发送通知',
+      optionLabel: '发送通知',
+      icon: 'bell',
+      desc: '汇总前面步骤的执行结果并发送通知',
+      normalize: params => ({
+        title: typeof params.title === 'string' ? params.title.trim() : '',
+        message: typeof params.message === 'string' ? params.message.trim() : ''
+      }),
+      canApply: () => true,
+      nodeTitle: action => {
+        const title = String(action.params.title || '').trim()
+        return title ? `通知「${title}」` : '发送通知'
+      },
+      previewTitle: action => {
+        const title = String(action.params.title || '').trim()
+        return title ? `发送通知[${title}]` : '发送通知'
+      }
+    },
     emby_refresh: {
       group: 'media',
       label: 'Emby/JF 扫库',
@@ -238,7 +258,7 @@ export const formatDelay = (seconds: unknown) => {
 
 export const conditionLabel = (condition: string | undefined, index: number) => {
   if (index === 0) return '触发后立即'
-  if (condition === 'prev_failed') return '上一步失败时'
-  if (condition === 'always') return '无论上一步结果'
-  return '上一步成功后'
+  if (condition === 'prev_failed') return '前序失败时'
+  if (condition === 'always') return '无论前序结果'
+  return '前序成功后'
 }

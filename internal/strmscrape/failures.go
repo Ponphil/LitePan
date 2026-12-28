@@ -8,8 +8,6 @@ import (
 	"litepan/internal/domain"
 )
 
-const scrapeFailureDetailSep = "\n---detail---\n"
-
 type ScrapeFailureStage string
 
 const (
@@ -61,7 +59,7 @@ func encodeScrapeFailureMessage(summary string, failures []ScrapeFailure) string
 	if err != nil {
 		return summary
 	}
-	return summary + scrapeFailureDetailSep + string(raw)
+	return summary + domain.NotificationDetailSeparator + string(raw)
 }
 
 func scrapeFailureSummary(taskName string, failures []ScrapeFailure) string {

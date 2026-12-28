@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-)
 
-const scanFailureDetailSep = "\n---detail---\n"
+	"litepan/internal/domain"
+)
 
 type ScanFailureKind string
 
@@ -82,7 +82,7 @@ func EncodeScanFailureMessage(summary string, failures []ScanFailure) string {
 	if err != nil {
 		return summary
 	}
-	return summary + scanFailureDetailSep + string(raw)
+	return summary + domain.NotificationDetailSeparator + string(raw)
 }
 
 func scanFailureSummary(taskName string, failures []ScanFailure) string {

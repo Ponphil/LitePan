@@ -943,13 +943,14 @@ export function useAutomationBuilder({
     action.params.library_name = fnosLibraries.value.find(item => String(item.id) === action.params.library_id)?.name || String(action.params.library_name || '')
   }
 
+  const defaultActionCondition = (type: AutomationActionType) => type === 'notify' ? 'always' : 'prev_success'
+
   const normalizeActions = (actions: AutomationAction[]): AutomationActionDraft[] => actions.map((action, index) => ({
     id: action.id || `${Date.now()}-${index}`,
     type: action.type,
     name: action.name || '',
-    // 首步的 always 只在展示和提交时生效，移到后面时默认依赖上一步成功。
-    condition: index > 0 && (action.condition === 'always' || action.condition === 'prev_failed')
-      ? action.condition : 'prev_success',
+    // 首步提交时固定为 always，移到后面时恢复该动作的默认条件。
+    condition: index > 0 && action.condition ? action.condition : defaultActionCondition(action.type),
     params: normalizeParams(action.type, action.params || {})
   }))
 
@@ -959,7 +960,7 @@ export function useAutomationBuilder({
     id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
     type,
     name: '',
-    condition: 'prev_success',
+    condition: defaultActionCondition(type),
     params: normalizeParams(type)
   })
 
@@ -1112,6 +1113,7 @@ export function useAutomationBuilder({
       return `${task} · ${params.write_mode === 'overwrite' ? '覆盖已有' : '仅补缺'}`
     }
     if (action.type === 'delay') return `等待 ${formatDelay(params.seconds)}`
+    if (action.type === 'notify') return String(params.title || '').trim() || '汇总步骤结果'
     if (action.type === 'emby_refresh' || action.type === 'emby_complete_media_info') return embyRefreshTargetLabel(action)
     if (action.type === 'fnos_scan' || action.type === 'fnos_refresh_metadata' || action.type === 'fnos_complete_media_info') {
       return params.library_name || '未选择'

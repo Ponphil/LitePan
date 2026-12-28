@@ -126,6 +126,11 @@ const resetInfo = () => { activeInfo.value = null }
   color: var(--warn);
 }
 
+.pick-ico.notify {
+  background: color-mix(in srgb, var(--blue) 16%, var(--panel));
+  color: var(--blue);
+}
+
 .pick-ico.emby_refresh,
 .pick-ico.emby_complete_media_info {
   background: color-mix(in srgb, #8b5cf6 18%, var(--panel));

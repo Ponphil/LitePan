@@ -1,0 +1,39 @@
+{
+  "id": "notify-push",
+  "name": "多渠道消息推送",
+  "author": "ponphil",
+  "version": "1.0",
+  "description": "将账号告警、任务异常与自动联动结果推送至 TG、Bark、企微、飞书或 Webhook。",
+  "ui": "ui/index.html",
+  "ui_size": "lg",
+  "ui_hide_title": true,
+  "api_version": 1,
+  "min_host_version": "v1.1.1",
+  "permissions": [
+    "notifications.sink"
+  ],
+  "notification_sink": {
+    "deliver_tool": "deliver"
+  },
+  "executables": {
+    "darwin-arm64": "bin/darwin-arm64/notify-push",
+    "linux-amd64": "bin/linux-amd64/notify-push",
+    "linux-arm64": "bin/linux-arm64/notify-push",
+    "windows-amd64": "bin/windows-amd64/notify-push.exe"
+  },
+  "tools": [
+    {
+      "id": "manage",
+      "name": "配置推送",
+      "description": "管理推送渠道、消息范围和发送记录",
+      "timeout_seconds": 30
+    },
+    {
+      "id": "deliver",
+      "name": "投递通知",
+      "description": "供 LitePan 宿主在产生通知时内部调用",
+      "timeout_seconds": 20,
+      "hidden": true
+    }
+  ]
+}

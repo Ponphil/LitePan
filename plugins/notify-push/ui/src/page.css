@@ -1,0 +1,13 @@
+html,
+body,
+#app {
+  height: auto;
+  min-height: 0;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--text);
+}

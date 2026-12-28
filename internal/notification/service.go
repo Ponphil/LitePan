@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,15 +12,28 @@ import (
 	"litepan/internal/eventbus"
 )
 
+// Sink 将通知事件异步投递给外部通知插件。
+type Sink interface {
+	DeliverNotification(ctx context.Context, event domain.NotificationDelivery)
+}
+
+const (
+	sinkQueueSize = 64
+	sinkTimeout   = 20 * time.Second
+)
+
 type Options struct {
 	Repo     domain.NotificationRepository
 	Accounts domain.AccountRepository
+	Sink     Sink
 	Log      *slog.Logger
 }
 
 type Service struct {
 	repo     domain.NotificationRepository
 	accounts domain.AccountRepository
+	sink     Sink
+	sinkCh   chan domain.NotificationDelivery
 	log      *slog.Logger
 
 	// subs 是未读数订阅者（前端 SSE 长连接）。每个通道带 1 个缓冲，
@@ -34,7 +48,40 @@ func NewService(opts Options) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{repo: opts.Repo, accounts: opts.Accounts, log: log, subs: map[int64]chan int{}}
+	s := &Service{
+		repo:     opts.Repo,
+		accounts: opts.Accounts,
+		sink:     opts.Sink,
+		log:      log,
+		subs:     map[int64]chan int{},
+	}
+	if opts.Sink != nil {
+		s.sinkCh = make(chan domain.NotificationDelivery, sinkQueueSize)
+		go s.sinkLoop()
+	}
+	return s
+}
+
+func (s *Service) sinkLoop() {
+	for event := range s.sinkCh {
+		ctx, cancel := context.WithTimeout(context.Background(), sinkTimeout)
+		s.sink.DeliverNotification(ctx, event)
+		cancel()
+	}
+}
+
+func (s *Service) enqueueSink(event domain.NotificationDelivery) {
+	if s == nil || s.sinkCh == nil {
+		return
+	}
+	if event.CreatedAt.IsZero() {
+		event.CreatedAt = time.Now()
+	}
+	select {
+	case s.sinkCh <- event:
+	default:
+		s.log.Warn("外部通知投递队列已满，已丢弃", "event", event.Event, "title", event.Title)
+	}
 }
 
 // Subscribe 订阅未读数变化，返回只读通道和退订函数；退订可重复调用。
@@ -102,6 +149,8 @@ func (s *Service) Register(bus *eventbus.Bus) {
 	eventbus.Subscribe(bus, s.onAuthFailed)
 	eventbus.Subscribe(bus, s.onAuthRecovered)
 	eventbus.Subscribe(bus, s.onCreated)
+	eventbus.Subscribe(bus, s.onOfflineCompleted)
+	eventbus.Subscribe(bus, s.onOrganizeCompleted)
 }
 
 func (s *Service) List(ctx context.Context, limit, offset int) ([]*domain.Notification, error) {
@@ -180,7 +229,44 @@ func (s *Service) Notify(ctx context.Context, level, category, title, message st
 	if s == nil {
 		return
 	}
-	s.persist(ctx, level, category, title, message, accountID, refID)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+
+	// 普通成功消息只外推，认证恢复仍在铃铛中与失效告警配对。
+	if level != "success" || category == "auth" {
+		if s.repo == nil {
+			return
+		}
+		_, err := s.repo.Create(ctx, &domain.Notification{
+			Level:     level,
+			Category:  category,
+			Title:     title,
+			Message:   message,
+			AccountID: accountID,
+			RefID:     refID,
+		})
+		if err != nil {
+			s.log.Warn("写入通知失败", "title", title, "err", err)
+			return
+		}
+		s.publishUnread()
+	}
+	if s.sinkCh == nil {
+		return
+	}
+	if category == domain.NotificationCategoryStrmScanWarn || category == domain.NotificationCategoryStrmScrapeWarn {
+		message, _, _ = strings.Cut(message, domain.NotificationDetailSeparator)
+	}
+	s.enqueueSink(domain.NotificationDelivery{
+		Event:       "notification",
+		Level:       level,
+		Category:    category,
+		Title:       title,
+		Message:     message,
+		AccountID:   accountID,
+		AccountName: s.accountName(ctx, accountID),
+		RefID:       refID,
+	})
 }
 
 func (s *Service) onAuthFailed(ctx context.Context, e eventbus.AccountAuthFailed) {
@@ -191,7 +277,7 @@ func (s *Service) onAuthFailed(ctx context.Context, e eventbus.AccountAuthFailed
 	if name := s.accountName(ctx, e.AccountID); name != "" {
 		msg = name + "：" + e.Reason
 	}
-	s.persist(ctx, "error", "auth", "存储账号认证已失效", msg, e.AccountID, 0)
+	s.Notify(ctx, "error", "auth", "存储账号认证已失效", msg, e.AccountID, 0)
 }
 
 func (s *Service) onAuthRecovered(ctx context.Context, e eventbus.AccountAuthRecovered) {
@@ -199,7 +285,7 @@ func (s *Service) onAuthRecovered(ctx context.Context, e eventbus.AccountAuthRec
 	if name == "" {
 		name = fmt.Sprintf("账号 #%d", e.AccountID)
 	}
-	s.persist(ctx, "success", "auth", "存储账号认证已恢复", name+" 认证已恢复正常", e.AccountID, 0)
+	s.Notify(ctx, "success", "auth", "存储账号认证已恢复", name+" 认证已恢复正常", e.AccountID, 0)
 }
 
 func (s *Service) onCreated(ctx context.Context, e eventbus.NotificationCreated) {
@@ -211,29 +297,76 @@ func (s *Service) onCreated(ctx context.Context, e eventbus.NotificationCreated)
 	if level == "" {
 		level = "info"
 	}
-	s.persist(ctx, level, category, e.Title, e.Message, e.AccountID, e.RefID)
+	s.Notify(ctx, level, category, e.Title, e.Message, e.AccountID, e.RefID)
 }
 
-func (s *Service) persist(ctx context.Context, level, category, title, message string, accountID, refID int64) {
-	if s.repo == nil {
+func (s *Service) onOfflineCompleted(ctx context.Context, e eventbus.OfflineDownloadCompleted) {
+	if s.sinkCh == nil {
 		return
 	}
-	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	_, err := s.repo.Create(persistCtx, &domain.Notification{
-		Level:     level,
-		Category:  category,
-		Title:     title,
-		Message:   message,
-		AccountID: accountID,
-		RefID:     refID,
+	accName := s.accountName(lookupCtx, e.AccountID)
+	msg := e.FileName
+	if e.TargetDisplayPath != "" {
+		msg = fmt.Sprintf("%s → %s", e.FileName, e.TargetDisplayPath)
+	}
+	if accName != "" {
+		msg = accName + "：" + msg
+	}
+	s.enqueueSink(domain.NotificationDelivery{
+		Event:       "offline_completed",
+		Level:       "success",
+		Category:    "offline",
+		Title:       "离线下载已完成",
+		Message:     msg,
+		AccountID:   e.AccountID,
+		AccountName: accName,
+		CreatedAt:   time.Now(),
 	})
-	if err != nil {
-		s.log.Warn("写入通知失败", "title", title, "err", err)
+}
+
+func (s *Service) onOrganizeCompleted(_ context.Context, e eventbus.MediaOrganizeCompleted) {
+	if s.sinkCh == nil {
 		return
 	}
-	// 新通知落库成功即推送一次未读数，前端铃铛无需再靠轮询发现。
-	s.publishUnread()
+	msg := formatOrganizeSummary(e.Summary)
+	s.enqueueSink(domain.NotificationDelivery{
+		Event:     "organize_completed",
+		Level:     "success",
+		Category:  "organize",
+		Title:     "媒体整理已完成",
+		Message:   msg,
+		CreatedAt: time.Now(),
+	})
+}
+
+func formatOrganizeSummary(summary map[string]any) string {
+	if len(summary) == 0 {
+		return "媒体整理任务已执行完成"
+	}
+	intVal := func(keys ...string) int {
+		for _, k := range keys {
+			switch v := summary[k].(type) {
+			case int:
+				return v
+			case int64:
+				return int(v)
+			case float64:
+				return int(v)
+			}
+		}
+		return 0
+	}
+	renamed := intVal("renamed")
+	moved := intVal("moved")
+	done := renamed + moved
+	skipped := intVal("skipped")
+	failed := intVal("failed")
+	if done == 0 && skipped == 0 && failed == 0 {
+		return "媒体整理任务已执行完成"
+	}
+	return fmt.Sprintf("完成 %d 项（重命名 %d，移动 %d），跳过 %d 项，失败 %d 项", done, renamed, moved, skipped, failed)
 }
 
 func (s *Service) accountName(ctx context.Context, accountID int64) string {

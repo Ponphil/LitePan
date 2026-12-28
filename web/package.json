@@ -1,6 +1,6 @@
 {
   "name": "litepan-web",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,6 +11,7 @@
     "build:local-upload-ui": "vite build --config vite.local-upload-ui.config.ts",
     "build:cover-extract-ui": "vite build --config vite.cover-extract-ui.config.ts",
     "build:subtitle-ui": "vite build --config vite.subtitle-ui.config.ts",
+    "build:notify-push-ui": "vite build --config vite.notify-push-ui.config.ts",
     "preview": "vite preview",
     "type-check": "vue-tsc -b",
     "test": "npm run test:upload && npm run test:upload-tree && npm run test:admin-menu && npm run test:announcement && npm run test:folder-selection && npm run test:organize-preview && npm run test:task-breadcrumb && npm run test:plugin-bridge",

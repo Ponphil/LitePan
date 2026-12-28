@@ -96,13 +96,17 @@ func (s *Service) runRule(queued queuedRun) {
 			Index:     i,
 			Type:      action.Type,
 			Name:      actionDisplayName(action),
-			Condition: normalizedCondition(action.Condition, i),
+			Condition: normalizedCondition(action, i),
 		}
 		if shouldRunAction(step.Condition, previousSuccess) {
 			s.setRunningStep(id, i, step.Name, step.Type)
-			step.actionResult = s.executeAction(ctx, action, actions[i+1:])
-			// 部分完成仍可按策略继续，条件跳过不改变上次执行结果。
-			previousSuccess = step.Success
+			if action.Type == domain.AutomationActionNotify {
+				step.actionResult = s.runNotify(ctx, rule, parseNotifyActionParams(action.Params), steps)
+			} else {
+				step.actionResult = s.executeAction(ctx, action, actions[i+1:])
+				// 后续条件只看最近一次实际执行的业务结果，通知和条件跳过都不改变它。
+				previousSuccess = step.Success
+			}
 			if step.Status == domain.AutomationRunPartial && status == domain.AutomationRunSuccess {
 				status = domain.AutomationRunPartial
 				message = fmt.Sprintf("第 %d 步「%s」部分完成", i+1, step.Name)
@@ -162,9 +166,69 @@ func (s *Service) executeAction(ctx context.Context, action RuleAction, followin
 		return s.runFnosLibraryAction(ctx, parseFnosLibraryActionParams(action.Params), true)
 	case domain.AutomationActionFnosCompleteMediaInfo:
 		return s.runFnosCompleteMediaInfo(ctx, parseFnosLibraryActionParams(action.Params))
+	case domain.AutomationActionNotify:
+		return s.runNotify(ctx, nil, parseNotifyActionParams(action.Params), nil)
 	default:
 		return actionFailure("动作类型不支持")
 	}
+}
+
+func (s *Service) runNotify(ctx context.Context, rule *domain.AutomationRule, params notifyActionParams, completed []runStep) actionResult {
+	if s.notifier == nil {
+		return actionFailure("通知服务未就绪")
+	}
+	level := "success"
+	statusLabel := "执行完成"
+	for _, step := range completed {
+		switch step.Status {
+		case domain.AutomationRunFailed:
+			level = "error"
+			statusLabel = "执行失败"
+		case domain.AutomationRunPartial:
+			if level != "error" {
+				level = "warning"
+				statusLabel = "部分完成"
+			}
+		}
+	}
+	ruleName := "自动联动"
+	var ruleID int64
+	if rule != nil {
+		if strings.TrimSpace(rule.Name) != "" {
+			ruleName = rule.Name
+		}
+		ruleID = rule.ID
+	}
+	title := params.title
+	if title == "" {
+		title = fmt.Sprintf("自动联动「%s」%s", ruleName, statusLabel)
+	}
+	var lines []string
+	if params.message != "" {
+		lines = append(lines, params.message)
+	}
+	for _, step := range completed {
+		icon := "✅"
+		switch step.Status {
+		case domain.AutomationRunFailed:
+			icon = "❌"
+		case domain.AutomationRunPartial:
+			icon = "⚠️"
+		case "skipped":
+			icon = "⏭️"
+		}
+		line := fmt.Sprintf("%s %s", icon, step.Name)
+		if msg := strings.TrimSpace(step.Message); msg != "" {
+			line += "：" + msg
+		}
+		lines = append(lines, line)
+	}
+	body := strings.Join(lines, "\n")
+	if body == "" {
+		body = fmt.Sprintf("规则「%s」已触发通知", ruleName)
+	}
+	s.notifier.Notify(ctx, level, domain.NotificationCategoryAutomation, title, body, 0, ruleID)
+	return actionSuccess("已生成通知", map[string]any{"title": title, "level": level})
 }
 
 func (s *Service) runCacheClear(ctx context.Context, following []RuleAction) actionResult {
@@ -850,9 +914,9 @@ func (s *Service) setRunningStep(ruleID int64, index int, name, actionType strin
 	s.mu.Unlock()
 }
 
-func normalizedCondition(v string, index int) string {
-	cond := strings.TrimSpace(v)
-	if index == 0 {
+func normalizedCondition(action RuleAction, index int) string {
+	cond := strings.TrimSpace(action.Condition)
+	if index == 0 || (action.Type == domain.AutomationActionNotify && cond == "") {
 		return domain.AutomationConditionAlways
 	}
 	switch cond {
@@ -899,6 +963,8 @@ func actionDisplayName(action RuleAction) string {
 		return "飞牛影视刷新元数据"
 	case domain.AutomationActionFnosCompleteMediaInfo:
 		return "飞牛影视补媒体信息"
+	case domain.AutomationActionNotify:
+		return "发送通知"
 	default:
 		return action.Type
 	}

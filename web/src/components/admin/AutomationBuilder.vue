@@ -90,6 +90,7 @@ const actionTone = (type: string) => {
   if (type === 'strm') return 'sky'
   if (type === 'strm_scrape') return 'teal'
   if (type === 'delay') return 'amber'
+  if (type === 'notify') return 'sky'
   if (type === 'emby_refresh' || type === 'emby_complete_media_info') return 'violet'
   if (type === 'cache_clear') return 'green'
   if (type.startsWith('fnos_')) return 'violet'

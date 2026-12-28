@@ -33,6 +33,7 @@ const (
 	AutomationActionFnosScan              = "fnos_scan"
 	AutomationActionFnosRefreshMetadata   = "fnos_refresh_metadata"
 	AutomationActionFnosCompleteMediaInfo = "fnos_complete_media_info"
+	AutomationActionNotify                = "notify"
 
 	AutomationConditionAlways      = "always"
 	AutomationConditionPrevSuccess = "prev_success"

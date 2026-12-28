@@ -17,6 +17,18 @@ func parseDelaySeconds(params map[string]any) int {
 	return clampInt(anyInt(params["seconds"]), 1, 24*3600)
 }
 
+type notifyActionParams struct {
+	title   string
+	message string
+}
+
+func parseNotifyActionParams(params map[string]any) notifyActionParams {
+	return notifyActionParams{
+		title:   strings.TrimSpace(anyString(params["title"])),
+		message: strings.TrimSpace(anyString(params["message"])),
+	}
+}
+
 type organizeActionParams struct {
 	taskID         string
 	maxRiskPercent int

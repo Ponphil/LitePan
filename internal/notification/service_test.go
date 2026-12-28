@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"litepan/internal/domain"
+	"litepan/internal/eventbus"
 )
 
 type fakeRepo struct {
@@ -253,8 +254,139 @@ func TestPersistSurvivesCanceledContext(t *testing.T) {
 	svc := NewService(Options{Repo: repo})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	svc.persist(ctx, "info", "auth", "标题", "正文", 0, 0)
+	svc.Notify(ctx, "info", "auth", "标题", "正文", 0, 0)
 	if got := len(repo.items); got != 1 {
 		t.Fatalf("取消后的请求上下文不应丢掉异步通知，得到 %d 条", got)
+	}
+}
+
+type fakeSink struct {
+	ch chan domain.NotificationDelivery
+}
+
+func (f *fakeSink) DeliverNotification(_ context.Context, event domain.NotificationDelivery) {
+	f.ch <- event
+}
+
+func TestPersistAndBusinessEventsDeliverToSink(t *testing.T) {
+	repo := newFakeRepo()
+	sink := &fakeSink{ch: make(chan domain.NotificationDelivery, 8)}
+	svc := NewService(Options{Repo: repo, Sink: sink})
+	bus := eventbus.New(nil)
+	defer func() { _ = bus.Close(context.Background()) }()
+	svc.Register(bus)
+
+	// 1. 站内告警落库并外推
+	svc.Notify(context.Background(), "error", "auth", "账号失效", "115 已过期", 3, 0)
+	select {
+	case got := <-sink.ch:
+		if got.Event != "notification" || got.Level != "error" || got.Title != "账号失效" {
+			t.Fatalf("告警投递内容不符: %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("超时未收到站内告警外推")
+	}
+
+	// 2. 离线下载完成只外推，不写站内通知
+	bus.Publish(context.Background(), eventbus.OfflineDownloadCompleted{
+		TaskID:            "t1",
+		AccountID:         3,
+		FileName:          "Dune.mkv",
+		TargetDisplayPath: "/Movies",
+	})
+	select {
+	case got := <-sink.ch:
+		if got.Event != "offline_completed" || got.Category != "offline" {
+			t.Fatalf("离线完成投递内容不符: %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("超时未收到离线完成外推")
+	}
+	if len(repo.items) != 1 {
+		t.Fatalf("离线完成事件不应写入站内通知，实际条数=%d", len(repo.items))
+	}
+
+	// 3. 媒体整理完成只外推，不写站内通知（使用 summarizePlan 真实字段）
+	bus.Publish(context.Background(), eventbus.MediaOrganizeCompleted{
+		TaskID:  "org1",
+		Summary: map[string]any{"renamed": 3, "moved": 2, "skipped": 1, "failed": 0},
+	})
+	select {
+	case got := <-sink.ch:
+		if got.Event != "organize_completed" || got.Message != "完成 5 项（重命名 3，移动 2），跳过 1 项，失败 0 项" {
+			t.Fatalf("整理完成投递内容不符: %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("超时未收到整理完成外推")
+	}
+	if len(repo.items) != 1 {
+		t.Fatalf("整理完成事件不应写入站内通知，实际条数=%d", len(repo.items))
+	}
+}
+
+func TestStrmFailureDetailsStayInBell(t *testing.T) {
+	repo := newFakeRepo()
+	sink := &fakeSink{ch: make(chan domain.NotificationDelivery, 1)}
+	svc := NewService(Options{Repo: repo, Sink: sink})
+	defer close(svc.sinkCh)
+	const summary = "任务有 1 项失败"
+	const details = summary + domain.NotificationDetailSeparator + `[{"path":"/个人目录/样片.mkv","reason":"写入失败"}]`
+	for _, tc := range []struct{ category, message, want string }{
+		{domain.NotificationCategoryStrmScanWarn, details, summary},
+		{domain.NotificationCategoryStrmScrapeWarn, details, summary},
+		{domain.NotificationCategoryStrmScanWarn, "清理已暂停", "清理已暂停"},
+		{domain.NotificationCategoryAutomation, details, details},
+	} {
+		svc.Notify(t.Context(), "warning", tc.category, "测试", tc.message, 0, 1)
+		if got := repo.items[repo.nextID].Message; got != tc.message {
+			t.Fatalf("%s 站内正文被改写: %q", tc.category, got)
+		}
+		select {
+		case got := <-sink.ch:
+			if got.Message != tc.want {
+				t.Fatalf("%s 外推正文为 %q，期望 %q", tc.category, got.Message, tc.want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s 未收到外推", tc.category)
+		}
+	}
+}
+
+func TestNotifyRouting(t *testing.T) {
+	for _, external := range []bool{false, true} {
+		repo := newFakeRepo()
+		opts := Options{Repo: repo}
+		deliveries := make(chan domain.NotificationDelivery, 4)
+		if external {
+			opts.Sink = &fakeSink{ch: deliveries}
+		}
+		svc := NewService(opts)
+		ctx := context.Background()
+		svc.Notify(ctx, "success", domain.NotificationCategoryAutomation, "联动完成", "已同步", 0, 1)
+		svc.Notify(ctx, "error", domain.NotificationCategoryAutomation, "联动失败", "整理失败", 0, 2)
+		svc.Notify(ctx, "warning", domain.NotificationCategoryAutomation, "部分完成", "部分跳过", 0, 3)
+		svc.onAuthRecovered(ctx, eventbus.AccountAuthRecovered{AccountID: 9})
+
+		titles := []string{"联动完成", "联动失败", "部分完成", "存储账号认证已恢复"}
+		if len(repo.items) != 3 {
+			t.Fatalf("外推=%v，失败、警告和认证恢复应写入铃铛，实际 %d 条", external, len(repo.items))
+		}
+		for i, title := range titles[1:] {
+			if got := repo.items[int64(i+1)].Title; got != title {
+				t.Fatalf("外推=%v，铃铛消息为 %q，期望 %q", external, got, title)
+			}
+		}
+		if external {
+			for i, level := range []string{"success", "error", "warning", "success"} {
+				select {
+				case got := <-deliveries:
+					if got.Title != titles[i] || got.Level != level {
+						t.Fatalf("外推内容不符: %+v", got)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatalf("未收到外推: %s", titles[i])
+				}
+			}
+		}
 	}
 }

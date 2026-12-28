@@ -27,6 +27,7 @@ type Service struct {
 	emby       *embyproxy.Service
 	fnos       *fnosproxy.Service
 	files      *filesvc.Service
+	notifier   Notifier
 	log        *slog.Logger
 
 	mu            sync.Mutex
@@ -53,7 +54,12 @@ type Options struct {
 	Emby       *embyproxy.Service
 	Fnos       *fnosproxy.Service
 	Files      *filesvc.Service
+	Notifier   Notifier
 	Log        *slog.Logger
+}
+
+type Notifier interface {
+	Notify(ctx context.Context, level, category, title, message string, accountID, refID int64)
 }
 
 type strmScrapeRunner interface {
@@ -146,6 +152,7 @@ func New(opts Options) *Service {
 		emby:         opts.Emby,
 		fnos:         opts.Fnos,
 		files:        opts.Files,
+		notifier:     opts.Notifier,
 		log:          log,
 		runningStep:  make(map[int64]map[string]any),
 		pendingCount: make(map[int64]int),
@@ -173,6 +180,13 @@ func (s *Service) SetApiKeys(apiKeys *apikey.Service) {
 		return
 	}
 	s.apiKeys = apiKeys
+}
+
+func (s *Service) SetNotifier(notifier Notifier) {
+	if s == nil {
+		return
+	}
+	s.notifier = notifier
 }
 
 func (s *Service) ListRules(ctx context.Context) ([]RuleView, error) {

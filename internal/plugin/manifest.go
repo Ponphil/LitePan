@@ -6,7 +6,10 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
+
+	"litepan/internal/buildinfo"
 )
 
 const APIVersion = 1
@@ -30,6 +33,7 @@ var permissionLabels = map[string]string{
 	"local-resources.delete": "通过宿主复核删除受管的本地文件",
 	"local-upload.read":      "读取从服务器上传的目录映射",
 	"local-upload.write":     "修改从服务器上传的目录映射",
+	"notifications.sink":     "接收宿主产生的通知事件",
 	"playback.read":          "读取播放解析信息并执行受限的只读 HEAD / Range 请求",
 }
 
@@ -60,22 +64,29 @@ type VirtualSourceSpec struct {
 	ResolveTool string `json:"resolve_tool"`
 }
 
+// NotificationSinkSpec 声明插件接收宿主通知事件的隐藏工具入口。
+type NotificationSinkSpec struct {
+	DeliverTool string `json:"deliver_tool"`
+}
+
 type Manifest struct {
-	ID            string             `json:"id"`
-	Name          string             `json:"name"`
-	Author        string             `json:"author,omitempty"`
-	Version       string             `json:"version"`
-	Description   string             `json:"description,omitempty"`
-	Style         string             `json:"style,omitempty"`
-	UI            string             `json:"ui,omitempty"`
-	UIBare        bool               `json:"ui_bare,omitempty"`
-	UISize        string             `json:"ui_size,omitempty"`
-	UIHideTitle   bool               `json:"ui_hide_title,omitempty"`
-	APIVersion    int                `json:"api_version"`
-	Permissions   []string           `json:"permissions,omitempty"`
-	Executables   map[string]string  `json:"executables"`
-	Tools         []Tool             `json:"tools"`
-	VirtualSource *VirtualSourceSpec `json:"virtual_source,omitempty"`
+	ID               string                `json:"id"`
+	Name             string                `json:"name"`
+	Author           string                `json:"author,omitempty"`
+	Version          string                `json:"version"`
+	Description      string                `json:"description,omitempty"`
+	Style            string                `json:"style,omitempty"`
+	UI               string                `json:"ui,omitempty"`
+	UIBare           bool                  `json:"ui_bare,omitempty"`
+	UISize           string                `json:"ui_size,omitempty"`
+	UIHideTitle      bool                  `json:"ui_hide_title,omitempty"`
+	APIVersion       int                   `json:"api_version"`
+	MinHostVersion   string                `json:"min_host_version,omitempty"`
+	Permissions      []string              `json:"permissions,omitempty"`
+	Executables      map[string]string     `json:"executables"`
+	Tools            []Tool                `json:"tools"`
+	VirtualSource    *VirtualSourceSpec    `json:"virtual_source,omitempty"`
+	NotificationSink *NotificationSinkSpec `json:"notification_sink,omitempty"`
 }
 
 func PlatformKey(goos, goarch string) string {
@@ -134,6 +145,9 @@ func ValidateManifest(manifest Manifest) error {
 	}
 	if manifest.APIVersion != APIVersion {
 		return fmt.Errorf("插件 API 版本不兼容（需要 %d）", APIVersion)
+	}
+	if err := validateMinHostVersion(manifest.MinHostVersion, buildinfo.Version); err != nil {
+		return err
 	}
 	seenScopes := make(map[string]bool)
 	for _, scope := range manifest.Permissions {
@@ -229,6 +243,91 @@ func ValidateManifest(manifest Manifest) error {
 				return fmt.Errorf("虚拟源引用了不存在的工具：%s", toolID)
 			}
 		}
+	}
+	if sink := manifest.NotificationSink; sink != nil {
+		if !seenScopes["notifications.sink"] {
+			return fmt.Errorf("声明 notification_sink 必须同时申请 notifications.sink 权限")
+		}
+		if strings.TrimSpace(sink.DeliverTool) == "" {
+			return fmt.Errorf("notification_sink 缺少 deliver_tool")
+		}
+		if !seenTools[sink.DeliverTool] {
+			return fmt.Errorf("notification_sink 引用了不存在的工具：%s", sink.DeliverTool)
+		}
+	}
+	return nil
+}
+
+type parsedSemver struct {
+	nums [3]int
+	pre  string
+}
+
+func parseSemver(raw string) (parsedSemver, bool) {
+	s := strings.TrimPrefix(strings.TrimSpace(raw), "v")
+	if s == "" {
+		return parsedSemver{}, false
+	}
+	if core, _, ok := strings.Cut(s, "+"); ok {
+		s = core
+	}
+	var pre string
+	if core, p, ok := strings.Cut(s, "-"); ok {
+		s, pre = core, p
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return parsedSemver{}, false
+	}
+	var nums [3]int
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return parsedSemver{}, false
+		}
+		nums[i] = n
+	}
+	return parsedSemver{nums: nums, pre: pre}, true
+}
+
+func compareSemver(a, b parsedSemver) int {
+	for i := 0; i < 3; i++ {
+		if a.nums[i] != b.nums[i] {
+			if a.nums[i] < b.nums[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	if a.pre == b.pre {
+		return 0
+	}
+	// 无预发布标签的正式版高于同号预发布版。
+	if a.pre == "" {
+		return 1
+	}
+	if b.pre == "" {
+		return -1
+	}
+	return strings.Compare(a.pre, b.pre)
+}
+
+func validateMinHostVersion(required, host string) error {
+	required = strings.TrimSpace(required)
+	if required == "" {
+		return nil
+	}
+	reqVer, ok := parseSemver(required)
+	if !ok {
+		return fmt.Errorf("min_host_version 格式不合法：%s", required)
+	}
+	hostVer, ok := parseSemver(host)
+	if !ok {
+		// 本地开发构建（如 dev）不做版本拦截。
+		return nil
+	}
+	if compareSemver(hostVer, reqVer) < 0 {
+		return fmt.Errorf("该插件需要 LitePan %s 及以上版本（当前版本 %s），请先升级主程序", required, host)
 	}
 	return nil
 }

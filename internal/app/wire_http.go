@@ -23,6 +23,7 @@ func wireHTTPServer(cfg config.Config, logs *logx.Manager, st *storeBundle, core
 	notifySvc := notification.NewService(notification.Options{
 		Repo:     st.store.Notifications,
 		Accounts: st.store.Accounts,
+		Sink:     core.plugins,
 		Log:      logs.For(logx.ModuleSystem),
 	})
 	notifySvc.Register(core.bus)
@@ -36,6 +37,7 @@ func wireHTTPServer(cfg config.Config, logs *logx.Manager, st *storeBundle, core
 	})
 	if svc.automation != nil {
 		svc.automation.SetApiKeys(apiKeySvc)
+		svc.automation.SetNotifier(notifySvc)
 	}
 	backupRestoreSvc, err := backuprestore.New(backuprestore.Options{
 		DataDir:   cfg.DataDir,

@@ -170,10 +170,22 @@ document.getElementById("add-channel")!.onclick = () => void run(async () => {
   status("频道已添加，可前往虚拟媒体源播放。", false, "channel-status");
 }, "channel-status");
 const height = () => Math.ceil(main.getBoundingClientRect().height);
-new ResizeObserver(() => notifyHostHeight(height())).observe(main);
-notifyHostReady(height());
-void run(async () => render(await manage<ListData>("list")));
-void requestHostContext().then(x => {
-  if (x.virtual_media.active_accounts) return;
-  const el = field("account"); el.hidden = false; el.textContent = "请在存储管理中添加或启用一个「虚拟媒体源」账号。";
-}).catch(() => {});
+let readySent = false;
+new ResizeObserver(() => {
+  if (readySent) notifyHostHeight(height());
+}).observe(main);
+void (async () => {
+  await Promise.all([
+    run(async () => render(await manage<ListData>("list"))),
+    requestHostContext().then(x => {
+      if (x.virtual_media.active_accounts) return;
+      const el = field("account"); el.hidden = false; el.textContent = "请在存储管理中添加或启用一个「虚拟媒体源」账号。";
+    }).catch(() => {}),
+  ]);
+  requestAnimationFrame(() => {
+    readySent = true;
+    const h = height();
+    notifyHostHeight(h);
+    notifyHostReady(h);
+  });
+})();

@@ -195,6 +195,17 @@ defineEmits<{
               <input v-model.number="configAction.params.seconds" type="number" class="ctrl" min="1" max="86400">
             </div>
           </template>
+          <template v-else-if="configAction.type === 'notify'">
+            <div class="cfg-row">
+              <label>通知标题</label>
+              <input v-model.trim="configAction.params.title" type="text" class="ctrl" maxlength="120" placeholder="默认留空">
+            </div>
+            <div class="cfg-row">
+              <label>通知内容</label>
+              <input v-model.trim="configAction.params.message" type="text" class="ctrl" maxlength="500" placeholder="默认留空">
+              <div class="field-tip">默认无论前面成败都会发出通知；成功仅走消息推送插件，失败或警告同时写入站内铃铛。</div>
+            </div>
+          </template>
           <template v-else-if="isEmbyAction">
             <div class="cfg-row">
               <label>Emby/Jellyfin 配置</label>
