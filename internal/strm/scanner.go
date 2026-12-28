@@ -317,17 +317,7 @@ func (f scanFinalizer) writeStrm(selected []mediaCandidate, owners scanOwnership
 			f.failures.Add(ScanFailureStrm, relSlash, err.Error())
 			continue
 		}
-		switch action {
-		case strmFileCreate:
-			result.GeneratedCount++
-			result.StrmGeneratedCount++
-		case strmFileUpdate:
-			result.UpdatedCount++
-			if plan.action == strmFileUpdate || plan.moveLegacy {
-				result.StrmUpdatedCount++
-			}
-		}
-
+		result.countStrmWrite(plan, action)
 	}
 	return result, seen
 }

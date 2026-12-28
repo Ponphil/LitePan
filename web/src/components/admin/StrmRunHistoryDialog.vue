@@ -31,6 +31,7 @@ const statOptions = Object.entries(actions).map(([value, label]) => ({
   label,
 }));
 const sourceLabels = { scheduled: "定时调度", manual: "手动执行", automation: "自动联动" };
+const modeLabels = { full: "全部目录", branch: "分支扫描", current_directory: "当前目录" };
 const statusLabels: Record<string, string> = {
   ok: "完成", partial: "部分失败", failed: "失败", protected: "保护跳过", stopped: "已停止",
   running: "执行中", interrupted: "执行中断",
@@ -77,7 +78,7 @@ const runMeta = computed(() => {
   if (!run) return "";
   const parts = [
     sourceLabels[run.source],
-    run.mode === "branch" ? "分支扫描" : "全部目录",
+    modeLabels[run.mode],
     scanModeLabels[run.scan_mode] ?? run.scan_mode,
   ];
   if (run.finished_at) parts.push(`扫描 ${run.scanned} 项`);

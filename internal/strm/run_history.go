@@ -38,7 +38,10 @@ func (s *Service) beginScanAudit(task *domain.StrmTask, request pendingScan) *sc
 		return nil
 	}
 	mode := domain.StrmRunModeFull
-	if useBranchScan(request.mode, task) {
+	switch {
+	case request.mode == domain.StrmRunModeCurrentDirectory:
+		mode = domain.StrmRunModeCurrentDirectory
+	case useBranchScan(request.mode, task):
 		mode = domain.StrmRunModeBranch
 	}
 	run := domain.StrmRun{

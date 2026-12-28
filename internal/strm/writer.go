@@ -166,6 +166,20 @@ func (p strmFilePlan) pending() bool {
 	return p.action == strmFileCreate || p.action == strmFileUpdate || p.legacyPath != ""
 }
 
+func (r *ScanResult) countStrmWrite(plan strmFilePlan, action strmFileAction) {
+	switch action {
+	case strmFileCreate:
+		r.GeneratedCount++
+		r.StrmGeneratedCount++
+	case strmFileUpdate:
+		r.UpdatedCount++
+		// 同内容重写和仅清理旧 ISO 文件名计入操作数，不触发联动。
+		if plan.action == strmFileUpdate || plan.moveLegacy {
+			r.StrmUpdatedCount++
+		}
+	}
+}
+
 func (w strmFileWriter) plan(item mediaCandidate) (strmFilePlan, error) {
 	plan := strmFilePlan{relPath: LocalRelPath(w.outputDir, item.relDirs, item.fileName, w.isoFilename)}
 	path := filepath.Join(w.root, plan.relPath)

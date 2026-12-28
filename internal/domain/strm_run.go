@@ -2,6 +2,9 @@ package domain
 
 import "context"
 
+// 仅用于同步账单，不是可提交的任务扫描模式。
+const StrmRunModeCurrentDirectory = "current_directory"
+
 type StrmRunSource string
 
 const (

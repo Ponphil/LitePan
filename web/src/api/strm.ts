@@ -127,7 +127,7 @@ export type StrmRunAction = "created" | "updated" | "removed" | "uploaded" | "fa
 export interface StrmRun {
   id: number;
   source: "scheduled" | "manual" | "automation";
-  mode: "full" | "branch";
+  mode: "full" | "branch" | "current_directory";
   scan_mode: string;
   status: string;
   started_at: string;

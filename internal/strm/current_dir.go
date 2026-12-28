@@ -75,8 +75,7 @@ func (s *Service) CheckCurrentDirectoryStatus(ctx context.Context, accountID int
 	return status, nil
 }
 
-func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64, _, currentPath string, currentDirs []string, items []CurrentDirectoryEntry) (CurrentDirectoryResult, error) {
-	var out CurrentDirectoryResult
+func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64, _, currentPath string, currentDirs []string, items []CurrentDirectoryEntry) (out CurrentDirectoryResult, err error) {
 	work, err := s.prepareCurrentDirectoryWork(ctx, accountID, currentPath, currentDirs, items)
 	if err != nil {
 		return out, err
@@ -88,27 +87,42 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 	if !ok {
 		return out, domain.Errorf(domain.CodeValidation, "该任务正在运行或刮削元数据，请稍后再试")
 	}
-	var afterRelease func()
+	var result ScanResult
 	defer func() {
 		releaseFiles()
-		if afterRelease != nil {
-			afterRelease()
+		// 关联动作可能立即刮削同一任务，必须先释放文件锁。
+		if err == nil {
+			s.publishStrmUpdated(work.task, result, domain.StrmRunManual)
 		}
 	}()
 	out.MatchedTaskID = work.task.ID
 	out.MediaCount = int64(len(work.selected))
 	out.SkippedConflict = work.skippedConflict
 
+	var failures *FailureCollector
+	var recordChange scanChangeRecorder
+	if audit := s.beginScanAudit(work.task, pendingScan{mode: domain.StrmRunModeCurrentDirectory, source: domain.StrmRunManual}); audit != nil {
+		recordChange = audit.record
+		failures = NewFailureCollector()
+		defer func() {
+			result.Failures = failures.Items()
+			audit.finish(scanPatchAfterRun(err, result), result.Failures)
+		}()
+	}
+
 	token, err := s.ensureToken(ctx)
 	if err != nil {
 		return out, err
 	}
 	writer := s.currentDirectoryWriter(work, token)
+	writer.recordChange = recordChange
 	ctx = driver.WithExtraAPIDelay(ctx, work.task.ApiInterval)
 
 	for _, item := range work.selected {
+		result.ScannedCount++
 		plan, writeErr := writer.plan(item)
 		if plan.action == strmFileTooLong {
+			addOversizedPathFailure(failures, ScanFailureStrm, plan.relPath, false)
 			out.SkippedPathTooLong++
 			continue
 		}
@@ -118,43 +132,32 @@ func (s *Service) GenerateCurrentDirectory(ctx context.Context, accountID int64,
 		}
 		if writeErr != nil {
 			relSlash := filepath.ToSlash(plan.relPath)
+			failures.Add(ScanFailureStrm, relSlash, writeErr.Error())
 			if s.log != nil {
 				s.log.Warn("STRM 当前目录写入失败", "path", relSlash, "err", writeErr)
 			}
-			return out, domain.Errorf(domain.CodeInternal, "STRM 写入失败：%s", relSlash)
+			err = domain.Errorf(domain.CodeInternal, "STRM 写入失败：%s", relSlash)
+			break
 		}
+		result.countStrmWrite(plan, action)
 		switch action {
-		case strmFileCreate:
-			out.Created++
-			out.StrmGeneratedCount++
-		case strmFileUpdate:
-			out.Updated++
-			if plan.action == strmFileUpdate || plan.moveLegacy {
-				out.StrmUpdatedCount++
-			}
 		case strmFileConflict:
+			failures.Add(ScanFailureStrm, filepath.ToSlash(plan.relPath), "已存在无法确认归属的 STRM，已保留")
 			out.SkippedConflict++
-		default:
+		case strmFileSkip:
 			out.SkippedExisting++
 		}
 	}
-
-	// 页面列出的文件可能不完整，快捷生成仅补齐本地元数据，清理和回传留给正式扫描。
-	syncer := metadataSyncer{playback: s.playback}
-	out.MetadataCreated, err = syncer.syncFiles(ctx, accountID, work.root, work.metadataItems)
+	out.Created, out.Updated = result.GeneratedCount, result.UpdatedCount
+	out.StrmGeneratedCount, out.StrmUpdatedCount = result.StrmGeneratedCount, result.StrmUpdatedCount
 	if err != nil {
 		return out, err
 	}
-	if out.Created > 0 || out.Updated > 0 {
-		// 发布事件前先让本次任务的文件锁释放，避免关联动作立即刮削触发任务时被拒绝。
-		afterRelease = func() {
-			s.publishStrmUpdated(work.task, ScanResult{
-				StrmGeneratedCount: out.StrmGeneratedCount,
-				StrmUpdatedCount:   out.StrmUpdatedCount,
-			}, domain.StrmRunManual)
-		}
-	}
-	return out, nil
+
+	// 页面列出的文件可能不完整，快捷生成仅补齐本地元数据，清理和回传留给正式扫描。
+	syncer := metadataSyncer{playback: s.playback, failures: failures, recordChange: recordChange}
+	out.MetadataCreated, err = syncer.syncFiles(ctx, accountID, work.root, work.metadataItems)
+	return out, err
 }
 
 func (s *Service) prepareCurrentDirectoryWork(ctx context.Context, accountID int64, currentPath string, currentDirs []string, items []CurrentDirectoryEntry) (*currentDirWork, error) {
