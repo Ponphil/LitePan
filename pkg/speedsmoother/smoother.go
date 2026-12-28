@@ -12,7 +12,6 @@ type Config struct {
 	EMAAlpha       float64
 	SpikeRatio     float64
 	WarmupDuration time.Duration
-	PhaseCooldown  time.Duration
 	RiseCapRatio   float64
 	IdleGrace      time.Duration
 	IdleDecay      time.Duration
@@ -25,7 +24,6 @@ func DefaultConfig() Config {
 		EMAAlpha:       0.44,
 		SpikeRatio:     5,
 		WarmupDuration: 600 * time.Millisecond,
-		PhaseCooldown:  300 * time.Millisecond,
 		RiseCapRatio:   2.5,
 		IdleGrace:      500 * time.Millisecond,
 		IdleDecay:      2200 * time.Millisecond,
@@ -33,10 +31,7 @@ func DefaultConfig() Config {
 }
 
 type Sample struct {
-	Instant float64
 	Display float64
-	Average float64
-	Peak    float64
 }
 
 type Tracker struct {
@@ -44,16 +39,13 @@ type Tracker struct {
 
 	startedAt time.Time
 	phaseKey  string
-	cooldown  time.Time
 
 	anchorAt    time.Time
 	anchorBytes int64
 	activeAt    time.Time
 
 	totalBytes int64
-	instant    float64
 	display    float64
-	peak       float64
 
 	window []windowPoint
 }
@@ -78,9 +70,6 @@ func New(cfg Config) *Tracker {
 	}
 	if cfg.WarmupDuration <= 0 {
 		cfg.WarmupDuration = DefaultConfig().WarmupDuration
-	}
-	if cfg.PhaseCooldown <= 0 {
-		cfg.PhaseCooldown = DefaultConfig().PhaseCooldown
 	}
 	if cfg.RiseCapRatio <= 0 {
 		cfg.RiseCapRatio = DefaultConfig().RiseCapRatio
@@ -134,79 +123,43 @@ func (t *Tracker) Sample(totalBytes int64, now time.Time, phaseKey string) Sampl
 	}
 
 	if phaseKey != t.phaseKey {
-		oldPhase := t.phaseKey
 		t.phaseKey = phaseKey
 		t.anchorAt = now
 		t.anchorBytes = totalBytes
 		t.window = nil
 		t.appendWindow(now, totalBytes)
-		if !isActiveTransferPhase(phaseKey) {
+		if phaseKey != "transfer" {
 			return t.decayDisplay(now, true)
 		}
-		if isSlicePhase(oldPhase) && isSlicePhase(phaseKey) && oldPhase != phaseKey {
-			t.cooldown = now.Add(t.cfg.PhaseCooldown)
-		}
-		return Sample{Display: t.display, Average: t.average(now), Peak: t.peak}
+		return Sample{Display: t.display}
 	}
 
 	if t.anchorAt.IsZero() {
 		t.anchorAt = now
 		t.anchorBytes = totalBytes
-		return Sample{Display: t.display, Average: t.average(now), Peak: t.peak}
+		return Sample{Display: t.display}
 	}
 
 	elapsed := now.Sub(t.anchorAt)
 	if elapsed < t.cfg.MinInterval {
-		return Sample{Instant: t.instant, Display: t.display, Average: t.average(now), Peak: t.peak}
+		return Sample{Display: t.display}
 	}
 	if totalBytes <= t.anchorBytes {
 		return t.decayDisplay(now, false)
 	}
 
-	dt := elapsed.Seconds()
-	if dt <= 0 {
-		return Sample{Instant: t.instant, Display: t.display, Average: t.average(now), Peak: t.peak}
-	}
-
-	instant := float64(totalBytes-t.anchorBytes) / dt
-	t.instant = instant
+	instant := float64(totalBytes-t.anchorBytes) / elapsed.Seconds()
 	t.anchorAt = now
 	t.anchorBytes = totalBytes
 	t.activeAt = now
 	t.appendWindow(now, totalBytes)
 
-	sample := t.blendInstant(instant, now)
+	sample := t.blendInstant(instant)
 	sample = t.capSpike(sample)
 	sample = t.applyWarmup(sample, now)
 
-	if now.Before(t.cooldown) && t.display > 0 {
-		return Sample{Instant: instant, Display: t.display, Average: t.average(now), Peak: t.peak}
-	}
-
-	if t.display <= 0 && sample > 0 {
-		t.display = sample
-		if t.display > t.peak {
-			t.peak = t.display
-		}
-		return Sample{
-			Instant: instant,
-			Display: t.display,
-			Average: t.average(now),
-			Peak:    t.peak,
-		}
-	}
-
 	t.display = t.smoothDisplay(sample)
-	if t.display > t.peak {
-		t.peak = t.display
-	}
-
-	return Sample{
-		Instant: instant,
-		Display: t.display,
-		Average: t.average(now),
-		Peak:    t.peak,
-	}
+	return Sample{Display: t.display}
 }
 
 func (t *Tracker) appendWindow(now time.Time, totalBytes int64) {
@@ -217,7 +170,7 @@ func (t *Tracker) appendWindow(now time.Time, totalBytes int64) {
 	}
 }
 
-func (t *Tracker) windowSpeed(now time.Time) float64 {
+func (t *Tracker) windowSpeed() float64 {
 	if len(t.window) < 2 {
 		return 0
 	}
@@ -230,8 +183,8 @@ func (t *Tracker) windowSpeed(now time.Time) float64 {
 	return float64(last.bytes-first.bytes) / dt
 }
 
-func (t *Tracker) blendInstant(instant float64, now time.Time) float64 {
-	window := t.windowSpeed(now)
+func (t *Tracker) blendInstant(instant float64) float64 {
+	window := t.windowSpeed()
 	if window <= 0 {
 		return instant
 	}
@@ -272,8 +225,7 @@ func (t *Tracker) smoothDisplay(sample float64) float64 {
 
 func (t *Tracker) decayDisplay(now time.Time, force bool) Sample {
 	if t.display <= 0 {
-		t.instant = 0
-		return Sample{Display: 0, Average: t.average(now), Peak: t.peak}
+		return Sample{Display: t.display}
 	}
 	activeAt := t.activeAt
 	if activeAt.IsZero() {
@@ -281,7 +233,7 @@ func (t *Tracker) decayDisplay(now time.Time, force bool) Sample {
 	}
 	idleFor := now.Sub(activeAt)
 	if !force && idleFor < t.cfg.IdleGrace {
-		return Sample{Instant: 0, Display: t.display, Average: t.average(now), Peak: t.peak}
+		return Sample{Display: t.display}
 	}
 	factor := 1.0
 	if force {
@@ -289,7 +241,7 @@ func (t *Tracker) decayDisplay(now time.Time, force bool) Sample {
 	} else {
 		decayFor := idleFor - t.cfg.IdleGrace
 		if decayFor <= 0 {
-			return Sample{Instant: 0, Display: t.display, Average: t.average(now), Peak: t.peak}
+			return Sample{Display: t.display}
 		}
 		factor = 1 - decayFor.Seconds()/t.cfg.IdleDecay.Seconds()
 		if factor < 0 {
@@ -300,11 +252,10 @@ func (t *Tracker) decayDisplay(now time.Time, force bool) Sample {
 	if t.display < 32*1024 {
 		t.display = 0
 	}
-	t.instant = 0
 	t.anchorAt = now
 	t.anchorBytes = t.totalBytes
 	t.appendWindow(now, t.totalBytes)
-	return Sample{Instant: 0, Display: t.display, Average: t.average(now), Peak: t.peak}
+	return Sample{Display: t.display}
 }
 
 func (t *Tracker) average(now time.Time) float64 {
@@ -318,43 +269,25 @@ func (t *Tracker) average(now time.Time) float64 {
 	return float64(t.totalBytes) / elapsed
 }
 
-var slicePhasePattern = regexp.MustCompile(`分片[（(]\s*(\d+)\s*/\s*(\d+)\s*[)）]`)
-
-func isSlicePhase(key string) bool {
-	return strings.HasPrefix(key, "slice:")
-}
-
-func isActiveTransferPhase(key string) bool {
-	return key == "transfer" || strings.HasSuffix(key, ":transfer") || isSlicePhase(key)
-}
+var slicePhasePattern = regexp.MustCompile(`分片[（(]\s*\d+\s*/\s*\d+\s*[)）]`)
 
 func PhaseKey(message string) string {
 	msg := strings.TrimSpace(message)
 	if msg == "" {
 		return "default"
 	}
-	if m := slicePhasePattern.FindStringSubmatch(msg); len(m) == 3 {
-		return "transfer"
-	}
-	if isPrepMessage(msg) {
-		return "prep"
-	}
-	if strings.Contains(msg, "上传") || strings.Contains(msg, "下载") {
-		return "transfer"
-	}
-	return "default"
-}
-
-func isPrepMessage(msg string) bool {
 	if slicePhasePattern.MatchString(msg) {
-		return false
+		return "transfer"
 	}
 	for _, marker := range []string{
 		"计算", "校验", "准备", "凭证", "预上传", "检查", "写入网盘", "成功", "完成",
 	} {
 		if strings.Contains(msg, marker) {
-			return true
+			return "prep"
 		}
 	}
-	return false
+	if strings.Contains(msg, "上传") || strings.Contains(msg, "下载") {
+		return "transfer"
+	}
+	return "default"
 }
