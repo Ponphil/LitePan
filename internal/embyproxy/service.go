@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"path"
 	"regexp"
@@ -142,6 +143,9 @@ func New(opts Options) *Service {
 		log = slog.Default()
 	}
 	client := httpx.NewClient(httpx.ClientOptions{DisableCompression: true})
+	if tr, ok := client.Transport.(*http.Transport); ok {
+		tr.ResponseHeaderTimeout = httpx.DefaultTimeout
+	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
@@ -1163,40 +1167,43 @@ func (s *Service) modifyBaseHTMLPlayer(w http.ResponseWriter, r *http.Request, c
 }
 
 func (s *Service) proxyRequest(w http.ResponseWriter, r *http.Request, cfg Config, fullPath string) {
-	target, err := targetURL(cfg, fullPath, r.URL.RawQuery)
+	targetValue, err := targetURL(cfg, fullPath, r.URL.RawQuery)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	var body io.Reader
-	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
-		data, readErr := io.ReadAll(r.Body)
-		if readErr != nil {
-			http.Error(w, readErr.Error(), http.StatusBadRequest)
-			return
-		}
-		if len(data) > 0 {
-			body = bytes.NewReader(data)
-		}
-	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, body)
+	target, err := url.Parse(targetValue)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	proxybase.CopyHeaders(req.Header, r.Header)
-	resp, err := s.client.Do(req)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
+	var transport http.RoundTripper
+	if s.client != nil {
+		transport = s.client.Transport
 	}
-	defer resp.Body.Close()
-	if loc := resp.Header.Get("Location"); loc != "" {
-		resp.Header.Set("Location", rewriteLocation(loc, cfg, r))
+	proxy := &httputil.ReverseProxy{
+		Transport: transport,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			outURL := *target
+			pr.Out.URL = &outURL
+			pr.Out.Host = target.Host
+			pr.SetXForwarded()
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			if loc := resp.Header.Get("Location"); loc != "" {
+				resp.Header.Set("Location", rewriteLocation(loc, cfg, r))
+			}
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
+			if req.Context().Err() != nil {
+				return
+			}
+			s.log.Warn("Emby 反代请求失败", "path", req.URL.Path, "error", err)
+			http.Error(w, err.Error(), http.StatusBadGateway)
+		},
 	}
-	proxybase.CopyHeaders(w.Header(), resp.Header)
-	w.WriteHeader(resp.StatusCode)
-	_, _ = io.CopyBuffer(w, resp.Body, make([]byte, 128*1024))
+	proxy.ServeHTTP(w, r)
 }
 
 func (s *Service) requestUpstream(r *http.Request, cfg Config, fullPath string) (*proxybase.BufferedResponse, error) {

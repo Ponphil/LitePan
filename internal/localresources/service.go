@@ -494,9 +494,15 @@ func (s *Service) Grant(ctx context.Context, owner string, request GrantRequest)
 		return Grant{}, domain.Errorf(domain.CodeValidation, "shape 只能是 file 或 tree")
 	}
 	id := uuid.NewString()
-	expiresAt := time.Now().UTC().Add(grantLifetime).Truncate(time.Second)
+	now := time.Now().UTC()
+	expiresAt := now.Add(grantLifetime).Truncate(time.Second)
 	record.expiresAt = expiresAt
 	s.mu.Lock()
+	for existingID, existing := range s.grants {
+		if now.After(existing.expiresAt) {
+			delete(s.grants, existingID)
+		}
+	}
 	s.grants[id] = record
 	s.mu.Unlock()
 	return Grant{GrantID: id, ExpiresAt: expiresAt}, nil

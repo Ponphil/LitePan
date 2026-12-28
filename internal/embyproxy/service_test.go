@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"litepan/internal/domain"
 	"litepan/internal/playback"
@@ -542,5 +544,172 @@ func TestEmbyForKodiDoubleSlashStreamPathRedirects(t *testing.T) {
 		if gotAccountID != 12 || gotFileID != fileID {
 			t.Fatalf("%q 播放参数错误：account=%d file=%q", requestPath, gotAccountID, gotFileID)
 		}
+	}
+}
+
+func TestProxyRequestUpstreamResetReturnsBadGateway(t *testing.T) {
+	svc := New(Options{})
+	svc.client.Transport = &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, fmt.Errorf("connection reset by peer")
+		},
+	}
+	req := httptest.NewRequest(http.MethodGet, "/emby/Items", nil)
+	rec := httptest.NewRecorder()
+	svc.proxyRequest(rec, req, Config{EmbyURL: "http://emby.test"}, "emby/Items")
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("客户端仍在线时，上游重置连接应返回 502，实际为 %d", rec.Code)
+	}
+}
+
+func TestProxyRequestForwardsBodyHeadersQueryLocationAndErrors(t *testing.T) {
+	cancelReached := make(chan struct{}, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/emby/Items/Bulk":
+			body, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"method":    r.Method,
+				"body":      string(body),
+				"raw_query": r.URL.RawQuery,
+				"host":      r.Host,
+				"custom":    r.Header.Get("X-Custom-Header"),
+				"forwarded": r.Header.Get("X-Forwarded-Host"),
+			})
+		case "/emby/Redirect":
+			w.Header().Set("Location", "http://"+r.Host+"/emby/web/index.html?x=1")
+			w.WriteHeader(http.StatusFound)
+		case "/emby/SlowHeader":
+			select {
+			case <-time.After(300 * time.Millisecond):
+				w.WriteHeader(http.StatusOK)
+			case <-r.Context().Done():
+			}
+		case "/emby/Cancel":
+			<-r.Context().Done()
+			select {
+			case cancelReached <- struct{}{}:
+			default:
+			}
+		case "/emby/Truncated":
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "no hijack", http.StatusInternalServerError)
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			_, _ = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhello")
+			_ = rw.Flush()
+			_ = conn.Close()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	svc := testEmbyProxyService(t, upstream.URL)
+	proxySrv := httptest.NewServer(http.HandlerFunc(svc.handle))
+	defer proxySrv.Close()
+
+	upstreamHost := strings.TrimPrefix(upstream.URL, "http://")
+	proxyClient := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+
+	// DELETE 与 POST 请求体、自定义头、原始查询串、Host 与 X-Forwarded-Host。
+	for _, tc := range []struct {
+		method string
+		body   string
+	}{
+		{method: http.MethodDelete, body: `{"ids":["1","2"]}`},
+		{method: http.MethodPost, body: `{"name":"demo"}`},
+	} {
+		req, err := http.NewRequest(tc.method, proxySrv.URL+"/emby/Items/Bulk?a=1&raw=%20x", strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Custom-Header", "keep-me")
+		resp, err := proxyClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s 请求失败：%v", tc.method, err)
+		}
+		var got map[string]string
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			_ = resp.Body.Close()
+			t.Fatalf("%s 解析响应失败：%v", tc.method, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || got["method"] != tc.method || got["body"] != tc.body ||
+			got["raw_query"] != "a=1&raw=%20x" || got["host"] != upstreamHost ||
+			got["custom"] != "keep-me" || got["forwarded"] == "" {
+			t.Fatalf("%s 转发结果不符：code=%d got=%+v", tc.method, resp.StatusCode, got)
+		}
+	}
+
+	// Location 重定向改写到代理对外地址。
+	req, err := http.NewRequest(http.MethodGet, proxySrv.URL+"/emby/Redirect", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := proxyClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if want := "http://127.0.0.1:8097/emby/web/index.html?x=1"; resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != want {
+		t.Fatalf("Location 改写错误：code=%d loc=%q want=%q", resp.StatusCode, resp.Header.Get("Location"), want)
+	}
+
+	// 上游响应体中途断流时，代理必须中断响应，不能伪装完整返回。
+	resp, err = proxyClient.Get(proxySrv.URL + "/emby/Truncated")
+	if err == nil {
+		_, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr == nil {
+			t.Fatal("上游断流时客户端应收到读取错误")
+		}
+	}
+
+	// 客户端主动取消请求时，上游上下文应随之取消。
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancelReq, err := http.NewRequestWithContext(cancelCtx, http.MethodGet, proxySrv.URL+"/emby/Cancel", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		r, doErr := proxyClient.Do(cancelReq)
+		if r != nil {
+			_ = r.Body.Close()
+		}
+		done <- doErr
+	}()
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	if doErr := <-done; doErr == nil {
+		t.Fatal("取消后的请求不应返回成功")
+	}
+	select {
+	case <-cancelReached:
+	case <-time.After(time.Second):
+		t.Fatal("客户端取消未传递到上游")
+	}
+
+	// 上游响应头超时应返回 502（独立实例设置短超时，避免与并发连接竞争修改 Transport）。
+	timeoutSvc := testEmbyProxyService(t, upstream.URL)
+	timeoutSvc.client.Transport.(*http.Transport).ResponseHeaderTimeout = 40 * time.Millisecond
+	timeoutProxy := httptest.NewServer(http.HandlerFunc(timeoutSvc.handle))
+	defer timeoutProxy.Close()
+	resp, err = proxyClient.Get(timeoutProxy.URL + "/emby/SlowHeader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("上游响应头超时应返回 502，got=%d", resp.StatusCode)
 	}
 }

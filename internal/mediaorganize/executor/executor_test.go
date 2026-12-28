@@ -1301,3 +1301,149 @@ func TestOverwriteDoesNotInferMoveWhenSourceUnreadable(t *testing.T) {
 		t.Fatalf("源目录不可读时应保留目标两份文件：%+v，%v", plan.Actions, fs.dirs)
 	}
 }
+
+type failWholeMoveSourceReadFS struct {
+	*simulatedFS
+	failParentID string
+}
+
+func (m *failWholeMoveSourceReadFS) MoveFiles(context.Context, int64, []string, string, string) error {
+	return errors.New("移动被拒绝")
+}
+
+func (m *failWholeMoveSourceReadFS) List(ctx context.Context, accountID int64, parentID string, force bool) ([]domain.FileItem, error) {
+	if parentID == m.failParentID {
+		return nil, errors.New("源父目录不可读")
+	}
+	return m.simulatedFS.List(ctx, accountID, parentID, force)
+}
+
+func TestWholeDirMoveFailureDoesNotClaimExistingTargetDir(t *testing.T) {
+	t.Run("path_id_conflict", func(t *testing.T) {
+		fs := &rejectedMoveFS{&simulatedFS{dirs: map[string][]domain.FileItem{
+			"/src":     {{ID: "/src/下载包", Name: "下载包", IsDir: true}},
+			"/src/下载包": {{ID: "/src/下载包/movie.mkv", Name: "movie.mkv"}},
+			"/dst":     {{ID: "/dst/下载包", Name: "下载包", IsDir: true}},
+			"/dst/下载包": {{ID: "/dst/下载包/keep.txt", Name: "keep.txt"}},
+		}}}
+		plan := &moplan.Plan{Actions: []moplan.PlanAction{
+			{
+				ID: "a1", Kind: moplan.ActionKindMoveAndRenameDir,
+				SourceID: "/src/下载包", SourceName: "下载包", SourceParentID: "/src",
+				TargetParentID: "/dst", TargetName: "下载包 (2019)",
+				Metadata: map[string]any{"is_work_dir": true, "whole_dir_optimization": true},
+			},
+			{
+				ID: "a2", Kind: moplan.ActionKindRelocate,
+				SourceID: "/src/下载包/movie.mkv", SourceName: "movie.mkv", SourceParentID: "/src/下载包",
+				TargetParentID: "ref:a1", TargetName: "movie.mkv",
+			},
+		}}
+		if _, err := executor.New(t.Context(), fs, plan, 1, false, nil, nil).Apply(); err != nil {
+			t.Fatal(err)
+		}
+		if plan.Actions[0].Status != "failed" {
+			t.Fatalf("路径型移动失败不应判成功：%+v", plan.Actions[0])
+		}
+		if len(fs.dirs["/dst"]) != 1 || fs.dirs["/dst"][0].Name != "下载包" || fs.dirs["/dst"][0].ID != "/dst/下载包" {
+			t.Fatalf("目标原有目录不应被改名：%v", fs.dirs["/dst"])
+		}
+		if len(fs.dirs["/src"]) != 1 || fs.dirs["/src"][0].Name != "下载包" {
+			t.Fatalf("源目录应保持不动：%v", fs.dirs["/src"])
+		}
+	})
+
+	t.Run("stable_id_same_name_conflict", func(t *testing.T) {
+		fs := &rejectedMoveFS{&simulatedFS{dirs: map[string][]domain.FileItem{
+			"src_parent": {{ID: "src_dir", Name: "下载包", IsDir: true}},
+			"src_dir":    {{ID: "f1", Name: "movie.mkv"}},
+			"dst_parent": {{ID: "existing_dir", Name: "下载包", IsDir: true}},
+		}}}
+		plan := &moplan.Plan{Actions: []moplan.PlanAction{
+			{
+				ID: "a1", Kind: moplan.ActionKindMoveAndRenameDir,
+				SourceID: "src_dir", SourceName: "下载包", SourceParentID: "src_parent",
+				TargetParentID: "dst_parent", TargetName: "下载包 (2019)",
+				Metadata: map[string]any{"is_work_dir": true, "whole_dir_optimization": true},
+			},
+			{
+				ID: "a2", Kind: moplan.ActionKindRelocate,
+				SourceID: "f1", SourceName: "movie.mkv", SourceParentID: "src_dir",
+				TargetParentID: "ref:a1", TargetName: "movie.mkv",
+			},
+		}}
+		if _, err := executor.New(t.Context(), fs, plan, 1, false, nil, nil).Apply(); err != nil {
+			t.Fatal(err)
+		}
+		if plan.Actions[0].Status != "failed" {
+			t.Fatalf("稳定 ID 移动失败不应凭同名认领目标目录：%+v", plan.Actions[0])
+		}
+		if len(fs.dirs["dst_parent"]) != 1 || fs.dirs["dst_parent"][0].ID != "existing_dir" || fs.dirs["dst_parent"][0].Name != "下载包" {
+			t.Fatalf("目标原有同名目录不应被改名：%v", fs.dirs["dst_parent"])
+		}
+	})
+
+	t.Run("stable_id_source_unreadable", func(t *testing.T) {
+		fs := &failWholeMoveSourceReadFS{
+			simulatedFS: &simulatedFS{dirs: map[string][]domain.FileItem{
+				"src_parent": {{ID: "src_dir", Name: "下载包", IsDir: true}},
+				"src_dir":    {{ID: "f1", Name: "movie.mkv"}},
+				"dst_parent": {},
+			}},
+			failParentID: "src_parent",
+		}
+		plan := &moplan.Plan{Actions: []moplan.PlanAction{
+			{
+				ID: "a1", Kind: moplan.ActionKindMoveAndRenameDir,
+				SourceID: "src_dir", SourceName: "下载包", SourceParentID: "src_parent",
+				TargetParentID: "dst_parent", TargetName: "下载包 (2019)",
+				Metadata: map[string]any{"is_work_dir": true, "whole_dir_optimization": true},
+			},
+			{
+				ID: "a2", Kind: moplan.ActionKindRelocate,
+				SourceID: "f1", SourceName: "movie.mkv", SourceParentID: "src_dir",
+				TargetParentID: "ref:a1", TargetName: "movie.mkv",
+			},
+		}}
+		if _, err := executor.New(t.Context(), fs, plan, 1, false, nil, nil).Apply(); err != nil {
+			t.Fatal(err)
+		}
+		if plan.Actions[0].Status != "failed" {
+			t.Fatalf("源父目录查询失败不应误判为已移走：%+v", plan.Actions[0])
+		}
+	})
+
+	t.Run("stable_id_false_error_recovers", func(t *testing.T) {
+		fs := &flakyMoveFS{
+			mockExecFS: mockExecFS{dirs: map[string][]domain.FileItem{
+				"root": {{ID: "trg", Name: "整理目标", IsDir: true}, {ID: "src", Name: "旧文件夹", IsDir: true}},
+				"src":  {{ID: "f1", Name: "movie.mkv"}},
+				"trg":  {{ID: "other", Name: "无关目录", IsDir: true}},
+			}},
+			failMove: true,
+		}
+		plan := &moplan.Plan{Actions: []moplan.PlanAction{
+			{
+				ID: "a1", Kind: moplan.ActionKindMoveAndRenameDir,
+				SourceID: "src", SourceName: "旧文件夹", SourceParentID: "root",
+				TargetParentID: "trg", TargetName: "新文件夹",
+				Metadata: map[string]any{"is_work_dir": true, "whole_dir_optimization": true},
+			},
+			{
+				ID: "a2", Kind: moplan.ActionKindRelocate,
+				SourceID: "f1", SourceName: "movie.mkv", SourceParentID: "src",
+				TargetParentID: "ref:a1", TargetName: "movie.mkv",
+			},
+		}}
+		if _, err := executor.New(t.Context(), fs, plan, 1, false, nil, nil).Apply(); err != nil {
+			t.Fatal(err)
+		}
+		if plan.Actions[0].Status != "done" {
+			t.Fatalf("稳定 ID 假失败应能按同 ID 恢复：%+v", plan.Actions[0])
+		}
+		if !slices.ContainsFunc(fs.dirs["trg"], func(i domain.FileItem) bool { return i.ID == "src" && i.Name == "新文件夹" }) ||
+			!slices.ContainsFunc(fs.dirs["trg"], func(i domain.FileItem) bool { return i.ID == "other" && i.Name == "无关目录" }) {
+			t.Fatalf("应只改名源目录且保留无关目录：%v", fs.dirs["trg"])
+		}
+	})
+}

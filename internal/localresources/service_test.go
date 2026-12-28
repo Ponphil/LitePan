@@ -159,6 +159,50 @@ func TestGrantExpires(t *testing.T) {
 	}
 }
 
+func TestGrantPrunesExpiredEntriesOnIssue(t *testing.T) {
+	service, dataDir := testService(t)
+	path := filepath.Join(dataDir, "log", "old.log")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req := grantFor(t, service, path)
+	expired, err := service.Grant(context.Background(), "owner", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := service.Grant(context.Background(), "owner", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.mu.Lock()
+	record := service.grants[expired.GrantID]
+	record.expiresAt = time.Now().UTC().Add(-time.Second)
+	service.grants[expired.GrantID] = record
+	service.mu.Unlock()
+
+	fresh, err := service.Grant(context.Background(), "owner", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.mu.Lock()
+	_, expiredStillPresent := service.grants[expired.GrantID]
+	_, activeStillPresent := service.grants[active.GrantID]
+	_, freshStillPresent := service.grants[fresh.GrantID]
+	service.mu.Unlock()
+	if expiredStillPresent || !activeStillPresent || !freshStillPresent {
+		t.Fatalf("签发时应只回收过期授权：expired=%v active=%v fresh=%v", expiredStillPresent, activeStillPresent, freshStillPresent)
+	}
+	if _, err := service.Commit(context.Background(), "owner", expired.GrantID); err == nil {
+		t.Fatal("已回收的过期授权不应再提交成功")
+	}
+	if res, err := service.Commit(context.Background(), "owner", active.GrantID); err != nil || !res.Deleted {
+		t.Fatalf("未过期的旧授权应仍可正常提交：%+v, %v", res, err)
+	}
+	if _, err := service.Commit(context.Background(), "owner", active.GrantID); err == nil {
+		t.Fatal("已提交的授权不应重放")
+	}
+}
+
 func TestGrantTreeDeletesChangedCheck(t *testing.T) {
 	service, dataDir := testService(t)
 	dir := filepath.Join(dataDir, "upload_tasks", "orphan-dir")

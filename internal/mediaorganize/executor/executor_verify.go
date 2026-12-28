@@ -231,36 +231,45 @@ func (e *Executor) ensureTargetFolder(targetParentID, targetName string) (string
 }
 
 func (e *Executor) resolveWholeMoveCurrent(sourceID, sourceParentID, targetParentID, sourceLabel string, moveErr error) (*domain.FileItem, error) {
-	lookupID := sourceID
-	if isPathFileID(sourceID) {
-		lookupID = movedPathID(sourceID, targetParentID)
+	pathID := isPathFileID(sourceID)
+	if moveErr != nil && pathID {
+		return nil, moveErr
 	}
-	if current, err := e.findItemInDir(targetParentID, lookupID, sourceLabel, ""); err == nil && current != nil {
+	lookupID := sourceID
+	nameHint := ""
+	if pathID {
+		lookupID = movedPathID(sourceID, targetParentID)
+		nameHint = sourceLabel
+	}
+	findInTarget := func() *domain.FileItem {
+		current, err := e.findItemInDir(targetParentID, lookupID, nameHint, "")
+		if err != nil || current == nil || !current.IsDir {
+			return nil
+		}
+		if !pathID && current.ID != sourceID {
+			return nil
+		}
+		return current
+	}
+	if current := findInTarget(); current != nil {
 		if moveErr != nil {
 			e.log(fmt.Sprintf("[执行] 整体搬运报错但实际已成功（已二次确认）：%s", sourceLabel))
 		}
 		return current, nil
 	}
-	if moveErr != nil && isPathFileID(sourceID) {
-		return nil, moveErr
-	}
 	time.Sleep(verifyAfterMoveDelay)
 	e.invalidateDirCache(targetParentID)
-	if current, err := e.findItemInDir(targetParentID, lookupID, sourceLabel, ""); err == nil && current != nil {
-		e.log(fmt.Sprintf("[执行] 整体搬运报错但实际已成功（已二次确认）：%s", sourceLabel))
+	if current := findInTarget(); current != nil {
+		if moveErr != nil {
+			e.log(fmt.Sprintf("[执行] 整体搬运报错但实际已成功（已二次确认）：%s", sourceLabel))
+		}
 		return current, nil
 	}
-	// 稳定 ID 驱动：目标列表可能延迟，用 Info + 源父目录已消失兜底确认
-	if !isPathFileID(sourceID) {
-		if info, err := e.files.Info(e.ctx, e.accountID, sourceID); err == nil && info != nil {
-			goneFromSource := true
-			if sourceParentID != "" {
-				e.invalidateDirCache(sourceParentID)
-				if inSource, findErr := e.findItemInDir(sourceParentID, sourceID, "", ""); findErr == nil && inSource != nil {
-					goneFromSource = false
-				}
-			}
-			if goneFromSource {
+	// 稳定 ID 驱动：目标列表可能延迟，用 Info + 源父目录确认消失兜底。
+	if !pathID && sourceParentID != "" {
+		if info, err := e.files.Info(e.ctx, e.accountID, sourceID); err == nil && info != nil && info.IsDir {
+			e.invalidateDirCache(sourceParentID)
+			if inSource, findErr := e.findItemInDir(sourceParentID, sourceID, "", ""); findErr == nil && inSource == nil {
 				e.log(fmt.Sprintf("[执行] 整体搬运列表延迟，经 Info 二次确认成功：%s", sourceLabel))
 				return info, nil
 			}
