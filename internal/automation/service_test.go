@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -56,7 +57,7 @@ func TestRefreshDirectoryClearsOnlyFollowingAccountDirectoryCaches(t *testing.T)
 		{"type":"organize","params":{"task_id":"legacy"}}
 	]`))
 	result := service.executeAction(context.Background(), actions[0], actions[1:])
-	if result["success"] != true || result["message"] != "已刷新 2 个账号的目录缓存" {
+	if !result.Success || result.Message != "已刷新 2 个账号的目录缓存" {
 		t.Fatalf("刷新结果异常: %#v", result)
 	}
 	for _, parentID := range []string{"deep-a", "deep-b"} {
@@ -554,6 +555,33 @@ func TestPartialRuleContinuesWithoutHidingFailure(t *testing.T) {
 	}
 }
 
+func TestSkippedStepKeepsPreviousFailureAndRunHistory(t *testing.T) {
+	rule := &domain.AutomationRule{ID: 1, Actions: mustJSON([]RuleAction{
+		{Type: domain.AutomationActionCacheClear},
+		{Type: domain.AutomationActionDelay},
+		{Type: domain.AutomationActionStrmScrape, Name: "刮削", Condition: domain.AutomationConditionPrevFailed, Params: map[string]any{"task_id": 7}},
+	})}
+	runs := &automationRunRepo{}
+	tasks := newStrmTaskRepo(&domain.StrmTask{ID: 7, Name: "电影", Status: domain.StrmStatusActive})
+	svc := New(Options{Rules: newAutomationRuleRepo(rule), Runs: runs, Strm: strm.NewService(strm.ServiceOptions{Repo: tasks})})
+	svc.strmScrape = &fakeStrmScrapeRunner{progresses: map[int64]strmscrape.Progress{7: {Total: 1, Done: 1, Message: "完成"}}}
+	svc.runRule(queuedRun{ruleID: rule.ID, triggerSource: "manual"})
+
+	run := runs.runs[1]
+	if run.Status != domain.AutomationRunFailed || run.Message != "文件服务未就绪" || rule.LastRunStatus != run.Status {
+		t.Fatalf("后续成功不能覆盖首步失败：%+v", run)
+	}
+	want := decodeMap([]byte(`{"steps":[
+		{"index":0,"type":"cache_clear","name":"刷新目录","condition":"always","status":"failed","success":false,"message":"文件服务未就绪"},
+		{"index":1,"type":"delay","name":"等待","condition":"prev_success","status":"skipped","success":true,"message":"条件未满足，已跳过"},
+		{"index":2,"type":"strm_scrape","name":"刮削","condition":"prev_failed","status":"success","success":true,"message":"完成",
+		 "data":{"task_id":7,"name":"电影","total":1,"done":1,"skipped":0,"failed":0,"failure_policy":"all_failed"}}
+	]}`))
+	if !reflect.DeepEqual(decodeMap(run.Result), want) {
+		t.Fatalf("条件跳过应保留上一步失败，运行记录应保持原有格式：%s", run.Result)
+	}
+}
+
 func TestRunStrmScrapeAllEnabledTasks(t *testing.T) {
 	repo := newStrmTaskRepo(
 		&domain.StrmTask{ID: 30, Name: "已暂停", Status: domain.StrmStatusPaused},
@@ -577,7 +605,7 @@ func TestRunStrmScrapeAllEnabledTasks(t *testing.T) {
 	svc.strmScrape = fake
 
 	result := svc.runStrmScrape(t.Context(), parseStrmScrapeActionParams(map[string]any{"write_mode": "overwrite"}))
-	if result["status"] != "partial" || result["success"] != true {
+	if result.Status != "partial" || !result.Success {
 		t.Fatalf("默认策略下跨任务汇总应为部分成功: %#v", result)
 	}
 	if got := fake.requestTaskIDs(); !slices.Equal(got, []int64{10, 15}) {
@@ -588,7 +616,7 @@ func TestRunStrmScrapeAllEnabledTasks(t *testing.T) {
 			t.Fatalf("写入策略未传给任务 %d: %#v", req.StrmTaskID, req)
 		}
 	}
-	data, _ := result["data"].(map[string]any)
+	data, _ := result.Data.(map[string]any)
 	if data["task_count"] != 2 || data["total"] != 8 || data["done"] != 8 ||
 		data["skipped"] != 3 || data["failed"] != 1 {
 		t.Fatalf("汇总结果不正确: %#v", data)
@@ -614,7 +642,7 @@ func TestRunStrmScrapeStopsBatchWhenTaskWasStopped(t *testing.T) {
 	svc.strmScrape = fake
 
 	result := svc.runStrmScrape(t.Context(), parseStrmScrapeActionParams(nil))
-	if result["success"] != false || !strings.Contains(anyString(result["message"]), "已停止") {
+	if result.Success || !strings.Contains(result.Message, "已停止") {
 		t.Fatalf("停止后应中断整批刮削: %#v", result)
 	}
 	if got := fake.requestTaskIDs(); !slices.Equal(got, []int64{1}) {
@@ -642,7 +670,7 @@ func TestRunStrmScrapeRechecksTaskStatusBeforeStarting(t *testing.T) {
 	svc.strmScrape = fake
 
 	result := svc.runStrmScrape(t.Context(), parseStrmScrapeActionParams(nil))
-	if result["success"] != true {
+	if !result.Success {
 		t.Fatalf("仅剩一任务成功: %#v", result)
 	}
 	if got := fake.requestTaskIDs(); !slices.Equal(got, []int64{1}) {
@@ -664,11 +692,11 @@ func TestRunStrmScrapeAllTasksSkipsNoWorkTask(t *testing.T) {
 	svc.strmScrape = fake
 
 	result := svc.runStrmScrape(t.Context(), parseStrmScrapeActionParams(nil))
-	if result["status"] != "success" || result["success"] != true ||
-		!strings.Contains(anyString(result["message"]), "无可刮削文件的任务") {
+	if result.Status != "success" || !result.Success ||
+		!strings.Contains(result.Message, "无可刮削文件的任务") {
 		t.Fatalf("无内容任务应跳过而不是拖垮整步: %#v", result)
 	}
-	data, _ := result["data"].(map[string]any)
+	data, _ := result.Data.(map[string]any)
 	if data["task_count"] != 2 || data["skipped_tasks"] != 1 || data["done"] != 1 {
 		t.Fatalf("无内容任务汇总不正确: %#v", data)
 	}
@@ -696,14 +724,14 @@ func TestRunStrmScrapeAllTasksContinuesAfterTaskStartError(t *testing.T) {
 	svc.strmScrape = fake
 
 	result := svc.runStrmScrape(t.Context(), parseStrmScrapeActionParams(nil))
-	if result["status"] != "failed" || result["success"] != false ||
-		!strings.Contains(anyString(result["message"]), "任务二") {
+	if result.Status != "failed" || result.Success ||
+		!strings.Contains(result.Message, "任务二") {
 		t.Fatalf("任务启动失败应汇总为失败: %#v", result)
 	}
 	if got := fake.requestTaskIDs(); !slices.Equal(got, []int64{1, 2, 3}) {
 		t.Fatalf("一个任务失败后仍应继续后续任务: %v", got)
 	}
-	data, _ := result["data"].(map[string]any)
+	data, _ := result.Data.(map[string]any)
 	tasks, _ := data["tasks"].([]map[string]any)
 	if len(tasks) != 3 || tasks[1]["status"] != "failed" ||
 		!strings.Contains(anyString(tasks[1]["message"]), "正在运行") {
@@ -723,7 +751,7 @@ func TestRunStrmScrapeReportsTaskLookupError(t *testing.T) {
 	svc.strmScrape = fake
 
 	result := svc.runStrmScrape(t.Context(), parseStrmScrapeActionParams(nil))
-	if result["status"] != "failed" || result["success"] != false || !strings.Contains(anyString(result["message"]), "数据库暂时不可用") {
+	if result.Status != "failed" || result.Success || !strings.Contains(result.Message, "数据库暂时不可用") {
 		t.Fatalf("重查任务的仓储错误不应被吞: %#v", result)
 	}
 }
@@ -902,10 +930,10 @@ func TestRunOrganizeDoesNotReusePreviousSuccessWhenPersistenceFails(t *testing.T
 	})
 	service := New(Options{Organize: organize})
 	result := service.runOrganize(context.Background(), organizeActionParams{taskID: "stale-success", maxRiskPercent: 30})
-	if success, _ := result["success"].(bool); success {
+	if result.Success {
 		t.Fatalf("同秒重跑规划失败且写库失败时不应沿用上轮成功：%+v", result)
 	}
-	if result["status"] == "success" {
+	if result.Status == "success" {
 		t.Fatalf("同秒重跑失败不应返回 success：%+v", result)
 	}
 }
@@ -1573,7 +1601,7 @@ func TestInvalidStrmTaskIDDoesNotExpandScope(t *testing.T) {
 				t.Fatalf("%s 未拒绝 %v：%v", kind, id, err)
 			}
 		}
-		if got := s.runStrmScrape(t.Context(), parseStrmScrapeActionParams(p)); got["success"] != false || len(fake.requests) != 0 {
+		if got := s.runStrmScrape(t.Context(), parseStrmScrapeActionParams(p)); got.Success || len(fake.requests) != 0 {
 			t.Fatalf("%v 不应启动任务：%v", id, got)
 		}
 	}

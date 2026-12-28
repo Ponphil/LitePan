@@ -42,16 +42,12 @@ func ternaryStatus(ok bool) string {
 	return "failed"
 }
 
-func actionResult(status string, success bool, message string, data any) map[string]any {
-	out := map[string]any{"status": status, "success": success, "message": message}
-	if data != nil {
-		out["data"] = data
-	}
-	return out
+func actionSuccess(message string, data any) actionResult {
+	return actionResult{Status: "success", Success: true, Message: message, Data: data}
 }
 
-func actionFailure(message string) map[string]any {
-	return actionResult("failed", false, message, nil)
+func actionFailure(message string) actionResult {
+	return actionResult{Status: "failed", Message: message}
 }
 
 func anyString(v any) string {
