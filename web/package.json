@@ -13,9 +13,16 @@
     "build:subtitle-ui": "vite build --config vite.subtitle-ui.config.ts",
     "preview": "vite preview",
     "type-check": "vue-tsc -b",
+    "test": "npm run test:upload && npm run test:upload-tree && npm run test:admin-menu && npm run test:announcement && npm run test:folder-selection && npm run test:organize-preview && npm run test:task-breadcrumb && npm run test:plugin-bridge",
     "test:upload": "node scripts/test-upload-dispatcher.mjs",
+    "test:upload-tree": "node --experimental-strip-types scripts/test-upload-task-tree.mjs",
     "test:admin-menu": "node --experimental-strip-types scripts/test-admin-menu.mjs",
-    "test:announcement": "node --experimental-strip-types scripts/test-announcement-version.mjs"
+    "test:announcement": "node --experimental-strip-types scripts/test-announcement-version.mjs",
+    "test:folder-selection": "node --experimental-strip-types scripts/test-folder-selection.mjs",
+    "test:organize-preview": "node --experimental-strip-types scripts/test-organize-preview.mjs",
+    "test:task-breadcrumb": "node scripts/test-task-breadcrumb.mjs",
+    "test:plugin-bridge": "node --test --experimental-strip-types ../plugins/internal/bridge.test.mjs",
+    "test:e2e:admin-entry": "node scripts/test-admin-entry.cjs"
   },
   "dependencies": {
     "@aiden0z/pptx-renderer": "^1.4.0",

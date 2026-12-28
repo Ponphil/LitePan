@@ -24,14 +24,6 @@ func TaskIndexPath(dataDir string, taskID int64) string {
 	return filepath.Join(strings.TrimSpace(dataDir), "strmscrape", strconv.FormatInt(taskID, 10)+".sqlite")
 }
 
-// RemoveTaskIndex 删除任务索引及其 WAL/SHM（任务删除时调用）。
-func RemoveTaskIndex(dataDir string, taskID int64) {
-	base := TaskIndexPath(dataDir, taskID)
-	for _, p := range []string{base, base + "-wal", base + "-shm"} {
-		_ = os.Remove(p)
-	}
-}
-
 func (s *Service) indexPath(taskID int64) string {
 	return TaskIndexPath(s.dataDir, taskID)
 }

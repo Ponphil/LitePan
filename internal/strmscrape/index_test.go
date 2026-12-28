@@ -6,23 +6,12 @@ import (
 	"testing"
 )
 
-func TestTaskIndexPathAndRemove(t *testing.T) {
+func TestTaskIndexPath(t *testing.T) {
 	dir := t.TempDir()
 	path := TaskIndexPath(dir, 42)
 	want := filepath.Join(dir, "strmscrape", "42.sqlite")
 	if path != want {
 		t.Fatalf("path=%s want %s", path, want)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_ = os.WriteFile(path+"-wal", []byte("w"), 0o644)
-	RemoveTaskIndex(dir, 42)
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("index should be removed, err=%v", err)
 	}
 }
 
