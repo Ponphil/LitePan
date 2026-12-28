@@ -37,11 +37,10 @@ const (
 )
 
 var (
-	videoStreamPathRE    = regexp.MustCompile(`(?i)^(?:/?emby)?/?Videos/([^/]+)/(stream|original)(?:\.\w+)?$`)
-	playbackInfoPathRE   = regexp.MustCompile(`(?i)^(?:/?emby)?/?Items/([^/]+)/PlaybackInfo$`)
-	itemFilePathRE       = regexp.MustCompile(`(?i)^(?:/?emby)?/?Items/([^/]+)/(Download|File)$`)
-	baseHTMLPlayerPathRE = regexp.MustCompile(`(?i)^(?:/?emby)?/?web/modules/htmlvideoplayer/basehtmlplayer\.js$`)
-	htmlCrossOriginRE    = regexp.MustCompile(`mediaSource\.IsRemote\s*&&\s*(?:"DirectPlay"\s*===\s*playMethod|playMethod\s*===\s*"DirectPlay")\s*\?\s*null\s*:\s*"anonymous"`)
+	videoStreamPathRE  = regexp.MustCompile(`(?i)^(?:/?emby)?/?Videos/([^/]+)/(stream|original)(?:\.\w+)?$`)
+	playbackInfoPathRE = regexp.MustCompile(`(?i)^(?:/?emby)?/?Items/([^/]+)/PlaybackInfo$`)
+	itemFilePathRE     = regexp.MustCompile(`(?i)^(?:/?emby)?/?Items/([^/]+)/(Download|File)$`)
+
 	playbackInfoRetries  = 2
 	playbackInfoRetryGap = 500 * time.Millisecond
 )
@@ -64,7 +63,7 @@ type Service struct {
 	portUsedByEmby func(string) bool
 
 	servePlayback func(w http.ResponseWriter, r *http.Request, req playback.Request, intent playback.Intent) error
-	resolvePath   func(context.Context, int64, string, string) (string, error)
+	resolvePath   proxybase.PathResolver
 
 	mu     sync.Mutex
 	server *http.Server
@@ -89,7 +88,7 @@ type Options struct {
 	StrmDir        string
 	Log            *slog.Logger
 	PortUsedByEmby func(string) bool
-	ResolvePath    func(context.Context, int64, string, string) (string, error)
+	ResolvePath    proxybase.PathResolver
 }
 
 type Config struct {
@@ -410,7 +409,7 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 		s.modifyPlaybackInfo(w, r, cfg, fullPath)
 		return
 	}
-	if baseHTMLPlayerPathRE.MatchString(fullPath) && r.Method == http.MethodGet {
+	if proxybase.IsBaseHTMLPlayer(fullPath) && r.Method == http.MethodGet {
 		s.modifyBaseHTMLPlayer(w, r, cfg, fullPath)
 		return
 	}
@@ -464,62 +463,17 @@ func (s *Service) serveSTRM(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "STRM playback is unavailable", http.StatusNotImplemented)
 		return
 	}
-	ref, ok := proxybase.ParseLitePanSTRMReference(r.URL.EscapedPath())
+	ref, ok := proxybase.ResolveSTRMRequest(w, r, s.strm, s.resolvePath)
 	if !ok {
-		http.NotFound(w, r)
 		return
 	}
-	ok, err := s.strm.MatchToken(r.Context(), ref.Token)
-	if err != nil || !ok {
-		http.Error(w, "permission denied", http.StatusForbidden)
-		return
-	}
-	if s.strm.SignatureEnabled() {
-		if ref.Signature == "" {
-			http.Error(w, "permission denied", http.StatusForbidden)
-			return
-		}
-		unsignedPath := strings.TrimSuffix(r.URL.EscapedPath(), "/s/"+ref.Signature)
-		if !s.strm.VerifySignature(unsignedPath, ref.Signature) {
-			http.Error(w, "permission denied", http.StatusForbidden)
-			return
-		}
-	}
-	accountID, fileID, err := s.resolveSTRMReference(r.Context(), ref)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	if err := s.servePlaybackHTTP(w, r, playback.Request{AccountID: accountID, FileID: fileID}, playback.Intent{FileName: ref.FileName}); err != nil {
+	if err := s.servePlaybackHTTP(w, r, playback.Request{AccountID: ref.AccountID, FileID: ref.FileID}, playback.Intent{FileName: ref.FileName}); err != nil {
 		if isClientDisconnect(r.Context(), err) {
 			s.log.Debug("飞牛反代 STRM 播放被客户端中断", "error", err)
 			return
 		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
-}
-
-func (s *Service) resolveSTRMReference(ctx context.Context, ref proxybase.STRMReference) (int64, string, error) {
-	if !ref.PathBased {
-		return ref.AccountID, ref.FileID, nil
-	}
-	if s.resolvePath == nil {
-		return 0, "", domain.Errf(domain.CodeNotImplement)
-	}
-	fileID, err := s.resolvePath(ctx, ref.AccountID, ref.RootID, ref.RelativePath)
-	if err != nil {
-		return 0, "", err
-	}
-	return ref.AccountID, fileID, nil
-}
-
-func (s *Service) resolveLitePanSTRM(ctx context.Context, value string) (int64, string, bool, error) {
-	ref, ok := proxybase.ParseLitePanSTRMReference(value)
-	if !ok {
-		return 0, "", false, nil
-	}
-	accountID, fileID, err := s.resolveSTRMReference(ctx, ref)
-	return accountID, fileID, true, err
 }
 
 // logPlaybackRequest 在 debug 级别记录播放请求来源。
@@ -591,13 +545,13 @@ func (s *Service) redirectSTRMStream(w http.ResponseWriter, r *http.Request, cfg
 }
 
 func (s *Service) serveLitePanPlayback(w http.ResponseWriter, r *http.Request, playURL string) bool {
-	if !isLitePanSTRMURL(playURL) {
+	if !proxybase.HasLitePanSTRMPrefix(playURL) {
 		return false
 	}
 	// 播放地址里带 token/签名，属凭据；这几条日志的典型用途又恰恰是「出问题把日志发出来」，
 	// 所以日志里只保留能定位问题的 host 和文件名。
 	logHost, logFile := playURLSummary(playURL)
-	accountID, fileID, ok, err := s.resolveLitePanSTRM(r.Context(), playURL)
+	accountID, fileID, ok, err := proxybase.ResolveLitePanSTRM(r.Context(), playURL, s.resolvePath)
 	if !ok {
 		s.log.Warn("飞牛反代无法解析 LitePan STRM", "host", logHost, "file", logFile)
 		http.Error(w, "invalid litepan strm url", http.StatusBadGateway)
@@ -721,7 +675,8 @@ func (s *Service) fetchItemDetail(r *http.Request, cfg Config, itemID string) ma
 	if tok := queryValue(r, "api_key"); tok != "" {
 		q.Set("api_key", tok)
 	}
-	target, err := targetURL(cfg, withEmbyAPIPrefix("Items/"+itemID), q.Encode())
+	// 飞牛的 /Items/{id} 可能返回网页，按播放器当前用户读取影片详情。
+	target, err := targetURL(cfg, withEmbyAPIPrefix("Users/Me/Items/"+itemID), q.Encode())
 	if err != nil {
 		return nil
 	}
@@ -730,6 +685,8 @@ func (s *Service) fetchItemDetail(r *http.Request, cfg Config, itemID string) ma
 		return nil
 	}
 	proxybase.CopyHeaders(req.Header, r.Header)
+	req.Header.Del("Range")
+	req.Header.Del("If-Range")
 	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -907,17 +864,7 @@ func (s *Service) modifyBaseHTMLPlayer(w http.ResponseWriter, r *http.Request, c
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	body := resp.Body
-	crossOriginGuard := []byte(";try{(function(){var s=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){if(this&&this.tagName&&/^(VIDEO|AUDIO)$/i.test(this.tagName)&&String(n).toLowerCase()==='crossorigin')return;return s.call(this,n,v)};try{Object.defineProperty(HTMLMediaElement.prototype,'crossOrigin',{get:function(){return null},set:function(){return null},configurable:true})}catch(e){}})()}catch(e){};")
-	body = bytes.ReplaceAll(body, []byte(`mediaSource.IsRemote&&"DirectPlay"===playMethod?null:"anonymous"`), []byte("null"))
-	body = htmlCrossOriginRE.ReplaceAll(body, []byte("null"))
-	if !bytes.Contains(body, []byte("HTMLMediaElement.prototype,'crossOrigin'")) {
-		body = append(crossOriginGuard, body...)
-	}
-	resp.Body = body
-	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
-	resp.Header.Set("Cache-Control", "no-store")
-	resp.Header.Del("Content-Encoding")
+	proxybase.PatchBaseHTMLPlayer(resp)
 	resp.WriteTo(w)
 }
 
@@ -996,7 +943,7 @@ func (s *Service) prewarmPlayback(playURL, ua string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		accountID, fileID, ok, err := s.resolveLitePanSTRM(ctx, playURL)
+		accountID, fileID, ok, err := proxybase.ResolveLitePanSTRM(ctx, playURL, s.resolvePath)
 		if !ok || err != nil {
 			return
 		}
@@ -1231,7 +1178,7 @@ func resolveHTTPPlayURL(value string) string {
 	if value == "" {
 		return ""
 	}
-	if isLitePanSTRMURL(value) {
+	if proxybase.HasLitePanSTRMPrefix(value) {
 		return value
 	}
 	if strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") {
@@ -1288,11 +1235,6 @@ func normalizeConfigName(raw string) string {
 		return "飞牛影视"
 	}
 	return name
-}
-
-func isLitePanSTRMURL(value string) bool {
-	pathValue := strings.ToLower(proxybase.LitePanPath(value))
-	return strings.HasPrefix(pathValue, "/api/strm/play/") || strings.HasPrefix(pathValue, "/api/strm/path/")
 }
 
 func extractItemID(fullPath string) string {

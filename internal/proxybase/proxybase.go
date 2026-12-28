@@ -3,12 +3,14 @@ package proxybase
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +35,86 @@ func ParseLitePanSTRMReference(value string) (STRMReference, bool) {
 func IsLitePanSTRMPath(value string) bool {
 	pathValue := LitePanPath(value)
 	return StrmPlayPathRE.MatchString(pathValue) || StrmPathPlayPathRE.MatchString(pathValue)
+}
+
+type PathResolver func(context.Context, int64, string, string) (string, error)
+
+func HasLitePanSTRMPrefix(value string) bool {
+	pathValue := strings.ToLower(LitePanPath(value))
+	return strings.HasPrefix(pathValue, "/api/strm/play/") || strings.HasPrefix(pathValue, "/api/strm/path/")
+}
+
+// ResolveSTRMRequest 直接访问播放入口时，必须先验证原始转义路径，再查网盘。
+func ResolveSTRMRequest(w http.ResponseWriter, r *http.Request, svc *strm.Service, resolvePath PathResolver) (STRMReference, bool) {
+	path := r.URL.EscapedPath()
+	ref, ok := ParseLitePanSTRMReference(path)
+	if !ok {
+		http.NotFound(w, r)
+		return STRMReference{}, false
+	}
+	valid, err := svc.MatchToken(r.Context(), ref.Token)
+	if err != nil || !valid {
+		http.Error(w, "permission denied", http.StatusForbidden)
+		return STRMReference{}, false
+	}
+	if svc.SignatureEnabled() {
+		unsigned := strings.TrimSuffix(path, "/s/"+ref.Signature)
+		if ref.Signature == "" || !svc.VerifySignature(unsigned, ref.Signature) {
+			http.Error(w, "permission denied", http.StatusForbidden)
+			return STRMReference{}, false
+		}
+	}
+	ref.FileID, err = resolveFileID(r.Context(), ref, resolvePath)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return STRMReference{}, false
+	}
+	return ref, true
+}
+
+// ResolveLitePanSTRM 用于媒体服务器已提供的播放地址和预热，不作为外部请求的鉴权入口。
+func ResolveLitePanSTRM(ctx context.Context, value string, resolvePath PathResolver) (int64, string, bool, error) {
+	ref, ok := ParseLitePanSTRMReference(value)
+	if !ok {
+		return 0, "", false, nil
+	}
+	fileID, err := resolveFileID(ctx, ref, resolvePath)
+	if err != nil {
+		return 0, "", true, err
+	}
+	return ref.AccountID, fileID, true, nil
+}
+
+func resolveFileID(ctx context.Context, ref STRMReference, resolvePath PathResolver) (string, error) {
+	if !ref.PathBased {
+		return ref.FileID, nil
+	}
+	if resolvePath == nil {
+		return "", domain.Errf(domain.CodeNotImplement)
+	}
+	return resolvePath(ctx, ref.AccountID, ref.RootID, ref.RelativePath)
+}
+
+var (
+	baseHTMLPlayerPathRE = regexp.MustCompile(`(?i)^(?:/?emby)?/?web/modules/htmlvideoplayer/basehtmlplayer\.js$`)
+	htmlCrossOriginRE    = regexp.MustCompile(`mediaSource\.IsRemote\s*&&\s*(?:"DirectPlay"\s*===\s*playMethod|playMethod\s*===\s*"DirectPlay")\s*\?\s*null\s*:\s*"anonymous"`)
+)
+
+func IsBaseHTMLPlayer(fullPath string) bool {
+	return baseHTMLPlayerPathRE.MatchString(fullPath)
+}
+
+func PatchBaseHTMLPlayer(resp *BufferedResponse) {
+	body := resp.Body
+	crossOriginGuard := []byte(";try{(function(){var s=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){if(this&&this.tagName&&/^(VIDEO|AUDIO)$/i.test(this.tagName)&&String(n).toLowerCase()==='crossorigin')return;return s.call(this,n,v)};try{Object.defineProperty(HTMLMediaElement.prototype,'crossOrigin',{get:function(){return null},set:function(){return null},configurable:true})}catch(e){}})()}catch(e){};")
+	body = htmlCrossOriginRE.ReplaceAll(body, []byte("null"))
+	if !bytes.Contains(body, []byte("HTMLMediaElement.prototype,'crossOrigin'")) {
+		body = append(crossOriginGuard, body...)
+	}
+	resp.Body = body
+	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	resp.Header.Set("Cache-Control", "no-store")
+	resp.Header.Del("Content-Encoding")
 }
 
 // 普通转发不复制逐跳头；升级请求由 ReverseProxy 单独处理。

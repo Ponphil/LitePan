@@ -2,13 +2,19 @@ package proxybase
 
 import (
 	"bufio"
+	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"litepan/internal/domain"
+	"litepan/internal/settings"
+	"litepan/internal/strm"
 )
 
 func TestCleanRequestPath(t *testing.T) {
@@ -199,5 +205,68 @@ func TestPublicBaseHandlesForwardedIPv6Host(t *testing.T) {
 	r.Header.Set("X-Forwarded-Host", "[2001:db8::1]")
 	if got, want := PublicBase(r, "8096"), "https://[2001:db8::1]:8096"; got != want {
 		t.Fatalf("PublicBase = %q，期望 %q", got, want)
+	}
+}
+
+type strmConfigRepo struct{ domain.ConfigRepository }
+
+func (strmConfigRepo) All(context.Context) (map[string]string, error) {
+	return map[string]string{settings.KeyStrmToken: "test-token", settings.KeyStrmSignatureEnabled: "true"}, nil
+}
+
+func TestResolveSTRMRequest(t *testing.T) {
+	cfg, err := settings.New(t.Context(), strmConfigRepo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := []byte("sample-secret")
+	svc := strm.NewService(strm.ServiceOptions{Settings: cfg, Secret: secret})
+	const name = "示例 100%.mkv"
+	byID := strm.BuildPlayPath(7, "video", name, "test-token", true, secret)
+	byPath := strm.BuildPathPlayPath(7, "root", "dir/"+name, name, "test-token", true, secret)
+	noSign, _, _ := strings.Cut(byPath, "/s/")
+	for _, tc := range []struct {
+		path   string
+		status int
+		calls  int
+	}{
+		{byID + "?x=1", 200, 0}, {byPath, 200, 1},
+		{strm.BuildPathPlayPath(7, "root", "dir/"+name, name, "other", true, secret), 403, 0},
+		{noSign, 403, 0}, {byPath + "x", 403, 0}, {strings.Replace(byPath, "%20", "+", 1), 403, 0},
+		{"/api/strm/play/bad", 404, 0},
+	} {
+		calls := 0
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", tc.path, nil)
+		ref, ok := ResolveSTRMRequest(w, req, svc, func(_ context.Context, id int64, root, relative string) (string, error) {
+			calls++
+			if id != 7 || root != "root" || relative != "dir/"+name {
+				t.Fatalf("路径信息错误: %d %s %s", id, root, relative)
+			}
+			return "video", nil
+		})
+		if w.Code != tc.status || ok != (tc.status == 200) || calls != tc.calls {
+			t.Fatalf("状态 %d，解析次数 %d，期望 %d/%d", w.Code, calls, tc.status, tc.calls)
+		}
+		if ok && (ref.AccountID != 7 || ref.FileID != "video" || ref.FileName != name) {
+			t.Fatal("播放文件信息错误")
+		}
+	}
+	w := httptest.NewRecorder()
+	if _, ok := ResolveSTRMRequest(w, httptest.NewRequest("GET", byPath, nil), svc, nil); ok || w.Code != 502 {
+		t.Fatal("缺少路径解析能力应报 502")
+	}
+}
+
+func TestPatchBaseHTMLPlayer(t *testing.T) {
+	resp := &BufferedResponse{Header: http.Header{"Content-Encoding": {"gzip"}}, Body: []byte(`a=mediaSource.IsRemote&&"DirectPlay"===playMethod?null:"anonymous";b=mediaSource.IsRemote && playMethod === "DirectPlay" ? null : "anonymous";`)}
+	PatchBaseHTMLPlayer(resp)
+	once := string(resp.Body)
+	PatchBaseHTMLPlayer(resp)
+	if string(resp.Body) != once || strings.Count(once, "HTMLMediaElement.prototype,'crossOrigin'") != 1 || !strings.HasSuffix(once, "a=null;b=null;") {
+		t.Fatal("播放器脚本替换或重复注入异常")
+	}
+	if resp.Header.Get("Content-Encoding") != "" || resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("Content-Length") != strconv.Itoa(len(resp.Body)) {
+		t.Fatalf("响应头错误: %v", resp.Header)
 	}
 }

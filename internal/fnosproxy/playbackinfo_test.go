@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -310,6 +312,44 @@ func TestRedirectSTRMStreamUsesLitePanPlayback(t *testing.T) {
 	}
 	if got := resp.Header.Get("Location"); got != "https://cdn.example/video.mkv" {
 		t.Fatalf("Location=%q", got)
+	}
+}
+
+func TestSTRMWithoutPlaybackInfoUsesCurrentUserDetail(t *testing.T) {
+	dir := t.TempDir()
+	const playURL = "https://cdn.example/video.mp4"
+	if err := os.WriteFile(filepath.Join(dir, "movie.strm"), []byte(playURL), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{"/emby/Items/42/Download", "/Items/42/File", "/Videos/42/stream?MediaSourceId=42"} {
+		t.Run(route, func(t *testing.T) {
+			s := New(Options{StrmDir: dir})
+			s.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path != "/emby/Users/Me/Items/42" || r.Header.Get("X-Emby-Token") != "viewer" {
+					t.Fatalf("应使用当前播放用户查询影片详情，实际路径 %s", r.URL.Path)
+				}
+				if r.Header.Get("Range") != "" || r.Header.Get("If-Range") != "" {
+					t.Fatal("详情请求不应携带视频字节范围")
+				}
+				body := `{"Path":"/library/movie.strm"}`
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			req := httptest.NewRequest(http.MethodGet, route, nil)
+			req.Header.Set("X-Emby-Token", "viewer")
+			req.Header.Set("Range", "bytes=131072-")
+			req.Header.Set("If-Range", `"video"`)
+			rec := httptest.NewRecorder()
+			cfg := Config{FnosURL: "http://fnos.test", PathMaps: "/library"}
+			path := strings.TrimPrefix(req.URL.Path, "/")
+			if strings.HasPrefix(path, "Videos/") {
+				s.redirectSTRMStream(rec, req, cfg, path)
+			} else {
+				s.redirectItemFile(rec, req, cfg, path)
+			}
+			if rec.Code != http.StatusFound || rec.Header().Get("Location") != playURL {
+				t.Fatalf("未预先请求播放信息时应重定向到片源，实际状态 %d", rec.Code)
+			}
+		})
 	}
 }
 
