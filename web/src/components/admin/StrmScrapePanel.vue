@@ -2,10 +2,7 @@
 import { computed, nextTick, onDeactivated, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { getApiErrorMessage } from "@/api/client";
-import {
-  searchMediaOrganizeTmdb,
-  type MediaOrganizeTmdbSearchHit,
-} from "@/api/mediaOrganize";
+import type { MediaOrganizeTmdbSearchHit } from "@/api/mediaOrganize";
 import { fetchStrmTasks, type StrmTask } from "@/api/strm";
 import {
   fetchStrmScrapeItems,
@@ -37,7 +34,7 @@ import StrmScrapeWorkDetailView from "@/components/admin/StrmScrapeWorkDetail.vu
 import ScrapeNamingTips from "@/components/admin/ScrapeNamingTips.vue";
 import AppButton from "@/components/base/AppButton.vue";
 import AppDropdown from "@/components/base/AppDropdown.vue";
-import AppInput from "@/components/base/AppInput.vue";
+import TmdbMatchPicker from "@/components/admin/TmdbMatchPicker.vue";
 import AppModal from "@/components/base/AppModal.vue";
 import AppSelect from "@/components/base/AppSelect.vue";
 import BusySpinner from "@/components/base/BusySpinner.vue";
@@ -46,15 +43,7 @@ import { useConditionalPolling } from "@/composables/useConditionalPolling";
 import { confirm } from "@/composables/useConfirm";
 import { useVirtualPosterWall } from "@/composables/useVirtualPosterWall";
 import { toast } from "@/composables/useToast";
-import {
-  hitId,
-  hitKey,
-  hitMediaType,
-  hitPosterURL,
-  hitTitle,
-  hitTypeLabel,
-  hitYear,
-} from "@/utils/tmdbHit";
+import { hitId, hitMediaType, hitPosterURL, hitTitle, hitYear } from "@/utils/tmdbHit";
 import SvgIcon from "@/components/icons/SvgIcon.vue";
 
 const props = defineProps<{ active: boolean }>();
@@ -131,12 +120,9 @@ const loadMoreSentinelEl = ref<HTMLElement | null>(null);
 
 const matchOpen = ref(false);
 const matchItem = ref<StrmScrapeItem | null>(null);
-const matchQuery = ref("");
 const matchSearchType = ref<"auto" | "movie" | "tv">("auto");
-const matchSearching = ref(false);
 const matchApplying = ref(false);
-const candidates = ref<MediaOrganizeTmdbSearchHit[]>([]);
-const selectedCandidateKey = ref("");
+const selectedCandidate = ref<MediaOrganizeTmdbSearchHit | null>(null);
 const previewPosterURL = ref("");
 const previewPosterTitle = ref("");
 
@@ -188,12 +174,6 @@ const sortOptions: { value: SortKey; label: string }[] = [
   { value: "year_desc", label: "上映年份 · 新→旧" },
   { value: "year_asc", label: "上映年份 · 旧→新" },
   { value: "title_asc", label: "标题 A→Z" },
-];
-
-const matchTypeOptions = [
-  { value: "auto", label: "全部" },
-  { value: "movie", label: "电影" },
-  { value: "tv", label: "剧集" },
 ];
 
 const mobileNamingTipOpen = ref(false);
@@ -748,24 +728,22 @@ const rematchSourceDir = computed(() => {
 
 function openRematch(item: StrmScrapeItem) {
   matchItem.value = item;
-  matchQuery.value = item.title || item.folder_name || item.strm_name?.replace(/\.strm$/i, "") || "";
   matchSearchType.value = item.media_type === "tv" || item.media_type === "movie" ? item.media_type : "auto";
-  candidates.value = [];
-  selectedCandidateKey.value = "";
+  selectedCandidate.value = null;
   matchOpen.value = true;
 }
 
 function closeRematch() {
   matchOpen.value = false;
   matchItem.value = null;
+  selectedCandidate.value = null;
   closePosterPreview();
 }
 
-function openPosterPreview(hit: MediaOrganizeTmdbSearchHit, ev?: Event) {
-  ev?.stopPropagation();
+function openPosterPreview(hit: MediaOrganizeTmdbSearchHit) {
   const url = hitPosterURL(hit, "w500");
   if (!url) return;
-  selectedCandidateKey.value = hitKey(hit);
+  selectedCandidate.value = hit;
   previewPosterURL.value = url;
   previewPosterTitle.value = hitTitle(hit);
   void nextTick(() => {
@@ -788,32 +766,9 @@ function onPosterPreviewKeydown(ev: KeyboardEvent) {
   }
 }
 
-async function searchCandidates() {
-  const q = matchQuery.value.trim();
-  if (!q) {
-    toast.error("请输入片名或 TMDB ID");
-    return;
-  }
-  matchSearching.value = true;
-  try {
-    const results = await searchMediaOrganizeTmdb({
-      query: q,
-      media_type: matchSearchType.value,
-    });
-    candidates.value = Array.isArray(results) ? results.slice(0, 20) : [];
-    selectedCandidateKey.value = candidates.value[0] ? hitKey(candidates.value[0]) : "";
-    if (!candidates.value.length) toast.error("没有找到候选");
-  } catch (e) {
-    toast.error(getApiErrorMessage(e, "搜索失败"));
-  } finally {
-    matchSearching.value = false;
-  }
-}
-
 async function applyMatch() {
-  if (!matchItem.value || !selectedTaskId.value || !selectedCandidateKey.value) return;
-  const hit = candidates.value.find((c) => hitKey(c) === selectedCandidateKey.value);
-  if (!hit) return;
+  const hit = selectedCandidate.value;
+  if (!matchItem.value || !selectedTaskId.value || !hit) return;
   matchApplying.value = true;
   try {
     const year = hitYear(hit);
@@ -1439,52 +1394,13 @@ defineExpose({
           <div class="scrape-match__source-label">作品目录</div>
           <div class="scrape-match__source-path" :title="rematchSourceDir">{{ rematchSourceDir }}</div>
         </div>
-        <div class="scrape-match__row">
-          <div class="scrape-match__type">
-            <AppSelect v-model="matchSearchType" :options="matchTypeOptions" />
-          </div>
-          <div class="scrape-match__query">
-            <AppInput
-              v-model="matchQuery"
-              placeholder="片名或 TMDB ID"
-              @keydown.enter.prevent="searchCandidates"
-            />
-          </div>
-          <AppButton type="button" variant="secondary" :disabled="matchSearching" @click="searchCandidates">
-            {{ matchSearching ? "搜索中…" : "搜索" }}
-          </AppButton>
-        </div>
-        <div class="scrape-match__grid">
-          <button
-            v-for="hit in candidates"
-            :key="hitKey(hit)"
-            type="button"
-            class="scrape-match__card"
-            :class="{ 'scrape-match__card--active': selectedCandidateKey === hitKey(hit) }"
-            @click="selectedCandidateKey = hitKey(hit)"
-          >
-            <div
-              class="scrape-match__card-poster"
-              :class="{ 'scrape-match__card-poster--zoomable': Boolean(hitPosterURL(hit)) }"
-              :title="hitPosterURL(hit) ? '点击放大' : undefined"
-              @click="openPosterPreview(hit, $event)"
-            >
-              <img v-if="hitPosterURL(hit)" :src="hitPosterURL(hit)" :alt="hitTitle(hit)" loading="lazy" />
-              <span v-else class="scrape-match__card-ph">无图</span>
-            </div>
-            <div class="scrape-match__card-body">
-              <div class="scrape-match__card-title" :title="hitTitle(hit)">{{ hitTitle(hit) }}</div>
-              <div class="scrape-match__card-sub">
-                <span class="scrape-match__hit-type" :data-type="hitMediaType(hit)">{{ hitTypeLabel(hit) }}</span>
-                <span v-if="hitYear(hit)">{{ hitYear(hit) }}</span>
-                <span class="scrape-match__card-id">TMDB {{ hitId(hit) }}</span>
-              </div>
-            </div>
-          </button>
-          <p v-if="!candidates.length && !matchSearching" class="scrape-match__empty">
-            填写片名或 TMDB ID 后点击「搜索」，可凭海报和类型选择
-          </p>
-        </div>
+        <TmdbMatchPicker
+          v-model="selectedCandidate"
+          v-model:media-type="matchSearchType"
+          mode="scrape"
+          :initial-query="matchItem.title || matchItem.folder_name || matchItem.strm_name?.replace(/\.strm$/i, '') || ''"
+          @preview="openPosterPreview"
+        />
         <div class="scrape-match__foot">
           <AppButton
             v-if="String(matchItem.tmdb_id || '').trim()"
@@ -1499,7 +1415,7 @@ defineExpose({
           <AppButton
             type="button"
             variant="primary"
-            :disabled="!selectedCandidateKey || matchApplying"
+            :disabled="!selectedCandidate || matchApplying"
             @click="applyMatch"
           >
             {{ matchApplying ? "应用中…" : "应用匹配" }}
@@ -1917,140 +1833,6 @@ defineExpose({
   color: var(--text);
   word-break: break-all;
 }
-.scrape-match__row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.scrape-match__type {
-  width: 96px;
-  flex: 0 0 96px;
-}
-.scrape-match__query {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.scrape-match__grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  max-height: calc(3 * 116px + 2 * 10px);
-  overflow: auto;
-  padding: 2px;
-}
-.scrape-match__card {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 10px;
-  text-align: left;
-  padding: 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
-  overflow: hidden;
-  min-width: 0;
-  min-height: 0;
-  height: 116px;
-  box-sizing: border-box;
-}
-.scrape-match__card:hover {
-  border-color: var(--tab-active-border);
-}
-.scrape-match__card--active {
-  border-color: var(--brand);
-  background: var(--tab-active-bg);
-  box-shadow: none;
-}
-.scrape-match__card-poster {
-  width: 66px;
-  flex: 0 0 66px;
-  height: 99px;
-  border-radius: var(--radius-xs);
-  background: var(--surface-sunken);
-  overflow: hidden;
-}
-.scrape-match__card-poster--zoomable {
-  cursor: zoom-in;
-}
-.scrape-match__card-poster--zoomable:hover {
-  outline: 2px solid var(--brand);
-  outline-offset: 1px;
-}
-.scrape-match__card-poster img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.scrape-match__card-ph {
-  width: 100%;
-  height: 100%;
-  display: grid;
-  place-items: center;
-  font-size: 10px;
-  color: var(--text-muted);
-}
-.scrape-match__card-body {
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  min-width: 0;
-  min-height: 0;
-  flex: 1 1 auto;
-}
-.scrape-match__card-title {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: 1.2;
-}
-.scrape-match__card-sub {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 6px;
-  font-size: 11px;
-  color: var(--text-muted);
-  min-width: 0;
-}
-.scrape-match__card-id {
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-.scrape-match__hit-type {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  font-size: 11px;
-  font-weight: 700;
-  background: var(--surface-sunken);
-  color: var(--text-regular);
-}
-.scrape-match__hit-type[data-type="tv"] {
-  background: color-mix(in srgb, var(--brand) 18%, var(--surface));
-  color: var(--brand-strong);
-}
-.scrape-match__hit-type[data-type="movie"] {
-  background: color-mix(in srgb, var(--warning) 22%, var(--surface));
-  color: color-mix(in srgb, var(--warning) 72%, var(--text));
-}
-.scrape-match__empty {
-  grid-column: 1 / -1;
-  margin: 16px 0;
-  text-align: center;
-  color: var(--text-muted);
-  font-size: 13px;
-}
 .scrape-match__foot {
   display: flex;
   justify-content: flex-end;
@@ -2058,16 +1840,6 @@ defineExpose({
 }
 .scrape-match__clear {
   margin-right: auto;
-}
-@media (max-width: 560px) {
-  .scrape-match__grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    max-height: calc(4 * 116px + 3 * 10px);
-  }
-  .scrape-match__type {
-    width: 84px;
-    flex-basis: 84px;
-  }
 }
 .scrape-poster-preview {
   position: fixed;

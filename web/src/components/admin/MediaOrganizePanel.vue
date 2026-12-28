@@ -25,7 +25,6 @@ import {
   fetchMediaOrganizeProgress,
   fetchMediaOrganizeTasks,
   planMediaOrganizeTask,
-  searchMediaOrganizeTmdb,
   setMediaOrganizeBinding,
   stopMediaOrganizeTask,
   testMediaOrganizeTmdb,
@@ -48,7 +47,7 @@ import AdminTableActionBtn from "@/components/admin/AdminTableActionBtn.vue";
 import AdminRowActions from "@/components/admin/AdminRowActions.vue";
 import type { AdminRunStatusVariant } from "@/components/admin/adminRunStatus";
 import AppButton from "@/components/base/AppButton.vue";
-import AppInput from "@/components/base/AppInput.vue";
+import TmdbMatchPicker from "@/components/admin/TmdbMatchPicker.vue";
 import AppModal from "@/components/base/AppModal.vue";
 import TaskTileDialog from "@/components/admin/TaskTileDialog.vue";
 import TaskSourceTile from "@/components/admin/TaskSourceTile.vue";
@@ -66,15 +65,7 @@ import {
   type PlanGroup,
   type PlanNeedsMatch,
 } from "@/composables/useOrganizePlanPreview";
-import {
-  hitId,
-  hitKey,
-  hitMediaType,
-  hitPosterURL,
-  hitTitle,
-  hitTypeLabel,
-  hitYear,
-} from "@/utils/tmdbHit";
+import { hitId, hitMediaType, hitTitle } from "@/utils/tmdbHit";
 import { confirm } from "@/composables/useConfirm";
 import { toast } from "@/composables/useToast";
 import { runTmdbTest } from "@/composables/useTmdbTest";
@@ -267,24 +258,14 @@ const emptyPlanDescription = computed(() => {
 
 const matchOpen = ref(false);
 const matchTarget = ref<PlanNeedsMatch | null>(null);
-const matchQuery = ref("");
 const matchSearchType = ref<"movie" | "tv">("movie");
-const matchSearching = ref(false);
 const matchApplying = ref(false);
-const candidates = ref<MediaOrganizeTmdbSearchHit[]>([]);
-const selectedCandidateKey = ref("");
-
-const matchTypeOptions = [
-  { value: "movie", label: "电影" },
-  { value: "tv", label: "剧集" },
-];
+const selectedCandidate = ref<MediaOrganizeTmdbSearchHit | null>(null);
 
 function openMatch(entry: PlanNeedsMatch) {
   matchTarget.value = entry;
-  matchQuery.value = entry.title || entry.dir_name || "";
   matchSearchType.value = entry.media_kind === "tv" ? "tv" : "movie";
-  candidates.value = [];
-  selectedCandidateKey.value = "";
+  selectedCandidate.value = null;
   matchOpen.value = true;
 }
 
@@ -317,33 +298,12 @@ function openMatchGroup(group: PlanGroup) {
 function closeMatch() {
   matchOpen.value = false;
   matchTarget.value = null;
-  candidates.value = [];
-  selectedCandidateKey.value = "";
-}
-
-async function searchMatchCandidates() {
-  const q = matchQuery.value.trim();
-  if (!q) {
-    toast.error("请输入片名或 TMDB ID");
-    return;
-  }
-  matchSearching.value = true;
-  try {
-    const results = await searchMediaOrganizeTmdb({ query: q, media_type: matchSearchType.value });
-    candidates.value = Array.isArray(results) ? results.slice(0, 20) : [];
-    selectedCandidateKey.value = candidates.value[0] ? hitKey(candidates.value[0]) : "";
-    if (!candidates.value.length) toast.error("没有找到候选，可尝试切换类型或直接输入 TMDB ID");
-  } catch (e) {
-    toast.error(getApiErrorMessage(e, "搜索失败"));
-  } finally {
-    matchSearching.value = false;
-  }
+  selectedCandidate.value = null;
 }
 
 async function applyMatchBinding() {
-  if (!matchTarget.value || !planTaskId.value || !selectedCandidateKey.value) return;
-  const hit = candidates.value.find((c) => hitKey(c) === selectedCandidateKey.value);
-  if (!hit) return;
+  const hit = selectedCandidate.value;
+  if (!matchTarget.value || !planTaskId.value || !hit) return;
   const selectedMediaType = hitMediaType(hit) === "tv" ? "tv" : "movie";
   matchApplying.value = true;
   try {
@@ -1643,52 +1603,17 @@ defineExpose({
         <div class="organize-match__target">
           为「{{ matchTarget.title || matchTarget.dir_name || "该作品" }}」选择 TMDB 影片
         </div>
-        <div class="organize-match__row">
-          <div class="organize-match__type">
-            <AppSelect v-model="matchSearchType" :options="matchTypeOptions" />
-          </div>
-          <div class="organize-match__query">
-            <AppInput
-              v-model="matchQuery"
-              placeholder="片名或 TMDB ID"
-              @keydown.enter.prevent="searchMatchCandidates"
-            />
-          </div>
-          <AppButton type="button" variant="secondary" :disabled="matchSearching" @click="searchMatchCandidates">
-            {{ matchSearching ? "搜索中…" : "搜索" }}
-          </AppButton>
-        </div>
-        <div class="organize-match__grid">
-          <button
-            v-for="hit in candidates"
-            :key="hitKey(hit)"
-            type="button"
-            class="organize-match__card"
-            :class="{ 'organize-match__card--active': selectedCandidateKey === hitKey(hit) }"
-            @click="selectedCandidateKey = hitKey(hit)"
-          >
-            <div class="organize-match__card-poster">
-              <img v-if="hitPosterURL(hit)" :src="hitPosterURL(hit)" :alt="hitTitle(hit)" loading="lazy" />
-              <span v-else class="organize-match__card-ph">无图</span>
-            </div>
-            <div class="organize-match__card-body">
-              <div class="organize-match__card-title" :title="hitTitle(hit)">{{ hitTitle(hit) }}</div>
-              <div class="organize-match__card-sub">
-                <span class="organize-match__hit-type" :data-type="hitMediaType(hit)">{{ hitTypeLabel(hit) }}</span>
-                <span v-if="hitYear(hit)">{{ hitYear(hit) }}</span>
-                <span class="organize-match__card-id">TMDB {{ hitId(hit) }}</span>
-              </div>
-            </div>
-          </button>
-          <p v-if="!candidates.length && !matchSearching" class="organize-match__empty">
-            填写片名或 TMDB ID 后点击「搜索」，可凭海报和类型选择
-          </p>
-        </div>
+        <TmdbMatchPicker
+          v-model="selectedCandidate"
+          v-model:media-type="matchSearchType"
+          mode="organize"
+          :initial-query="matchTarget.title || matchTarget.dir_name || ''"
+        />
         <div class="organize-match__foot">
           <AppButton
             type="button"
             variant="primary"
-            :disabled="!selectedCandidateKey || matchApplying"
+            :disabled="!selectedCandidate || matchApplying"
             @click="applyMatchBinding"
           >
             {{ matchApplying ? "绑定中…" : "绑定并更新计划" }}
@@ -2060,128 +1985,6 @@ defineExpose({
 .organize-match__target {
   margin-bottom: 12px;
   font-size: 13px;
-  color: var(--text-muted);
-}
-
-.organize-match__row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  margin-bottom: 12px;
-}
-
-.organize-match__type {
-  width: 96px;
-  flex: 0 0 96px;
-}
-
-.organize-match__query {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.organize-match__grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  max-height: 300px;
-  overflow-y: auto;
-}
-
-.organize-match__card {
-  display: flex;
-  gap: 10px;
-  padding: 8px;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-control);
-  background: var(--surface-sunken);
-  cursor: pointer;
-  text-align: left;
-  transition: border-color 0.15s;
-}
-
-.organize-match__card--active {
-  border-color: var(--brand);
-}
-
-.organize-match__card-poster {
-  width: 52px;
-  height: 74px;
-  flex: none;
-  border-radius: var(--radius-xs);
-  overflow: hidden;
-  background: color-mix(in srgb, var(--brand) 12%, var(--surface));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.organize-match__card-poster img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.organize-match__card-ph {
-  font-size: 10px;
-  color: var(--text-muted);
-}
-
-.organize-match__card-body {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.organize-match__card-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  line-height: 1.3;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.organize-match__card-sub {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.organize-match__hit-type {
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.organize-match__hit-type[data-type="tv"] {
-  background: color-mix(in srgb, #8b5cf6 15%, var(--surface));
-  color: #8b5cf6;
-}
-
-.organize-match__hit-type[data-type="movie"] {
-  background: color-mix(in srgb, var(--brand) 15%, var(--surface));
-  color: var(--brand);
-}
-
-.organize-match__card-id {
-  color: var(--text-muted);
-}
-
-.organize-match__empty {
-  grid-column: 1 / -1;
-  margin: 0;
-  padding: 24px 0;
-  text-align: center;
-  font-size: 12px;
   color: var(--text-muted);
 }
 
