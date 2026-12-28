@@ -9,5 +9,6 @@ staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
 
 lpp_build_standard_plugin "$staging" vod-sources
-lpp_copy_layout "$staging" vod-sources ui
+web/node_modules/.bin/vite build plugins/vod-sources/ui --base ./
+lpp_copy_layout "$staging" vod-sources ui/dist
 lpp_package "$staging" "dist/vod-sources-$version.lpp" 2026-12-24

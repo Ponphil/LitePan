@@ -1,5 +1,5 @@
 import { ref } from "vue";
-import { requestHostAPI, requestPluginTool } from "./bridge";
+import { requestHostAPI, requestHostTool } from "../../../internal/bridge";
 import type {
   CoverAccount,
   CoverFile,
@@ -50,7 +50,7 @@ function writeStyle(style: CoverStyle) {
 }
 
 async function toolData<T>(input: Record<string, unknown>): Promise<T> {
-  const response = await requestPluginTool<T>(input);
+  const response = await requestHostTool<T>("ui", input);
   if (!response.ok) throw new Error("插件工具执行失败");
   if (response.data === undefined) throw new Error("插件工具未返回数据");
   return response.data;

@@ -1,3 +1,5 @@
+import { hostConfirm, hostToast, notifyHostHeight, notifyHostReady, pickFile, requestHostTool } from "../../internal/bridge";
+
 (() => {
   "use strict";
 
@@ -8,14 +10,6 @@
     name: string;
     size?: number;
     is_dir?: boolean;
-  }
-
-  interface PickedFile {
-    accountId: number;
-    accountName: string;
-    parentId: string;
-    path: string;
-    file: HostFile;
   }
 
   interface SelectedFile {
@@ -146,29 +140,6 @@
     searchCompleted: boolean;
   }
 
-  interface HostReplyMessage {
-    type?: string;
-    id?: number;
-    ok?: boolean;
-    data?: unknown;
-    error?: unknown;
-  }
-
-  interface ToolReply<T> {
-    ok?: boolean;
-    title?: string;
-    summary?: string;
-    data?: T;
-  }
-
-  interface HostConfirmOptions {
-    title: string;
-    message: string;
-    confirmText: string;
-    cancelText: string;
-    danger: boolean;
-  }
-
   const $ = <T extends Element = HTMLElement>(selector: string, root: ParentNode = document): T => (
     root.querySelector(selector) as T
   );
@@ -188,27 +159,6 @@
   const SOURCE_SHORT_LABELS: Record<string, string> = { thunder: "迅雷", assrt: "ASSRT" };
   const ASSRT_TOKEN_KEY = "litepan.subtitle-search.assrt-token";
 
-  let messageSeq = 0;
-  const pending = new Map<number, { resolve: (value: unknown) => void; reject: (reason?: unknown) => void }>();
-  window.addEventListener("message", (event) => {
-    const message = event.data as HostReplyMessage | null | undefined;
-    if (!message || message.type !== "litepan:reply" || typeof message.id !== "number") return;
-    const entry = pending.get(message.id);
-    if (!entry) return;
-    pending.delete(message.id);
-    if (message.ok) entry.resolve(message.data);
-    else entry.reject(new Error(typeof message.error === "string" ? message.error : "请求失败"));
-  });
-
-  function postToHost<T = unknown>(message: Record<string, unknown>): Promise<T> {
-    if (window.parent === window) return Promise.reject(new Error("只能在 LitePan 字幕查找插件界面中运行"));
-    const id = ++messageSeq;
-    return new Promise<T>((resolve, reject) => {
-      pending.set(id, { resolve: (value) => resolve(value as T), reject });
-      window.parent.postMessage({ ...message, id }, "*");
-    });
-  }
-
   let readySent = false;
   const MIN_INSPECT_VISIBLE_MS = 900;
   function reportHeight() {
@@ -216,8 +166,8 @@
     const app = document.getElementById("app");
     const height = Math.ceil(app?.getBoundingClientRect().height || document.documentElement.scrollHeight || 0);
     if (height > 0) {
-      window.parent.postMessage({ type: "litepan:resize", height }, "*");
-      if (!readySent) { readySent = true; window.parent.postMessage({ type: "litepan:ready", height }, "*"); }
+      notifyHostHeight(height);
+      if (!readySent) { readySent = true; notifyHostReady(height); }
     }
   }
 
@@ -227,16 +177,8 @@
     requestAnimationFrame(reportHeight);
   }
 
-  function hostConfirm(options: HostConfirmOptions): Promise<boolean> {
-    return postToHost<boolean>({ type: "litepan:confirm", options }).catch(() => false);
-  }
-
-  function hostToast(kind: string, message: string) {
-    window.parent.postMessage({ type: "litepan:toast", kind, message }, "*");
-  }
-
   async function runTool<T = unknown>(input: Record<string, unknown>): Promise<T> {
-    const response = await postToHost<ToolReply<T>>({ type: "litepan:tool", tool: "ui", input });
+    const response = await requestHostTool<T>("ui", input);
     if (!response || response.ok !== true) {
       const message = response?.summary || response?.title || "插件工具执行失败";
       throw new Error(message);
@@ -249,7 +191,7 @@
   }
 
   let toastTimer: number | undefined;
-  function toast(message: string, kind = "warning") {
+  function toast(message: string, kind: "warning" | "error" = "warning") {
     if (window.parent !== window) hostToast(kind, message);
     else {
       const element = $("#toast");
@@ -394,8 +336,7 @@
   async function openPicker() {
     if (state.inspecting) return;
     try {
-      const picked = await postToHost<PickedFile>({
-        type: "litepan:pick-file",
+      const picked = await pickFile({
         accountId: state.accountId,
         initialPath: state.selectedFile?.path || "",
       });
@@ -798,7 +739,7 @@
           confirmText: "覆盖",
           cancelText: "取消",
           danger: true,
-        });
+        }).catch(() => false);
         if (!accepted) return;
         state.saving = true;
         if (button) { button.disabled = true; button.textContent = "保存中…"; }

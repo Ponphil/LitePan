@@ -1,15 +1,12 @@
-export {};
+import { hostConfirm, notifyHostHeight, notifyHostReady, requestHostContext, requestHostTool } from "../../internal/bridge";
+
 type Summary = { name: string; count: number; groups: number; sample: string[]; skipped: number; updated?: string };
 type ManualChannel = { name: string; group: string };
 type ListData = { subscriptions: Summary[]; manual_channels: ManualChannel[] };
-type Reply = { ok: boolean; summary?: string; data?: unknown };
-const hostWindow = window.parent;
-const originURL = location.origin;
 const field = (id: string) => document.getElementById(id) as HTMLInputElement;
 const saveButton = document.querySelector<HTMLButtonElement>("#save")!;
 const main = document.querySelector("main")!;
-const waiters = new Map<number, { resolve: (x: unknown) => void; reject: (e: Error) => void }>();
-let seq = 0, working = false;
+let working = false;
 
 (() => {
   const queryTheme = new URLSearchParams(location.search).get("theme");
@@ -29,27 +26,8 @@ let seq = 0, working = false;
   } catch { /* cross-origin embed: keep query/system theme */ }
 })();
 
-function post(type: string, fields: Record<string, unknown> = {}) {
-  hostWindow.postMessage({type, ...fields}, originURL);
-}
-function request<T>(type: string, fields: Record<string, unknown> = {}): Promise<T> {
-  if (hostWindow === window) return Promise.reject(new Error("请在 LitePan 增强工具中打开"));
-  const id = ++seq;
-  return new Promise((resolve, reject) => {
-    waiters.set(id, {resolve: value => resolve(value as T), reject});
-    post(type, {...fields, id});
-  });
-}
-window.addEventListener("message", e => {
-  if (e.origin !== originURL || e.source !== hostWindow || e.data?.type !== "litepan:reply") return;
-  const waiter = waiters.get(e.data.id);
-  if (!waiter) return;
-  waiters.delete(e.data.id);
-  if (e.data.ok) waiter.resolve(e.data.data);
-  else waiter.reject(new Error(e.data.error || "宿主请求失败"));
-});
 async function manage<T>(action: string, extra: Record<string,string> = {}): Promise<T> {
-  const r = await request<Reply>("litepan:tool", {tool:"manage",input:{action,...extra}});
+  const r = await requestHostTool<T>("manage", {action,...extra});
   if (!r.ok) throw new Error(r.summary || "订阅操作失败");
   return r.data as T;
 }
@@ -123,7 +101,7 @@ function render(data: ListData) {
     for (const [action,label] of [["refresh","刷新"],["remove","移除"]]) {
       const button = document.createElement("button"); button.type = "button"; button.className = action === "remove" ? "link danger" : "link"; button.textContent = label;
       button.onclick = () => void run(async () => {
-        if (action === "remove" && !await request<boolean>("litepan:confirm", {options:{title:"移除直播订阅",message:`移除「${s.name}」及它的频道目录？`,danger:true,confirmText:"移除"}})) return;
+        if (action === "remove" && !await hostConfirm({title:"移除直播订阅",message:`移除「${s.name}」及它的频道目录？`,danger:true,confirmText:"移除"})) return;
         status(`${label}中…`);
         render(await manage<ListData>(action,{name:s.name}));
         status(action === "remove" ? "订阅已移除" : "频道表已更新");
@@ -145,7 +123,7 @@ function render(data: ListData) {
     text.append(title, meta);
     const button = document.createElement("button"); button.type = "button"; button.className = "link danger"; button.textContent = "移除";
     button.onclick = () => void run(async () => {
-      if (!await request<boolean>("litepan:confirm", {options:{title:"移除手动频道",message:`移除「${channel.group} / ${channel.name}」？`,danger:true,confirmText:"移除"}})) return;
+      if (!await hostConfirm({title:"移除手动频道",message:`移除「${channel.group} / ${channel.name}」？`,danger:true,confirmText:"移除"})) return;
       render(await manage<ListData>("remove-channel", {group: channel.group, name: channel.name}));
       status("手动频道已移除", false, "channel-status");
     }, "channel-status");
@@ -192,10 +170,10 @@ document.getElementById("add-channel")!.onclick = () => void run(async () => {
   status("频道已添加，可前往虚拟媒体源播放。", false, "channel-status");
 }, "channel-status");
 const height = () => Math.ceil(main.getBoundingClientRect().height);
-new ResizeObserver(() => post("litepan:resize",{height:height()})).observe(main);
-post("litepan:ready",{height:height()});
+new ResizeObserver(() => notifyHostHeight(height())).observe(main);
+notifyHostReady(height());
 void run(async () => render(await manage<ListData>("list")));
-void request<{virtual_media:{active_accounts:number}}>("litepan:context").then(x => {
+void requestHostContext().then(x => {
   if (x.virtual_media.active_accounts) return;
   const el = field("account"); el.hidden = false; el.textContent = "请在存储管理中添加或启用一个「虚拟媒体源」账号。";
 }).catch(() => {});

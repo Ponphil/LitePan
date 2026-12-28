@@ -1,18 +1,11 @@
 package main
 
 import (
-	"bufio"
-	"encoding/json"
 	"fmt"
 	"os"
-)
 
-type invokeRequest struct {
-	Type      string         `json:"type"`
-	RequestID string         `json:"request_id"`
-	Tool      string         `json:"tool"`
-	Input     map[string]any `json:"input"`
-}
+	"litepan/plugins/internal/pluginrpc"
+)
 
 type resultItem struct {
 	Label string `json:"label"`
@@ -28,31 +21,11 @@ type toolResult struct {
 	Data    any          `json:"data,omitempty"`
 }
 
-type wireResult struct {
-	Type      string      `json:"type"`
-	RequestID string      `json:"request_id"`
-	Message   string      `json:"message,omitempty"`
-	Result    *toolResult `json:"result,omitempty"`
-}
-
 func main() {
-	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 64<<10), 16<<20)
-	writer := json.NewEncoder(os.Stdout)
-	for scanner.Scan() {
-		var request invokeRequest
-		if err := json.Unmarshal(scanner.Bytes(), &request); err != nil {
-			_ = writer.Encode(wireResult{Type: "error", Message: "请求格式不正确"})
-			continue
-		}
-		if request.Type != "invoke" || request.RequestID == "" {
-			_ = writer.Encode(wireResult{Type: "error", RequestID: request.RequestID, Message: "请求类型不正确"})
-			continue
-		}
-		result := safeHandle(request.Tool, request.Input)
-		_ = writer.Encode(wireResult{Type: "result", RequestID: request.RequestID, Result: &result})
-	}
-	if err := scanner.Err(); err != nil {
+	err := pluginrpc.Serve(pluginrpc.Options{MaxLine: 16 << 20, RequireID: true}, func(req pluginrpc.Request) (any, error) {
+		return safeHandle(req.Tool, req.Input), nil
+	})
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "stdin:", err)
 	}
 }

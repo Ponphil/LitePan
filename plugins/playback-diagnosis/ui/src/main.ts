@@ -3,7 +3,7 @@ import "@/styles/base.css";
 import "@/styles/buttons.css";
 import "@/styles/skins/brutal.css";
 import "./page.css";
-import { hostToast, notifyHostHeight, notifyHostReady, pickFile, requestHostAPI, requestHostTool, setHostBusy, type FilePick, type HostToolResult } from "./bridge";
+import { hostToast, notifyHostHeight, notifyHostReady, pickFile, requestHostAPI, requestHostTool, setHostBusy, type FilePick, type HostToolResult } from "../../../internal/bridge";
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get("theme") === "dark" ? "dark" : "light";
@@ -147,7 +147,11 @@ pickButton.addEventListener("click", async () => {
   if (running) return;
   try {
     showError("");
-    const picked = await pickFile(selection?.accountId ?? null, selection?.path ?? "");
+    const picked = await pickFile({
+      title: "选择媒体文件",
+      initialPath: selection?.path ?? "",
+      ...(selection?.accountId && Number.isFinite(selection.accountId) ? { accountId: selection.accountId } : {}),
+    });
     if (!picked || !picked.file?.id) return;
     selection = picked;
     const accountName = picked.accountName || "网盘";
@@ -178,7 +182,7 @@ runButton.addEventListener("click", async () => {
   setRunning(true);
   resultBox.hidden = true;
   try {
-    const result = await requestHostTool({
+    const result = await requestHostTool("playback-diagnosis", {
       account_id: selection.accountId,
       file_id: selection.file.id,
       user_agent: effectiveUserAgent,

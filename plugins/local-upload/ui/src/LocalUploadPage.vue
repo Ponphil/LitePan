@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import AppButton from "@/components/base/AppButton.vue";
-import { hostConfirm, hostToast, notifyHostHeight, notifyHostReady, requestHostAPI } from "./bridge";
+import { hostConfirm, hostToast, notifyHostHeight, notifyHostReady, requestHostAPI } from "../../../internal/bridge";
 import type { LocalUploadMapping, LocalUploadMappings } from "./types";
 
 const mappings = ref<LocalUploadMapping[]>([]);

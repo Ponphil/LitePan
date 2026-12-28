@@ -10,7 +10,7 @@ import {
   type CleanupRisk,
   type CleanupScanReport,
 } from "./types";
-import { hostConfirm, hostToast, notifyHostHeight, notifyHostReady, requestHostTool, setHostBusy } from "./bridge";
+import { hostConfirm, hostToast, notifyHostHeight, notifyHostReady, requestHostTool, setHostBusy } from "../../../internal/bridge";
 import { clearCoverDraft, loadCoverDraft, summarizeCoverDraft, type CoverDraftSummary } from "../../../internal/coverdraft/persistence";
 
 const POSTER_DRAFT_ITEM_ID = "browser:cover-extract-draft";

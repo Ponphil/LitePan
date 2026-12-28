@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -19,21 +18,8 @@ import (
 	"time"
 
 	"litepan/plugins/internal/ffmpegrt"
+	"litepan/plugins/internal/pluginrpc"
 )
-
-type invokeRequest struct {
-	Type      string         `json:"type"`
-	RequestID string         `json:"request_id"`
-	Tool      string         `json:"tool"`
-	Input     map[string]any `json:"input"`
-}
-
-type wireResult struct {
-	Type      string      `json:"type"`
-	RequestID string      `json:"request_id,omitempty"`
-	Result    *toolResult `json:"result,omitempty"`
-	Message   string      `json:"message,omitempty"`
-}
 
 type toolResult struct {
 	OK    bool           `json:"ok"`
@@ -55,36 +41,23 @@ func main() {
 		baseURL: strings.TrimRight(os.Getenv("LITEPAN_API_BASE_URL"), "/"),
 		token:   os.Getenv("LITEPAN_PLUGIN_TOKEN"),
 	}
-	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 64<<10), 16<<20)
-	writer := json.NewEncoder(os.Stdout)
-	for scanner.Scan() {
-		var request invokeRequest
-		if err := json.Unmarshal(scanner.Bytes(), &request); err != nil || request.Type != "invoke" {
-			_ = writer.Encode(wireResult{Type: "error", Message: "请求格式不正确"})
-			continue
-		}
-		result, err := run(env, request)
-		if err != nil {
-			_ = writer.Encode(wireResult{Type: "error", RequestID: request.RequestID, Message: err.Error()})
-			continue
-		}
-		_ = writer.Encode(wireResult{Type: "result", RequestID: request.RequestID, Result: result})
-	}
+	_ = pluginrpc.Serve(pluginrpc.Options{MaxLine: 16 << 20}, func(req pluginrpc.Request) (any, error) {
+		return run(env, req.Input)
+	})
 }
 
-func run(env pluginEnv, request invokeRequest) (*toolResult, error) {
+func run(env pluginEnv, input map[string]any) (*toolResult, error) {
 	if env.baseURL == "" || env.token == "" {
 		return nil, errors.New("缺少宿主 API 配置")
 	}
-	action := textValue(request.Input["action"])
+	action := textValue(input["action"])
 	switch action {
 	case "probe":
-		return probeAction(env, request.Input)
+		return probeAction(env, input)
 	case "extract":
-		return extractAction(env, request.Input)
+		return extractAction(env, input)
 	case "save_poster":
-		return savePosterAction(env, request.Input)
+		return savePosterAction(env, input)
 	default:
 		return nil, fmt.Errorf("未知的视频海报操作：%s", action)
 	}

@@ -12,7 +12,12 @@
     <main id="view"><p class="empty-box">正在加载…</p></main>
     <p class="footnote">加入片库后，可在「虚拟媒体源 → 在线片库」查看；首次使用请先添加「虚拟媒体源」账号。</p>
   </div>
-  <script>
+  <script type="module">
+    import {
+      hostConfirm, hostToast as toast, notifyHostHeight, notifyHostReady,
+      requestHostContext, requestHostTool as tool, setHostBusy,
+    } from "../../internal/bridge";
+
     (() => {
       // 宿主通过 ?theme= 传当前主题；同源时跟随宿主 data-theme 变化，无需重开弹窗。
       const queryTheme = new URLSearchParams(location.search).get('theme');
@@ -32,8 +37,6 @@
       const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
       const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
       const viewEl = document.getElementById('view');
-      const pending = new Map();
-      let seq = 0;
       let state = { sources: [], library: [] };
       let tab = 'search';
       let libraryFilter = '全部';
@@ -59,38 +62,15 @@
       const host = window.parent;
       if (host === window) document.querySelector('.footnote').textContent = '请从 LitePan 管理后台的插件入口打开此页面。';
 
-      window.addEventListener('message', (event) => {
-        if (event.source !== host) return;
-        const message = event.data;
-        if (!message || message.type !== 'litepan:reply' || typeof message.id !== 'number') return;
-        const waiter = pending.get(message.id);
-        if (!waiter) return;
-        pending.delete(message.id);
-        if (message.ok) waiter.resolve(message.data);
-        else waiter.reject(new Error(typeof message.error === 'string' ? message.error : '请求失败'));
-      });
-
-      function request(message) {
-        if (host === window) return Promise.reject(new Error('请从 LitePan 插件界面中运行'));
-        const id = ++seq;
-        return new Promise((resolve, reject) => {
-          pending.set(id, { resolve, reject });
-          host.postMessage(Object.assign({}, message, { id }), '*');
-        });
-      }
-      function tool(name, input) { return request({ type: 'litepan:tool', tool: name, input: input || {} }); }
-      function post(type, payload) { if (host !== window) host.postMessage(Object.assign({ type }, payload || {}), '*'); }
-      function toast(kind, message) { post('litepan:toast', { kind, message }); }
-      function hostConfirm(options) { return request({ type: 'litepan:confirm', options }); }
       function setBusy(delta) {
         busyDepth = Math.max(0, busyDepth + delta);
-        post('litepan:busy', { busy: busyDepth > 0 });
+        setHostBusy(busyDepth > 0);
       }
       function docHeight() {
         // scrollHeight 是整数，会舍掉小数；398.3px 的内容只报 398 时 iframe 根会多出 0.3px 的滚动条。
         return Math.max(120, Math.ceil(document.querySelector('.app').getBoundingClientRect().height));
       }
-      function syncHeight() { post('litepan:resize', { height: docHeight() }); }
+      function syncHeight() { notifyHostHeight(docHeight()); }
       function scheduleHeight() { requestAnimationFrame(syncHeight); }
 
       function normalizeState(data) {
@@ -426,7 +406,7 @@
         const mine = ++contextLoadSeq;
         try {
           const context = await Promise.race([
-            request({ type: 'litepan:context' }),
+            requestHostContext(),
             new Promise((resolve) => setTimeout(() => resolve(null), 700)),
           ]);
           if (mine !== contextLoadSeq || !context) return;
@@ -851,7 +831,7 @@
         } catch (error) {
           viewEl.innerHTML = `<p class="error-line">${esc(error.message || '加载失败')}</p>`;
         }
-        post('litepan:ready', { height: docHeight() });
+        notifyHostReady(docHeight());
         if (window.ResizeObserver) new ResizeObserver(scheduleHeight).observe(document.body);
       }
       boot();

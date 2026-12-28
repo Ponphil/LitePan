@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { addCoverFile, coverAccounts, coverExtractApi, coverFiles, loadCoverAccounts } from "./coverApi";
 import type { CoverFile, CoverFrame, CoverRuntime, CoverStyle } from "./types";
-import { hostConfirm, hostToast, requestHostAPI, requestHostClose } from "./bridge";
+import { hostConfirm, hostToast, requestHostAPI, requestHostClose } from "../../../internal/bridge";
 import { clearCoverDraft, loadCoverDraft, saveCoverDraft } from "../../../internal/coverdraft/persistence";
 import { canvasToJPEG, createCoverPoster, type CoverPosterFocus } from "./coverPoster";
 import AppButton from "@/components/base/AppButton.vue";

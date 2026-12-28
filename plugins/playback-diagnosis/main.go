@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,16 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"litepan/plugins/internal/pluginrpc"
 )
 
 const pluginVersion = "1.0"
-
-type invokeRequest struct {
-	Type      string         `json:"type"`
-	RequestID string         `json:"request_id"`
-	Tool      string         `json:"tool"`
-	Input     map[string]any `json:"input"`
-}
 
 type resultItem struct {
 	Label string `json:"label"`
@@ -36,13 +30,6 @@ type toolResult struct {
 	Summary string       `json:"summary"`
 	Items   []resultItem `json:"items"`
 	Notes   []string     `json:"notes,omitempty"`
-}
-
-type wireResult struct {
-	Type      string      `json:"type"`
-	RequestID string      `json:"request_id"`
-	Message   string      `json:"message,omitempty"`
-	Result    *toolResult `json:"result,omitempty"`
 }
 
 type apiEnvelope struct {
@@ -117,43 +104,26 @@ func main() {
 		token:   os.Getenv("LITEPAN_PLUGIN_TOKEN"),
 		client:  &http.Client{Timeout: 15 * time.Second},
 	}
-	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 64<<10), 1<<20)
-	writer := json.NewEncoder(os.Stdout)
-	for scanner.Scan() {
-		var request invokeRequest
-		if err := json.Unmarshal(scanner.Bytes(), &request); err != nil {
-			_ = writer.Encode(wireResult{Type: "error", Message: "请求格式不正确"})
-			continue
-		}
-		if request.Type != "invoke" || request.RequestID == "" {
-			_ = writer.Encode(wireResult{Type: "error", RequestID: request.RequestID, Message: "请求类型不正确"})
-			continue
-		}
-		result, err := runDiagnosis(api, request)
-		if err != nil {
-			_ = writer.Encode(wireResult{Type: "error", RequestID: request.RequestID, Message: err.Error()})
-			continue
-		}
-		_ = writer.Encode(wireResult{Type: "result", RequestID: request.RequestID, Result: result})
-	}
+	_ = pluginrpc.Serve(pluginrpc.Options{MaxLine: 1 << 20, RequireID: true}, func(req pluginrpc.Request) (any, error) {
+		return runDiagnosis(api, req.Input)
+	})
 }
 
-func runDiagnosis(api *apiClient, request invokeRequest) (*toolResult, error) {
+func runDiagnosis(api *apiClient, input map[string]any) (*toolResult, error) {
 	if api.baseURL == "" || api.token == "" {
 		return nil, errors.New("缺少宿主 API 配置")
 	}
-	accountID, ok := numberValue(request.Input["account_id"])
+	accountID, ok := numberValue(input["account_id"])
 	if !ok || accountID <= 0 {
 		return nil, errors.New("请选择网盘账号")
 	}
-	fileID, _ := request.Input["file_id"].(string)
+	fileID, _ := input["file_id"].(string)
 	if strings.TrimSpace(fileID) == "" {
 		return nil, errors.New("请选择要诊断的文件")
 	}
-	userAgent, _ := request.Input["user_agent"].(string)
+	userAgent, _ := input["user_agent"].(string)
 	userAgent = strings.TrimSpace(userAgent)
-	overrideUserAgent, _ := request.Input["override_user_agent"].(bool)
+	overrideUserAgent, _ := input["override_user_agent"].(bool)
 
 	var meta struct {
 		APIVersion    int      `json:"api_version"`
