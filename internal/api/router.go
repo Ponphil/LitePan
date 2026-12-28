@@ -627,7 +627,7 @@ func serveCompressedAsset(w http.ResponseWriter, r *http.Request, fsys fs.FS, up
 		return
 	}
 
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	setStaticCacheHeader(w, upath)
 	w.Header().Set("Content-Type", staticContentType(upath))
 	w.Header().Set("Vary", "Accept-Encoding")
 	if acceptsGzip(r.Header.Get("Accept-Encoding")) {

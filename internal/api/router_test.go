@@ -30,8 +30,9 @@ func TestSPAHandlerCompressedAsset(t *testing.T) {
 	}
 
 	fsys := fstest.MapFS{
-		"index.html":       {Data: []byte("<main>LitePan</main>")},
-		"assets/app.js.gz": {Data: compressed.Bytes()},
+		"index.html":             {Data: []byte("<main>LitePan</main>")},
+		"assets/app.js.gz":       {Data: compressed.Bytes()},
+		"static/img/logo.svg.gz": {Data: compressed.Bytes()},
 	}
 	handler := spaHandler(fsys)
 
@@ -79,6 +80,20 @@ func TestSPAHandlerCompressedAsset(t *testing.T) {
 		}
 		if !bytes.Equal(response.Body.Bytes(), source) {
 			t.Fatalf("body = %q", response.Body.Bytes())
+		}
+	})
+
+	t.Run("非assets压缩资源不设immutable强缓存", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, "/static/img/logo.svg", nil)
+		request.Header.Set("Accept-Encoding", "gzip")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+
+		if response.Code != http.StatusOK {
+			t.Fatalf("status = %d", response.Code)
+		}
+		if got := response.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Fatalf("Cache-Control = %q, want no-cache", got)
 		}
 	})
 
