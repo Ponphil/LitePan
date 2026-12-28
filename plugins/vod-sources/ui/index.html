@@ -824,7 +824,7 @@
         try {
           await refreshState();
           tab = 'search';
-          if (!state.sources.length) { settingsOpen = true; settingsPanel = 'add'; }
+          settingsOpen = !state.sources.length;
           // 首帧先确定虚拟账号状态，避免提示条出现前后高度跳变。
           await loadHostContext();
           render();
