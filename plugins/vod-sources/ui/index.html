@@ -15,7 +15,7 @@
   <script type="module">
     import {
       hostConfirm, hostToast as toast, notifyHostHeight, notifyHostReady,
-      requestHostContext, requestHostTool as tool, setHostBusy,
+      requestHostContext, requestHostTool as tool, setHostBusy, setHostPluginProxy,
     } from "../../internal/bridge";
 
     (() => {
@@ -45,6 +45,8 @@
       let moveItemId = null;
       let movePath = '';
       let virtualAccountState = 'unknown';
+      let proxyState = null;
+      let proxyUpdating = false;
       let contextLoadSeq = 0;
       let busyDepth = 0;
       let search = { keyword: '', results: [], groups: [], failures: [], searched: 0, truncated: false, done: false, loading: false };
@@ -395,6 +397,18 @@
         return `<div class="virtual-warning" role="status">${esc(message)}</div>`;
       }
 
+      function proxyRowHTML() {
+        if (!proxyState || !proxyState.supported) return '';
+        const ready = Boolean(proxyState.global_proxy_ready);
+        const hint = ready ? '源站搜索、检测与播放解析经系统统一代理' : '请先在系统设置开启全局代理';
+        return `<div class="proxy-row" title="由「系统设置 → 其他设置 → 全局代理」统一配置">
+          <span class="proxy-row__label">使用全局代理</span>
+          <span class="proxy-row__hint">${hint}</span>
+          <span class="proxy-row__spacer"></span>
+          <button type="button" class="proxy-switch" role="switch" aria-label="使用全局代理" aria-checked="${proxyState.use_global_proxy ? 'true' : 'false'}" data-action="toggle-global-proxy"${!ready || proxyUpdating ? ' disabled' : ''}></button>
+        </div>`;
+      }
+
       function footnoteText() {
         if (virtualAccountState === 'available') return '已添加虚拟媒体源账号；加入片库后，在「虚拟媒体源 → 在线片库」查看。';
         if (virtualAccountState === 'inactive') return '「虚拟媒体源」账号已停用；请到「存储管理」启用后在「虚拟媒体源 → 在线片库」查看。';
@@ -414,6 +428,7 @@
           const active = Number(info.active_accounts) || 0;
           const total = Number(info.total_accounts) || 0;
           virtualAccountState = active > 0 ? 'available' : total > 0 ? 'inactive' : 'missing';
+          if (context.plugin_proxy && context.plugin_proxy.supported) proxyState = context.plugin_proxy;
         } catch (error) { /* 旧宿主没有 context 或独立打开：保持普通提示 */ }
       }
 
@@ -463,8 +478,24 @@
         return `<section class="settings-page">
           ${pageHeadHTML('点播源管理', '管理点播源接口，或导入订阅。', back)}
           ${virtualWarningHTML()}
+          ${list ? proxyRowHTML() : ''}
           ${list ? `<div class="settings-toolbar"><button type="button" class="tool-btn" data-action="settings-panel" data-panel="add">＋ 添加源</button><button type="button" class="tool-btn" data-action="settings-panel" data-panel="import">导入订阅</button><span class="tool-spacer"></span><span class="tool-count">已启用 ${enabled} 个源</span></div>${sourceListHTML()}` : settingsFormHTML()}
         </section>`;
+      }
+
+      async function toggleGlobalProxy() {
+        if (!proxyState || !proxyState.global_proxy_ready || proxyUpdating) return;
+        proxyUpdating = true;
+        render();
+        try {
+          const next = await setHostPluginProxy(!proxyState.use_global_proxy);
+          if (next && next.supported) proxyState = next;
+        } catch (error) {
+          toast('error', error && error.message ? error.message : '修改全局代理失败');
+        } finally {
+          proxyUpdating = false;
+          render();
+        }
       }
 
       function moveViewHTML() {
@@ -751,6 +782,8 @@
           settingsOpen = false; settingsPanel = 'list'; render();
         } else if (action === 'settings-panel') {
           settingsPanel = button.dataset.panel; render();
+        } else if (action === 'toggle-global-proxy') {
+          await toggleGlobalProxy();
         } else if (action === 'filter-library') {
           libraryFilter = button.dataset.dir; render();
         } else if (action === 'toggle-invalid') {

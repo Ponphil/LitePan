@@ -7,8 +7,11 @@ import {
   hostToast,
   notifyHostHeight,
   notifyHostReady,
+  requestHostContext,
   requestHostTool,
   setHostBusy,
+  setHostPluginProxy,
+  type HostPluginProxy,
 } from "../../../internal/bridge";
 import PlatformIcon from "./PlatformIcon.vue";
 import type { ChannelItem, DeliveryLogItem, NotifyState, ProviderType, ScopeConfig } from "./types";
@@ -128,6 +131,11 @@ const formName = ref("");
 const formEnabled = ref(true);
 const formConfig = ref<Record<string, string>>({});
 const formScopes = ref<ScopeConfig>(defaultScopes());
+const proxyMenuRef = ref<HTMLElement | null>(null);
+const proxyMenuToggleRef = ref<HTMLButtonElement | null>(null);
+const proxyMenuOpen = ref(false);
+const proxyState = ref<HostPluginProxy | null>(null);
+const proxyUpdating = ref(false);
 
 let resizeObserver: ResizeObserver | null = null;
 let readySent = false;
@@ -147,6 +155,11 @@ const activeChannel = computed(() =>
 const hasSelectedScopes = computed(
   () => formScopes.value.alerts || formScopes.value.automation || formScopes.value.completed,
 );
+
+const proxyHint = computed(() => {
+  if (!proxyState.value) return "";
+  return proxyState.value.global_proxy_ready ? "由系统设置统一配置" : "请先在系统设置开启全局代理";
+});
 
 function channelFor(type: ProviderType): ChannelItem | undefined {
   return channels.value.find((channel) => channel.type === type);
@@ -199,6 +212,46 @@ async function loadInitial() {
     hostToast("error", errorMessage(err, "读取推送配置失败"));
   } finally {
     loading.value = false;
+  }
+}
+
+async function loadHostProxy() {
+  try {
+    const context = await requestHostContext();
+    if (context.plugin_proxy?.supported) proxyState.value = context.plugin_proxy;
+  } catch {
+    // 旧宿主或独立打开时没有插件代理状态，菜单保持隐藏。
+  }
+}
+
+function toggleProxyMenu() {
+  proxyMenuOpen.value = !proxyMenuOpen.value;
+}
+
+function handleProxyPointerDown(event: PointerEvent) {
+  if (!proxyMenuOpen.value) return;
+  const target = event.target;
+  if (target instanceof Node && proxyMenuRef.value?.contains(target)) return;
+  proxyMenuOpen.value = false;
+}
+
+function handleProxyKeydown(event: KeyboardEvent) {
+  if (event.key !== "Escape" || !proxyMenuOpen.value) return;
+  proxyMenuOpen.value = false;
+  proxyMenuToggleRef.value?.focus();
+}
+
+async function togglePluginProxy() {
+  const current = proxyState.value;
+  if (!current?.global_proxy_ready || proxyUpdating.value) return;
+  proxyUpdating.value = true;
+  try {
+    const next = await setHostPluginProxy(!current.use_global_proxy);
+    if (next.supported) proxyState.value = next;
+  } catch (error) {
+    hostToast("error", errorMessage(error, "修改全局代理失败"));
+  } finally {
+    proxyUpdating.value = false;
   }
 }
 
@@ -319,10 +372,13 @@ async function clearLogs() {
 }
 
 onMounted(async () => {
+  document.addEventListener("pointerdown", handleProxyPointerDown, true);
+  document.addEventListener("keydown", handleProxyKeydown);
   if (rootRef.value) {
     resizeObserver = new ResizeObserver(reportHeight);
     resizeObserver.observe(rootRef.value);
   }
+  void loadHostProxy();
   await loadInitial();
   await nextTick();
   requestAnimationFrame(() => {
@@ -340,11 +396,13 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
+  document.removeEventListener("pointerdown", handleProxyPointerDown, true);
+  document.removeEventListener("keydown", handleProxyKeydown);
 });
 </script>
 
 <template>
-  <main ref="rootRef" class="np-page">
+  <main ref="rootRef" class="np-page" :class="{ 'has-settings-menu': proxyState?.supported }">
     <header class="np-topbar">
       <div class="np-tabs" role="tablist" aria-label="消息推送页面">
         <button
@@ -379,6 +437,41 @@ onBeforeUnmount(() => {
         清空记录
       </button>
     </header>
+
+    <div v-if="proxyState?.supported" ref="proxyMenuRef" class="np-settings-menu">
+      <button
+        ref="proxyMenuToggleRef"
+        class="np-settings-menu__toggle"
+        type="button"
+        aria-label="设置"
+        aria-haspopup="dialog"
+        :aria-expanded="proxyMenuOpen"
+        aria-controls="np-proxy-menu"
+        title="设置"
+        @click="toggleProxyMenu"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        </svg>
+      </button>
+      <div v-if="proxyMenuOpen" id="np-proxy-menu" class="np-settings-menu__panel" role="dialog" aria-label="设置">
+        <div class="np-settings-menu__row">
+          <span class="np-settings-menu__copy">
+            <span class="np-settings-menu__title">使用全局代理</span>
+            <span class="np-settings-menu__hint">{{ proxyHint }}</span>
+          </span>
+          <button
+            class="np-proxy-switch"
+            type="button"
+            role="switch"
+            :aria-checked="proxyState?.use_global_proxy"
+            aria-label="使用全局代理"
+            :disabled="!proxyState?.global_proxy_ready || proxyUpdating"
+            @click="togglePluginProxy"
+          ></button>
+        </div>
+      </div>
+    </div>
 
     <div v-if="loading" class="np-loading">正在读取配置…</div>
 
@@ -1254,5 +1347,80 @@ onBeforeUnmount(() => {
   *, *::before, *::after {
     transition: none !important;
   }
+}
+
+/* 右上设置菜单：与宿主关闭按钮同一顶线，默认收起。 */
+.np-page.has-settings-menu { position: relative; }
+.np-page.has-settings-menu .np-topbar { padding-right: 92px; }
+.np-settings-menu { position: absolute; top: 12px; right: 52px; z-index: 20; }
+.np-settings-menu__toggle {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background .18s ease, color .18s ease;
+}
+.np-settings-menu__toggle:hover,
+.np-settings-menu__toggle[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.np-settings-menu__toggle svg { width: 16px; height: 16px; }
+.np-settings-menu__panel {
+  position: absolute;
+  top: 40px;
+  right: -24px;
+  width: 248px;
+  max-width: calc(100vw - 28px);
+  padding: 11px 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, .12);
+  color: var(--text);
+}
+.np-settings-menu__row { display: flex; align-items: center; gap: 12px; }
+.np-settings-menu__copy { display: inline-flex; flex-direction: column; min-width: 0; }
+.np-settings-menu__title { color: var(--text); font-size: 12px; font-weight: 600; line-height: 1.4; }
+.np-settings-menu__hint { margin-top: 2px; color: var(--text-muted); font-size: 10.5px; line-height: 1.4; }
+.np-proxy-switch {
+  position: relative;
+  flex: none;
+  margin-left: auto;
+  width: 30px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 24%, transparent);
+  cursor: pointer;
+  transition: background-color .15s ease;
+}
+.np-proxy-switch::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .22);
+  content: "";
+  transition: transform .15s ease;
+}
+.np-proxy-switch[aria-checked="true"] { background: var(--brand); }
+.np-proxy-switch[aria-checked="true"]::after { transform: translateX(12px); }
+.np-proxy-switch:disabled { opacity: .55; cursor: not-allowed; }
+.np-settings-menu__toggle:focus-visible,
+.np-proxy-switch:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--brand) 58%, transparent);
+  outline-offset: 2px;
 }
 </style>

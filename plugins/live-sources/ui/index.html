@@ -78,6 +78,39 @@
       </div>
     </main>
     <p class="footnote">直播源由外部提供，实际可播取决于源站；只添加可信订阅。</p>
+    <div id="settings-menu" class="settings-menu" hidden>
+      <button
+        id="settings-menu-toggle"
+        class="settings-menu__toggle"
+        type="button"
+        aria-label="设置"
+        aria-haspopup="dialog"
+        aria-expanded="false"
+        aria-controls="settings-menu-panel"
+        title="设置"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        </svg>
+      </button>
+      <div id="settings-menu-panel" class="settings-menu__panel" role="dialog" aria-label="设置" hidden>
+        <div class="settings-menu__row">
+          <span class="settings-menu__copy">
+            <span class="settings-menu__title">使用全局代理</span>
+            <span id="settings-menu-hint" class="settings-menu__hint">由系统设置统一配置</span>
+          </span>
+          <button
+            id="global-proxy-switch"
+            class="settings-menu__switch"
+            type="button"
+            role="switch"
+            aria-checked="false"
+            aria-label="使用全局代理"
+            disabled
+          ></button>
+        </div>
+      </div>
+    </div>
   </div>
   <script type="module" src="./app.ts"></script>
 </body>

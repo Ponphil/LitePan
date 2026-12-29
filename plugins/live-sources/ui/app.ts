@@ -1,4 +1,13 @@
-import { hostConfirm, notifyHostHeight, notifyHostReady, requestHostContext, requestHostTool } from "../../internal/bridge";
+import {
+  hostConfirm,
+  hostToast,
+  notifyHostHeight,
+  notifyHostReady,
+  requestHostContext,
+  requestHostTool,
+  setHostPluginProxy,
+  type HostPluginProxy,
+} from "../../internal/bridge";
 
 type Summary = { name: string; count: number; groups: number; sample: string[]; skipped: number; updated?: string };
 type ManualChannel = { name: string; group: string };
@@ -6,7 +15,15 @@ type ListData = { subscriptions: Summary[]; manual_channels: ManualChannel[] };
 const field = (id: string) => document.getElementById(id) as HTMLInputElement;
 const saveButton = document.querySelector<HTMLButtonElement>("#save")!;
 const main = document.querySelector("main")!;
+const app = document.querySelector<HTMLElement>(".app")!;
+const settingsMenu = document.querySelector<HTMLElement>("#settings-menu")!;
+const settingsMenuToggle = document.querySelector<HTMLButtonElement>("#settings-menu-toggle")!;
+const settingsMenuPanel = document.querySelector<HTMLElement>("#settings-menu-panel")!;
+const settingsMenuHint = document.querySelector<HTMLElement>("#settings-menu-hint")!;
+const globalProxySwitch = document.querySelector<HTMLButtonElement>("#global-proxy-switch")!;
 let working = false;
+let proxyState: HostPluginProxy | null = null;
+let proxyUpdating = false;
 
 (() => {
   const queryTheme = new URLSearchParams(location.search).get("theme");
@@ -44,6 +61,34 @@ async function run(fn: () => Promise<void>, statusID = "status") {
   toggle(true);
   try { await fn(); } catch(e) { status(e instanceof Error ? e.message : "操作失败", true, statusID); }
   finally { working = false; toggle(false); }
+}
+function renderProxyControl() {
+  if (!proxyState?.supported) return;
+  app.classList.add("has-settings-menu");
+  settingsMenu.hidden = false;
+  const ready = proxyState.global_proxy_ready;
+  settingsMenuHint.textContent = ready ? "由系统设置统一配置" : "请先在系统设置开启全局代理";
+  globalProxySwitch.setAttribute("aria-checked", String(proxyState.use_global_proxy));
+  globalProxySwitch.disabled = !ready || proxyUpdating;
+}
+function setProxyMenu(open: boolean) {
+  settingsMenuPanel.hidden = !open;
+  settingsMenuToggle.setAttribute("aria-expanded", String(open));
+}
+async function toggleGlobalProxy() {
+  const current = proxyState;
+  if (!current?.global_proxy_ready || proxyUpdating) return;
+  proxyUpdating = true;
+  renderProxyControl();
+  try {
+    const next = await setHostPluginProxy(!current.use_global_proxy);
+    if (next.supported) proxyState = next;
+  } catch (error) {
+    hostToast("error", error instanceof Error ? error.message : "修改全局代理失败");
+  } finally {
+    proxyUpdating = false;
+    renderProxyControl();
+  }
 }
 function setText(id: string, text: string) {
   const el = document.getElementById(id);
@@ -147,6 +192,18 @@ document.getElementById("focus-subscription")!.addEventListener("click", () => {
   field("name").focus();
 });
 main.addEventListener("input", () => { saveButton.hidden = true; status(""); status("", false, "channel-status"); });
+settingsMenuToggle.addEventListener("click", () => setProxyMenu(settingsMenuPanel.hidden !== false));
+globalProxySwitch.addEventListener("click", () => void toggleGlobalProxy());
+document.addEventListener("pointerdown", (event) => {
+  if (settingsMenuPanel.hidden) return;
+  const target = event.target;
+  if (target instanceof Node && !settingsMenu.contains(target)) setProxyMenu(false);
+}, true);
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || settingsMenuPanel.hidden) return;
+  setProxyMenu(false);
+  settingsMenuToggle.focus();
+});
 field("preview").onclick = () => void run(async () => {
   saveButton.hidden = true;
   const data = inputs();
@@ -169,18 +226,23 @@ document.getElementById("add-channel")!.onclick = () => void run(async () => {
   field("channel-name").value = ""; field("channel-group").value = ""; field("channel-url").value = "";
   status("频道已添加，可前往虚拟媒体源播放。", false, "channel-status");
 }, "channel-status");
-const height = () => Math.ceil(main.getBoundingClientRect().height);
+const height = () => Math.ceil(app.getBoundingClientRect().height);
 let readySent = false;
 new ResizeObserver(() => {
   if (readySent) notifyHostHeight(height());
-}).observe(main);
+}).observe(app);
 void (async () => {
   await Promise.all([
     run(async () => render(await manage<ListData>("list"))),
     requestHostContext().then(x => {
       const context = x.virtual_media;
-      if (!context || context.active_accounts) return;
-      const el = field("account"); el.hidden = false; el.textContent = "请在存储管理中添加或启用一个「虚拟媒体源」账号。";
+      if (context && !context.active_accounts) {
+        const el = field("account"); el.hidden = false; el.textContent = "请在存储管理中添加或启用一个「虚拟媒体源」账号。";
+      }
+      if (x.plugin_proxy?.supported) {
+        proxyState = x.plugin_proxy;
+        renderProxyControl();
+      }
     }).catch(() => {}),
   ]);
   requestAnimationFrame(() => {

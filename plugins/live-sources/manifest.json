@@ -10,6 +10,7 @@
   "ui": "ui/index.html",
   "ui_hide_title": true,
   "ui_size": "lg",
+  "supports_global_proxy": true,
   "executables": {
     "linux-amd64": "bin/linux-amd64/live-sources",
     "linux-arm64": "bin/linux-arm64/live-sources",

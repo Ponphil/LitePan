@@ -102,3 +102,72 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
   .source-sub { font-size: 10px; }
   .footnote { margin: 0 15px; }
 }
+
+/* 右上设置菜单：与宿主关闭按钮同一顶线，默认收起。 */
+.app.has-settings-menu .page-head { padding-right: 88px; }
+.settings-menu { position: absolute; top: 12px; right: 52px; z-index: 20; }
+.settings-menu__toggle {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background .18s ease, color .18s ease;
+}
+.settings-menu__toggle:hover,
+.settings-menu__toggle[aria-expanded="true"] {
+  background: var(--soft);
+  color: var(--ink);
+}
+.settings-menu__toggle svg { width: 16px; height: 16px; }
+.settings-menu__panel {
+  position: absolute;
+  top: 40px;
+  right: -24px;
+  width: 248px;
+  max-width: calc(100vw - 28px);
+  padding: 11px 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, .12);
+  color: var(--ink);
+}
+.settings-menu__row { display: flex; align-items: center; gap: 12px; }
+.settings-menu__copy { display: inline-flex; flex-direction: column; min-width: 0; }
+.settings-menu__title { color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1.4; }
+.settings-menu__hint { margin-top: 2px; color: var(--faint); font-size: 10.5px; line-height: 1.4; }
+.settings-menu__switch {
+  position: relative;
+  flex: none;
+  margin-left: auto;
+  width: 30px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  cursor: pointer;
+  transition: background .15s;
+}
+.settings-menu__switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .22);
+  transition: transform .15s;
+}
+.settings-menu__switch[aria-checked="true"] { background: var(--accent); }
+.settings-menu__switch[aria-checked="true"]::after { transform: translateX(12px); }
+.settings-menu__switch:disabled { cursor: default; }

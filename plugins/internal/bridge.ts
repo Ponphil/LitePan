@@ -63,6 +63,13 @@ export interface HostFileSelection {
 export interface HostContext {
   selection?: HostFileSelection;
   virtual_media?: { active_accounts: number; total_accounts: number };
+  plugin_proxy?: HostPluginProxy;
+}
+
+export interface HostPluginProxy {
+  supported: boolean;
+  use_global_proxy: boolean;
+  global_proxy_ready: boolean;
 }
 
 export function pickFile(options: { accountId?: number | null; initialPath: string; title?: string }) {
@@ -71,6 +78,10 @@ export function pickFile(options: { accountId?: number | null; initialPath: stri
 
 export function requestHostContext() {
   return request<HostContext>({ type: "litepan:context" });
+}
+
+export function setHostPluginProxy(enabled: boolean) {
+  return request<HostPluginProxy>({ type: "litepan:set-plugin-proxy", enabled });
 }
 
 export function hostConfirm(options: {
