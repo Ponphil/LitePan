@@ -233,10 +233,7 @@ func (s *Service) Notify(ctx context.Context, level, category, title, message st
 	defer cancel()
 
 	// 普通成功消息只外推，认证恢复仍在铃铛中与失效告警配对。
-	if level != "success" || category == "auth" {
-		if s.repo == nil {
-			return
-		}
+	if s.repo != nil && (level != "success" || category == "auth") {
 		_, err := s.repo.Create(ctx, &domain.Notification{
 			Level:     level,
 			Category:  category,
@@ -247,9 +244,9 @@ func (s *Service) Notify(ctx context.Context, level, category, title, message st
 		})
 		if err != nil {
 			s.log.Warn("写入通知失败", "title", title, "err", err)
-			return
+		} else {
+			s.publishUnread()
 		}
-		s.publishUnread()
 	}
 	if s.sinkCh == nil {
 		return
@@ -316,6 +313,7 @@ func (s *Service) onOfflineCompleted(ctx context.Context, e eventbus.OfflineDown
 	}
 	s.enqueueSink(domain.NotificationDelivery{
 		Event:       "offline_completed",
+		TaskID:      e.TaskID,
 		Level:       "success",
 		Category:    "offline",
 		Title:       "离线下载已完成",
@@ -330,13 +328,13 @@ func (s *Service) onOrganizeCompleted(_ context.Context, e eventbus.MediaOrganiz
 	if s.sinkCh == nil {
 		return
 	}
-	msg := formatOrganizeSummary(e.Summary)
 	s.enqueueSink(domain.NotificationDelivery{
 		Event:     "organize_completed",
+		TaskID:    e.TaskID,
 		Level:     "success",
 		Category:  "organize",
-		Title:     "媒体整理已完成",
-		Message:   msg,
+		Title:     fmt.Sprintf("媒体整理「%s」已完成", e.TaskName),
+		Message:   formatOrganizeSummary(e.Summary),
 		CreatedAt: time.Now(),
 	})
 }

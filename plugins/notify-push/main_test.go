@@ -192,6 +192,33 @@ func TestDeliverScopeFilteringAndDedup(t *testing.T) {
 	if hits != 3 {
 		t.Fatalf("无人订阅自动化通知不应发送，实际 %d", hits)
 	}
+
+	for _, id := range []string{"org1", "org2", "org1"} {
+		if _, err := handleDeliver(map[string]any{
+			"event": "organize_completed", "task_id": id, "level": "success", "category": "organize",
+			"title": "媒体整理「电影」已完成", "message": "移动 1 项",
+		}, srv.Client()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hits != 5 {
+		t.Fatalf("同名同结果的两个任务应各发一次，累计推送 %d 次", hits)
+	}
+}
+
+func TestDedupSeparatesAccountsAndRules(t *testing.T) {
+	alert := NotifyMessage{Event: "notification", Category: "auth", AccountID: 1, Title: "账号失效"}
+	other := alert
+	other.AccountID = 2
+	if dedupKey(alert) == dedupKey(other) {
+		t.Fatal("不同账号的同文告警不应合并")
+	}
+	rule := NotifyMessage{Event: "notification", Category: "automation", RefID: 1, Title: "联动完成"}
+	other = rule
+	other.RefID = 2
+	if dedupKey(rule) == dedupKey(other) {
+		t.Fatal("不同规则的同文通知不应合并")
+	}
 }
 
 func TestSaveReplacesSamePlatformAndDoesNotDelete(t *testing.T) {

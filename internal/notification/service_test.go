@@ -11,9 +11,10 @@ import (
 )
 
 type fakeRepo struct {
-	mu     sync.Mutex
-	items  map[int64]*domain.Notification
-	nextID int64
+	mu        sync.Mutex
+	items     map[int64]*domain.Notification
+	nextID    int64
+	createErr error
 }
 
 func newFakeRepo() *fakeRepo {
@@ -23,6 +24,9 @@ func newFakeRepo() *fakeRepo {
 func (r *fakeRepo) Create(_ context.Context, n *domain.Notification) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.createErr != nil {
+		return 0, r.createErr
+	}
 	r.nextID++
 	n.ID = r.nextID
 	clone := *n
@@ -268,10 +272,36 @@ func (f *fakeSink) DeliverNotification(_ context.Context, event domain.Notificat
 	f.ch <- event
 }
 
+func TestBellWriteFailureStillDelivers(t *testing.T) {
+	repo := newFakeRepo()
+	repo.createErr = context.DeadlineExceeded
+	sink := &fakeSink{ch: make(chan domain.NotificationDelivery, 1)}
+	svc := NewService(Options{Repo: repo, Sink: sink})
+	defer close(svc.sinkCh)
+	unread, cancel := svc.Subscribe()
+	defer cancel()
+
+	svc.Notify(t.Context(), "error", domain.NotificationCategoryAutomation, "联动失败", "整理失败", 0, 7)
+	select {
+	case got := <-sink.ch:
+		if got.Level != "error" || got.RefID != 7 || got.Message != "整理失败" {
+			t.Fatalf("外推内容不符: %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("铃铛写入失败后未收到外推")
+	}
+	select {
+	case count := <-unread:
+		t.Fatalf("写入失败不应刷新未读数，收到 %d", count)
+	default:
+	}
+}
+
 func TestPersistAndBusinessEventsDeliverToSink(t *testing.T) {
 	repo := newFakeRepo()
 	sink := &fakeSink{ch: make(chan domain.NotificationDelivery, 8)}
 	svc := NewService(Options{Repo: repo, Sink: sink})
+	defer close(svc.sinkCh)
 	bus := eventbus.New(nil)
 	defer func() { _ = bus.Close(context.Background()) }()
 	svc.Register(bus)
@@ -296,7 +326,7 @@ func TestPersistAndBusinessEventsDeliverToSink(t *testing.T) {
 	})
 	select {
 	case got := <-sink.ch:
-		if got.Event != "offline_completed" || got.Category != "offline" {
+		if got.Event != "offline_completed" || got.Category != "offline" || got.TaskID != "t1" {
 			t.Fatalf("离线完成投递内容不符: %+v", got)
 		}
 	case <-time.After(2 * time.Second):
@@ -308,12 +338,14 @@ func TestPersistAndBusinessEventsDeliverToSink(t *testing.T) {
 
 	// 3. 媒体整理完成只外推，不写站内通知（使用 summarizePlan 真实字段）
 	bus.Publish(context.Background(), eventbus.MediaOrganizeCompleted{
-		TaskID:  "org1",
-		Summary: map[string]any{"renamed": 3, "moved": 2, "skipped": 1, "failed": 0},
+		TaskID:   "org1",
+		TaskName: "电影",
+		Summary:  map[string]any{"renamed": 3, "moved": 2, "skipped": 1, "failed": 0},
 	})
 	select {
 	case got := <-sink.ch:
-		if got.Event != "organize_completed" || got.Message != "完成 5 项（重命名 3，移动 2），跳过 1 项，失败 0 项" {
+		if got.Event != "organize_completed" || got.TaskID != "org1" || got.Title != "媒体整理「电影」已完成" ||
+			got.Message != "完成 5 项（重命名 3，移动 2），跳过 1 项，失败 0 项" {
 			t.Fatalf("整理完成投递内容不符: %+v", got)
 		}
 	case <-time.After(2 * time.Second):

@@ -34,5 +34,6 @@ type NotificationDelivery struct {
 	AccountID   int64     `json:"account_id,omitempty"`
 	AccountName string    `json:"account_name,omitempty"`
 	RefID       int64     `json:"ref_id,omitempty"`
+	TaskID      string    `json:"task_id,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 }

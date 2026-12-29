@@ -275,7 +275,8 @@ func shouldDeliver(scopes ScopeConfig, msg NotifyMessage) bool {
 }
 
 func dedupKey(msg NotifyMessage) string {
-	sum := sha256.Sum256([]byte(msg.Event + "\x00" + msg.Level + "\x00" + msg.Title + "\x00" + msg.Message))
+	source := fmt.Sprintf("%s:%s:%d:%d:%s", msg.Event, msg.Category, msg.AccountID, msg.RefID, msg.TaskID)
+	sum := sha256.Sum256([]byte(source + "\x00" + msg.Level + "\x00" + msg.Title + "\x00" + msg.Message))
 	return hex.EncodeToString(sum[:8])
 }
 

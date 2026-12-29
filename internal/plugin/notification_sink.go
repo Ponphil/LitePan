@@ -56,6 +56,7 @@ func (s *Service) DeliverNotification(ctx context.Context, event domain.Notifica
 		"account_id":   event.AccountID,
 		"account_name": event.AccountName,
 		"ref_id":       event.RefID,
+		"task_id":      event.TaskID,
 		"created_at":   createdAt.UTC().Format(time.RFC3339),
 	}
 	for _, target := range targets {

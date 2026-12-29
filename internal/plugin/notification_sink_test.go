@@ -140,6 +140,17 @@ func TestDeliverNotificationRunsEnabledSink(t *testing.T) {
 		t.Fatalf("投递内容不符: %+v", envelope)
 	}
 
+	svc.DeliverNotification(t.Context(), domain.NotificationDelivery{
+		Event: "organize_completed", Level: "success", TaskID: "org1", Title: "媒体整理完成",
+	})
+	raw, err = os.ReadFile(captureFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Input["task_id"] != "org1" {
+		t.Fatalf("未透传整理任务 ID: %s, err=%v", raw, err)
+	}
+
 	// 停用后不再投递
 	if _, err := svc.Toggle("notify-sink-test"); err != nil {
 		t.Fatal(err)

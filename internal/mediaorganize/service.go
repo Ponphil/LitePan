@@ -320,7 +320,7 @@ func (s *Service) ApplyTask(ctx context.Context, taskID string) (map[string]any,
 
 	s.discardStop(taskID)
 	s.appendLog(taskID, "[MediaOrganize] 开始执行计划")
-	s.launchRunner(taskID, !isQuickTaskID(taskID), func(runCtx context.Context) map[string]any {
+	s.launchRunner(taskID, task.TaskName, !isQuickTaskID(taskID), func(runCtx context.Context) map[string]any {
 		return s.applyPlanRunner(runCtx, taskID, plan, task, cfg, accountID)
 	})
 	return map[string]any{"task_id": taskID, "submitted": true}, nil
@@ -353,7 +353,7 @@ func (s *Service) runTask(ctx context.Context, taskID string, notifyOnComplete b
 	s.clearLogs(taskID)
 	s.appendLog(taskID, "[MediaOrganize] 任务已提交，开始生成计划")
 	s.log.Info("整理任务开始执行", "task_id", taskID, "task_name", task.TaskName, "account_id", accountID)
-	s.launchRunner(taskID, notifyOnComplete, func(runCtx context.Context) map[string]any {
+	s.launchRunner(taskID, task.TaskName, notifyOnComplete, func(runCtx context.Context) map[string]any {
 		task.Status = domain.MediaOrganizeStatusPlanning
 		_ = s.repo.Update(runCtx, task)
 		plan, buildErr := s.buildPlan(runCtx, taskID, task)
@@ -821,14 +821,14 @@ func hasCompletedOrganizeChanges(plan *Plan) bool {
 	return changed
 }
 
-func (s *Service) launchRunner(taskID string, notifyOnComplete bool, fn func(context.Context) map[string]any) {
+func (s *Service) launchRunner(taskID, taskName string, notifyOnComplete bool, fn func(context.Context) map[string]any) {
 	go func() {
 		ctx := context.Background()
 		var summary map[string]any
 		defer func() {
 			s.finishRun(taskID)
 			if notifyOnComplete && summary != nil && s.bus != nil {
-				s.bus.Publish(ctx, eventbus.MediaOrganizeCompleted{TaskID: taskID, Summary: summary})
+				s.bus.Publish(ctx, eventbus.MediaOrganizeCompleted{TaskID: taskID, TaskName: taskName, Summary: summary})
 			}
 		}()
 		summary = fn(ctx)
