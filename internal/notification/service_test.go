@@ -310,7 +310,7 @@ func TestPersistAndBusinessEventsDeliverToSink(t *testing.T) {
 	svc.Notify(context.Background(), "error", "auth", "账号失效", "115 已过期", 3, 0)
 	select {
 	case got := <-sink.ch:
-		if got.Event != "notification" || got.Level != "error" || got.Title != "账号失效" {
+		if got.CreatedAt.IsZero() || got.Event != "notification" || got.Level != "error" || got.Title != "账号失效" {
 			t.Fatalf("告警投递内容不符: %+v", got)
 		}
 	case <-time.After(2 * time.Second):
@@ -326,7 +326,7 @@ func TestPersistAndBusinessEventsDeliverToSink(t *testing.T) {
 	})
 	select {
 	case got := <-sink.ch:
-		if got.Event != "offline_completed" || got.Category != "offline" || got.TaskID != "t1" {
+		if got.CreatedAt.IsZero() || got.Event != "offline_completed" || got.Category != "offline" || got.TaskID != "t1" {
 			t.Fatalf("离线完成投递内容不符: %+v", got)
 		}
 	case <-time.After(2 * time.Second):
@@ -344,7 +344,7 @@ func TestPersistAndBusinessEventsDeliverToSink(t *testing.T) {
 	})
 	select {
 	case got := <-sink.ch:
-		if got.Event != "organize_completed" || got.TaskID != "org1" || got.Title != "媒体整理「电影」已完成" ||
+		if got.CreatedAt.IsZero() || got.Event != "organize_completed" || got.TaskID != "org1" || got.Title != "媒体整理「电影」已完成" ||
 			got.Message != "完成 5 项（重命名 3，移动 2），跳过 1 项，失败 0 项" {
 			t.Fatalf("整理完成投递内容不符: %+v", got)
 		}

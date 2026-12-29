@@ -2,7 +2,6 @@ package api
 
 import (
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -17,7 +16,6 @@ import (
 )
 
 type downloadTicket struct {
-	ID        string `json:"id"`
 	AccountID int64  `json:"a"`
 	FileID    string `json:"f"`
 	Expires   int64  `json:"exp"`
@@ -68,8 +66,7 @@ func (h *Handler) openDownloadLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	expiry := time.Now().Add(24 * time.Hour)
-	ticket := downloadTicket{ID: rand.Text(), AccountID: input.AccountID, FileID: input.FileID, Expires: expiry.Unix()}
-	w.Header().Set("Cache-Control", "no-store")
+	ticket := downloadTicket{AccountID: input.AccountID, FileID: input.FileID, Expires: expiry.Unix()}
 	writeOK(w, map[string]any{"path": ticket.path(h.downloadKey), "name": file.Name, "size": file.Size, "expires_at": expiry.UTC().Format(time.RFC3339)})
 }
 

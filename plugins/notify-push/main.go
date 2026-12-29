@@ -36,39 +36,8 @@ func main() {
 	})
 }
 
-type channelView struct {
-	Type    string            `json:"type"`
-	Name    string            `json:"name"`
-	Enabled bool              `json:"enabled"`
-	Summary string            `json:"summary"`
-	Config  map[string]string `json:"config"`
-	Scopes  ScopeConfig       `json:"scopes"`
-}
-
 func stateResponse(st PluginState) map[string]any {
-	// 已保存的 Bark 失败记录只展示本地提示，不回传冒号后的服务端原文。
-	for i := range st.Logs {
-		entry := &st.Logs[i]
-		if entry.Type == "bark" && !entry.OK {
-			entry.Detail, _, _ = strings.Cut(entry.Detail, "：")
-			entry.Error = entry.Detail
-		}
-	}
-	channels := make([]channelView, 0, len(st.Channels))
-	for _, ch := range st.Channels {
-		channels = append(channels, channelView{
-			Type:    ch.Type,
-			Name:    ch.Name,
-			Enabled: ch.Enabled,
-			Summary: maskTarget(ch),
-			Config:  ch.Config,
-			Scopes:  ch.Scopes,
-		})
-	}
-	return map[string]any{
-		"channels": channels,
-		"logs":     st.Logs,
-	}
+	return map[string]any{"channels": st.Channels, "logs": st.Logs}
 }
 
 func handleManage(input map[string]any) (*toolResult, error) {
@@ -223,9 +192,8 @@ func handleTestChannel(input map[string]any, client *http.Client) (*toolResult, 
 	}
 	res := &toolResult{OK: entry.OK, Summary: fmt.Sprintf("测试消息已发送到「%s」（%dms）", ch.Name, elapsed)}
 	if sendErr != nil {
-		entry.Error = sendErr.Error()
-		entry.Detail = entry.Error
-		res.Summary = entry.Error
+		entry.Detail = sendErr.Error()
+		res.Summary = entry.Detail
 	}
 
 	err = withStateLock(func() error {
@@ -321,7 +289,6 @@ func handleDeliver(input map[string]any, client *http.Client) (*toolResult, erro
 				MS:      elapsed,
 			}
 			if sendErr != nil {
-				entry.Error = sendErr.Error()
 				entry.Detail = sendErr.Error()
 			}
 			logs[idx] = entry

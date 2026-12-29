@@ -178,7 +178,8 @@ void (async () => {
   await Promise.all([
     run(async () => render(await manage<ListData>("list"))),
     requestHostContext().then(x => {
-      if (x.virtual_media.active_accounts) return;
+      const context = x.virtual_media;
+      if (!context || context.active_accounts) return;
       const el = field("account"); el.hidden = false; el.textContent = "请在存储管理中添加或启用一个「虚拟媒体源」账号。";
     }).catch(() => {}),
   ]);

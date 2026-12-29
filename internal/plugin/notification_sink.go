@@ -13,7 +13,6 @@ type notificationSinkTarget struct {
 	deliverTool string
 }
 
-// NotificationSinks 列出当前所有已启用且具备 notifications.sink 能力的插件。
 func (s *Service) notificationSinkTargets() []notificationSinkTarget {
 	if s == nil {
 		return nil
@@ -43,10 +42,6 @@ func (s *Service) DeliverNotification(ctx context.Context, event domain.Notifica
 	if len(targets) == 0 {
 		return
 	}
-	createdAt := event.CreatedAt
-	if createdAt.IsZero() {
-		createdAt = time.Now()
-	}
 	input := map[string]any{
 		"event":        event.Event,
 		"level":        event.Level,
@@ -57,7 +52,7 @@ func (s *Service) DeliverNotification(ctx context.Context, event domain.Notifica
 		"account_name": event.AccountName,
 		"ref_id":       event.RefID,
 		"task_id":      event.TaskID,
-		"created_at":   createdAt.UTC().Format(time.RFC3339),
+		"created_at":   event.CreatedAt.UTC().Format(time.RFC3339),
 	}
 	for _, target := range targets {
 		if ctx.Err() != nil {

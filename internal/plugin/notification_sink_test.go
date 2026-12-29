@@ -136,12 +136,13 @@ func TestDeliverNotificationRunsEnabledSink(t *testing.T) {
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		t.Fatalf("解析捕获输入失败: %v (raw=%s)", err, string(raw))
 	}
-	if envelope.Tool != "deliver" || envelope.Input["title"] != "账号失效" || envelope.Input["account_name"] != "115 主盘" {
+	if envelope.Tool != "deliver" || envelope.Input["title"] != "账号失效" || envelope.Input["account_name"] != "115 主盘" ||
+		envelope.Input["created_at"] != now.Format(time.RFC3339) {
 		t.Fatalf("投递内容不符: %+v", envelope)
 	}
 
 	svc.DeliverNotification(t.Context(), domain.NotificationDelivery{
-		Event: "organize_completed", Level: "success", TaskID: "org1", Title: "媒体整理完成",
+		Event: "organize_completed", Level: "success", TaskID: "org1", Title: "媒体整理完成", CreatedAt: now,
 	})
 	raw, err = os.ReadFile(captureFile)
 	if err != nil {

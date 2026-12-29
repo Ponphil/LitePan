@@ -15,7 +15,7 @@ iframe 弹窗与权限桥；取帧用的 FFmpeg 也随插件包分发，不再�
 正式版一个 `.lpp` 就够用：
 
 ```text
-dist/1.1/cover-extract-1.1.lpp
+dist/1.0/cover-extract-1.0.lpp
 ```
 
 这个文件同时包含 Linux amd64 和 Linux arm64 的可执行文件与各自的 FFmpeg 压缩包；LitePan 宿主和插件按当前运行架构自动选择，不需要用户区分版本或 Docker 架构。整个包约 58 MB，低于 64 MiB 上传上限。官方 LitePan 只发布 Docker/Linux 版，所以不再发布 macOS 包。
@@ -36,4 +36,4 @@ Mac 开发机如果要在本地原生运行验证，可以生成不进发布目�
 bash scripts/build-cover-extract-lpp.sh darwin-arm64
 ```
 
-输出 `dist/1.1/dev/cover-extract-1.1-darwin-arm64.lpp`；英特尔 Mac 可把参数换成 `darwin-amd64`。`dist/1.1/dev/` 仅用于开发验证，不是发布物。
+输出 `dist/1.0/dev/cover-extract-1.0-darwin-arm64.lpp`；英特尔 Mac 可把参数换成 `darwin-amd64`。`dist/1.0/dev/` 仅用于开发验证，不是发布物。

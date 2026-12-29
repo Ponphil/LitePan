@@ -132,13 +132,7 @@ const formScopes = ref<ScopeConfig>(defaultScopes());
 let resizeObserver: ResizeObserver | null = null;
 let readySent = false;
 
-const enabledPlatformCount = computed(() => {
-  const enabled = new Set<string>();
-  for (const channel of channels.value) {
-    if (channel.enabled) enabled.add(channel.type);
-  }
-  return enabled.size;
-});
+const enabledPlatformCount = computed(() => channels.value.filter((channel) => channel.enabled).length);
 
 const activePlatformMeta = computed(() =>
   selectedPlatform.value ? PROVIDERS[selectedPlatform.value] : null,

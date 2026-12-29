@@ -38,13 +38,11 @@ const testLabel = computed(() => manageOp.value === "test" ? "测试中…" : "�
 const saveLabel = computed(() => manageOp.value === "save"
   ? "保存中…"
   : selection.value ? "保存并继续" : "保存配置");
-const progressVisible = computed(() => pushing.value || done.value || Boolean(message.value));
-const progressLabel = computed(() => message.value || (error.value ? "推送未完成" : ""));
 const progressRight = computed(() => {
   if (pushing.value) return "PUSHING";
   if (error.value) return "FAILED";
   if (stopped.value) return "STOPPED";
-  return done.value ? "FINISHED" : "24H LINK";
+  return "FINISHED";
 });
 const progressClass = computed(() => ({
   "is-running": pushing.value,
@@ -76,7 +74,7 @@ function itemKind(item: Files[number]) {
 
 onMounted(async () => {
   try {
-    const context = await requestHostContext() as { selection?: FileActionSelection };
+    const context = await requestHostContext();
     selection.value = context.selection;
     const { data } = await requestHostTool<Config>("manage", { op: "get" });
     if (data) config.value = data;
@@ -259,7 +257,7 @@ async function push() {
       </section>
 
       <section v-else class="a2-view" aria-label="确认推送到 Aria2">
-        <header class="a2-head a2-push-head">
+        <header class="a2-head">
           <span class="a2-eyebrow">Delivery ready</span>
           <div class="a2-title-row">
             <h2>确认这次投递。</h2>
@@ -294,9 +292,9 @@ async function push() {
           </div>
           <p class="a2-push-note">文件夹推送需填写保存目录，未填写时仅单文件使用 Aria2 默认目录。下载链接 24 小时有效。</p>
 
-          <div v-if="progressVisible" class="a2-progress" :class="progressClass" role="status" aria-live="polite">
+          <div v-if="message" class="a2-progress" :class="progressClass" role="status" aria-live="polite">
             <div class="a2-progress-head">
-              <span>{{ progressLabel }}</span>
+              <span>{{ message }}</span>
               <span>{{ progressRight }}</span>
             </div>
             <div class="a2-progress-track"><div class="a2-progress-bar"></div></div>

@@ -32,17 +32,11 @@ func PlannerSettings(svc *settings.Service) map[string]any {
 }
 
 func PlannerTMDBAPIKey(plannerSettings map[string]any) string {
-	if key := strings.TrimSpace(stringFromAny(plannerSettings["mo_tmdb_api_key"])); key != "" {
-		return key
-	}
-	return strings.TrimSpace(stringFromAny(plannerSettings["tmdb_api_key"]))
+	return strings.TrimSpace(stringFromAny(plannerSettings["mo_tmdb_api_key"]))
 }
 
 func PlannerTMDBLanguage(plannerSettings map[string]any) string {
 	if lang := strings.TrimSpace(stringFromAny(plannerSettings["mo_tmdb_language"])); lang != "" {
-		return lang
-	}
-	if lang := strings.TrimSpace(stringFromAny(plannerSettings["tmdb_language"])); lang != "" {
 		return lang
 	}
 	return "zh-CN"

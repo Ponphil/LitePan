@@ -1,6 +1,6 @@
 # 垃圾清理插件
 
-垃圾清理是官方插件 `local-cleanup` 1.1：界面在 `ui/index.html`，扫描规则、风险/默认选择、确认与清理编排都在插件内。
+垃圾清理是官方插件 `local-cleanup` 1.0。界面在 `ui/index.html`，扫描规则、风险/默认选择、确认与清理编排都在插件内。
 
 - 入口：增强工具页的「垃圾清理」插件卡，按钮「开始扫描」
 - UI 通过 `litepan:tool` 调本插件 `cleanup` 工具：`action=scan` 生成报告，`action=cleanup` 按选中的 item 执行
@@ -18,4 +18,4 @@
 bash scripts/build-local-cleanup-lpp.sh
 ```
 
-脚本会先构建插件 UI，再生成 `dist/1.1/local-cleanup-1.1.lpp`，其中包含四个平台的可执行文件、manifest、logo、README 和 `ui/` 静态资源。
+脚本会先构建插件 UI，再生成 `dist/1.0/local-cleanup-1.0.lpp`，其中包含四个平台的可执行文件、manifest、logo、README 和 `ui/` 静态资源。

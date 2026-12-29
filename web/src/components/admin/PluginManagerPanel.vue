@@ -346,7 +346,6 @@ function closeCustomUI() {
     <PluginUIDialog
       :open="customUIDialogOpen"
       :plugin="activePlugin"
-      :tool="activeTool"
       @close="closeCustomUI"
       @ready="openingPluginID = ''"
     />

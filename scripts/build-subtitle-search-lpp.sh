@@ -22,7 +22,9 @@ fi
 for platform in "${platforms[@]}"; do
   lpp_build_ffmpeg_plugin "$staging" subtitle-search "$platform"
 done
-lpp_copy_layout "$staging" subtitle-search ui
-rm -f "$staging/ui/app.ts"
+lpp_copy_layout "$staging" subtitle-search
+mkdir -p "$staging/ui/dist"
+cp plugins/subtitle-search/ui/{index.html,style.css,plugin.css} "$staging/ui/"
+cp plugins/subtitle-search/ui/dist/app.js "$staging/ui/dist/"
 lpp_set_executables "$staging" subtitle-search "${platforms[@]}"
 lpp_package "$staging" 2026-12-23 "${1:-}"

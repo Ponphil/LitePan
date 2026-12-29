@@ -5,14 +5,13 @@ import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
 import type { Account } from "@/api/types";
 import { getApiErrorMessage } from "@/api/client";
 import { useAccountsStore } from "@/stores/accounts";
-import { pluginsApi, type FileActionSelection, type InstalledPlugin, type PluginTool } from "@/api/plugins";
+import { pluginsApi, type FileActionSelection, type InstalledPlugin } from "@/api/plugins";
 import { confirm } from "@/composables/useConfirm";
 import { toast } from "@/composables/useToast";
 
 const props = defineProps<{
   open: boolean;
   plugin: InstalledPlugin | null;
-  tool: PluginTool | null;
   selection?: FileActionSelection;
 }>();
 const emit = defineEmits<{ close: []; ready: [] }>();

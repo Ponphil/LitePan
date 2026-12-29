@@ -1005,7 +1005,6 @@ function handleHeaderMenuKeydown(event: KeyboardEvent) {
       v-if="isAdmin && pluginDialog"
       :open="true"
       :plugin="pluginDialog.plugin"
-      :tool="null"
       :selection="pluginDialog.selection"
       @close="pluginDialog = null"
     />

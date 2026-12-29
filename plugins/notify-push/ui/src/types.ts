@@ -10,7 +10,6 @@ export interface ChannelItem {
   type: ProviderType;
   name: string;
   enabled: boolean;
-  summary: string;
   config: Record<string, string>;
   scopes: ScopeConfig;
 }
@@ -24,7 +23,6 @@ export interface DeliveryLogItem {
   detail: string;
   ok: boolean;
   ms: number;
-  error?: string;
 }
 
 export interface NotifyState {

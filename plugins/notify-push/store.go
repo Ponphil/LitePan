@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -40,7 +39,6 @@ type DeliveryLog struct {
 	Detail  string `json:"detail"`
 	OK      bool   `json:"ok"`
 	MS      int64  `json:"ms"`
-	Error   string `json:"error,omitempty"`
 }
 
 type PluginState struct {
@@ -154,30 +152,4 @@ func randomID(prefix string) string {
 	var b [6]byte
 	_, _ = rand.Read(b[:])
 	return prefix + hex.EncodeToString(b[:])
-}
-
-func maskTarget(ch Channel) string {
-	cfg := ch.Config
-	switch ch.Type {
-	case "bark":
-		return "Bark"
-	case "telegram":
-		if chatID := strings.TrimSpace(cfg["chat_id"]); chatID != "" {
-			return "Chat " + chatID
-		}
-		return "Telegram Bot"
-	default:
-		raw := strings.TrimSpace(cfg["url"])
-		if raw == "" {
-			raw = strings.TrimSpace(cfg["webhook"])
-		}
-		raw = strings.TrimPrefix(strings.TrimPrefix(raw, "https://"), "http://")
-		if len(raw) > 36 {
-			return raw[:24] + "***" + raw[len(raw)-6:]
-		}
-		if raw == "" {
-			return ch.Type
-		}
-		return raw
-	}
 }

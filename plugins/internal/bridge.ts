@@ -54,12 +54,23 @@ export interface FilePick {
   file: { id: string; name: string; size?: number; is_dir?: boolean };
 }
 
+export interface HostFileSelection {
+  tool: string;
+  account_id: number;
+  files: { id: string; name: string; size: number; is_dir: boolean }[];
+}
+
+export interface HostContext {
+  selection?: HostFileSelection;
+  virtual_media?: { active_accounts: number; total_accounts: number };
+}
+
 export function pickFile(options: { accountId?: number | null; initialPath: string; title?: string }) {
   return request<FilePick | null>({ type: "litepan:pick-file", ...options });
 }
 
 export function requestHostContext() {
-  return request<{ virtual_media: { active_accounts: number; total_accounts: number } }>({ type: "litepan:context" });
+  return request<HostContext>({ type: "litepan:context" });
 }
 
 export function hostConfirm(options: {

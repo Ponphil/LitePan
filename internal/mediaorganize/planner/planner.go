@@ -262,10 +262,7 @@ func (p *Planner) validateTMDB() error {
 }
 
 func (p *Planner) tmdbAPIKey() string {
-	if key := strSetting(p.settings, "mo_tmdb_api_key", ""); key != "" {
-		return key
-	}
-	return strSetting(p.settings, "tmdb_api_key", "")
+	return strSetting(p.settings, "mo_tmdb_api_key", "")
 }
 
 func (p *Planner) finalize() *moplan.Plan {

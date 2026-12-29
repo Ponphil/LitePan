@@ -428,20 +428,17 @@ func TestBarkFailureHidesKey(t *testing.T) {
 		if err != nil || res.OK || !strings.Contains(res.Summary, want) {
 			t.Fatalf("%s 应返回 %s，实际结果 %+v，错误 %v", path, want, res, err)
 		}
-		if strings.Contains(res.Summary, key) || strings.Contains(maskTarget(ch), "SAMPLE") {
-			t.Fatal("Bark 报错或渠道摘要回显了设备 Key")
+		logs, _ := res.Data["logs"].([]DeliveryLog)
+		if strings.Contains(res.Summary, key) || len(logs) == 0 || logs[0].Detail != res.Summary {
+			t.Fatal("Bark 失败应只展示脱敏后的错误摘要")
 		}
 	}
 	raw, err := os.ReadFile(statePath())
 	if err != nil || strings.Contains(string(raw), key) {
 		t.Fatalf("Bark 失败记录写入了设备 Key 或读取失败: %v", err)
 	}
-
-	detail := "推送 Bark 失败（HTTP 400）：failed to get [" + key + "]"
-	view := stateResponse(PluginState{Logs: []DeliveryLog{{Type: "bark", Detail: detail, Error: detail}}})
-	entry := view["logs"].([]DeliveryLog)[0]
-	if entry.Detail != "推送 Bark 失败（HTTP 400）" || entry.Error != entry.Detail {
-		t.Fatal("已保存的 Bark 失败记录应隐藏上游响应并保留状态码")
+	if strings.Contains(string(raw), `"error":`) {
+		t.Fatal("失败原因只应保存到 detail")
 	}
 }
 

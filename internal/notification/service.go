@@ -74,9 +74,7 @@ func (s *Service) enqueueSink(event domain.NotificationDelivery) {
 	if s == nil || s.sinkCh == nil {
 		return
 	}
-	if event.CreatedAt.IsZero() {
-		event.CreatedAt = time.Now()
-	}
+	event.CreatedAt = time.Now()
 	select {
 	case s.sinkCh <- event:
 	default:
@@ -320,7 +318,6 @@ func (s *Service) onOfflineCompleted(ctx context.Context, e eventbus.OfflineDown
 		Message:     msg,
 		AccountID:   e.AccountID,
 		AccountName: accName,
-		CreatedAt:   time.Now(),
 	})
 }
 
@@ -329,38 +326,21 @@ func (s *Service) onOrganizeCompleted(_ context.Context, e eventbus.MediaOrganiz
 		return
 	}
 	s.enqueueSink(domain.NotificationDelivery{
-		Event:     "organize_completed",
-		TaskID:    e.TaskID,
-		Level:     "success",
-		Category:  "organize",
-		Title:     fmt.Sprintf("媒体整理「%s」已完成", e.TaskName),
-		Message:   formatOrganizeSummary(e.Summary),
-		CreatedAt: time.Now(),
+		Event:    "organize_completed",
+		TaskID:   e.TaskID,
+		Level:    "success",
+		Category: "organize",
+		Title:    fmt.Sprintf("媒体整理「%s」已完成", e.TaskName),
+		Message:  formatOrganizeSummary(e.Summary),
 	})
 }
 
 func formatOrganizeSummary(summary map[string]any) string {
-	if len(summary) == 0 {
-		return "媒体整理任务已执行完成"
-	}
-	intVal := func(keys ...string) int {
-		for _, k := range keys {
-			switch v := summary[k].(type) {
-			case int:
-				return v
-			case int64:
-				return int(v)
-			case float64:
-				return int(v)
-			}
-		}
-		return 0
-	}
-	renamed := intVal("renamed")
-	moved := intVal("moved")
+	renamed, _ := summary["renamed"].(int)
+	moved, _ := summary["moved"].(int)
+	skipped, _ := summary["skipped"].(int)
+	failed, _ := summary["failed"].(int)
 	done := renamed + moved
-	skipped := intVal("skipped")
-	failed := intVal("failed")
 	if done == 0 && skipped == 0 && failed == 0 {
 		return "媒体整理任务已执行完成"
 	}

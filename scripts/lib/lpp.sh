@@ -59,14 +59,16 @@ PY
 }
 
 lpp_copy_layout() {
-  local staging="$1" plugin="$2" ui_source="$3"
+  local staging="$1" plugin="$2" ui_source="${3:-}"
   cp "./plugins/$plugin/manifest.json" "$staging/manifest.json"
   cp "./plugins/$plugin/README.md" "$staging/README.md"
   if [ -f "./plugins/$plugin/logo.png" ]; then
     cp "./plugins/$plugin/logo.png" "$staging/logo.png"
   fi
   mkdir -p "$staging/ui"
-  cp -R "./plugins/$plugin/$ui_source/." "$staging/ui/"
+  if [ -n "$ui_source" ]; then
+    cp -R "./plugins/$plugin/$ui_source/." "$staging/ui/"
+  fi
 }
 
 lpp_set_executables() {
