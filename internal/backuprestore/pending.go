@@ -201,6 +201,36 @@ func migrateLegacyAI(values map[string]string) error {
 	return nil
 }
 
+// 仅设置恢复晚于数据库迁移，旧包里的代理散键不会经过 0028，这里补做同样迁移。
+func migrateLegacyProxy(values map[string]string) {
+	for oldKey, newKey := range map[string]string{
+		"mo_proxy_url":      settings.KeyGlobalProxyURL,
+		"mo_proxy_username": settings.KeyGlobalProxyUsername,
+		"mo_proxy_password": settings.KeyGlobalProxyPassword,
+	} {
+		if value, ok := values[oldKey]; ok {
+			if _, exists := values[newKey]; !exists {
+				values[newKey] = value
+			}
+		}
+	}
+	oldEnabled, ok := values["mo_proxy_enabled"]
+	if !ok {
+		return
+	}
+	normalized := "false"
+	switch strings.ToLower(strings.TrimSpace(oldEnabled)) {
+	case "true", "1", "yes", "on":
+		normalized = "true"
+	}
+	if _, exists := values[settings.KeyGlobalProxyEnabled]; !exists {
+		values[settings.KeyGlobalProxyEnabled] = normalized
+	}
+	if _, exists := values[settings.KeyMOUseGlobalProxy]; !exists {
+		values[settings.KeyMOUseGlobalProxy] = normalized
+	}
+}
+
 func applyStagedRestore(ctx context.Context, dataDir, dbPath, stageDir string, plan pendingPlan) error {
 	if plan.Scope == ScopeSettings {
 		// 旧计划也保留了 configs.json。始终忽略准备时的整库快照，保留等待重启期间的写入。
@@ -212,6 +242,7 @@ func applyStagedRestore(ctx context.Context, dataDir, dbPath, stageDir string, p
 		if err := migrateLegacyAI(values); err != nil {
 			return err
 		}
+		migrateLegacyProxy(values)
 		if plan.RestoreAdmin {
 			values["admin_session_generation"] = randomHex(16)
 		} else {

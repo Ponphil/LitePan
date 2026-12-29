@@ -27,13 +27,6 @@ const (
 // ErrNotFound 表示 TMDB 接口返回了 HTTP 404。
 var ErrNotFound = errors.New("tmdb: http status 404")
 
-type ProxyConfig struct {
-	Enabled  bool
-	URL      string
-	Username string
-	Password string
-}
-
 type Client struct {
 	apiKey         string
 	language       string
@@ -47,7 +40,7 @@ type Client struct {
 type Options struct {
 	APIKey         string
 	Language       string
-	ProxyURL       string
+	ProxyFunc      func(*http.Request) (*url.URL, error)
 	Timeout        time.Duration
 	MaxRetries     int
 	RetryBaseDelay time.Duration
@@ -61,13 +54,6 @@ func NewClient(opts Options) *Client {
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = defaultTimeout
-	}
-	var proxy func(*http.Request) (*url.URL, error)
-	if u := strings.TrimSpace(opts.ProxyURL); u != "" {
-		parsed, err := url.Parse(u)
-		if err == nil {
-			proxy = http.ProxyURL(parsed)
-		}
 	}
 	maxRetries := opts.MaxRetries
 	if maxRetries < 0 {
@@ -89,30 +75,9 @@ func NewClient(opts Options) *Client {
 		retryBaseDelay: retryBaseDelay,
 		http: httpx.NewClient(httpx.ClientOptions{
 			Timeout: timeout,
-			Proxy:   proxy,
+			Proxy:   opts.ProxyFunc,
 		}),
 	}
-}
-
-func BuildProxyURL(cfg ProxyConfig) string {
-	if !cfg.Enabled {
-		return ""
-	}
-	raw := strings.TrimSpace(cfg.URL)
-	if raw == "" {
-		return ""
-	}
-	user := strings.TrimSpace(cfg.Username)
-	pwd := strings.TrimSpace(cfg.Password)
-	if user == "" || pwd == "" {
-		return raw
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return raw
-	}
-	parsed.User = url.UserPassword(user, pwd)
-	return parsed.String()
 }
 
 func (c *Client) ValidateConnection(ctx context.Context) bool {

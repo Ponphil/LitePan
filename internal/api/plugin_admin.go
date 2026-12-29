@@ -10,6 +10,59 @@ import (
 	"litepan/internal/plugin"
 )
 
+type pluginGlobalProxyState struct {
+	Supported        bool `json:"supported"`
+	UseGlobalProxy   bool `json:"use_global_proxy"`
+	GlobalProxyReady bool `json:"global_proxy_ready"`
+}
+
+func (h *Handler) pluginGlobalProxyResponse(supported, enabled bool) pluginGlobalProxyState {
+	ready := false
+	if h.settings != nil {
+		ready = h.settings.OutboundProxy().Ready()
+	}
+	return pluginGlobalProxyState{Supported: supported, UseGlobalProxy: enabled, GlobalProxyReady: ready}
+}
+
+func (h *Handler) getPluginGlobalProxy(w http.ResponseWriter, r *http.Request) {
+	if h.plugins == nil {
+		writeErr(w, domain.Errorf(domain.CodeNotImplement, "插件服务不可用"))
+		return
+	}
+	supported, enabled, err := h.plugins.GlobalProxyState(chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w, h.pluginGlobalProxyResponse(supported, enabled))
+}
+
+type setPluginGlobalProxyRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
+func (h *Handler) setPluginGlobalProxy(w http.ResponseWriter, r *http.Request) {
+	if h.plugins == nil {
+		writeErr(w, domain.Errorf(domain.CodeNotImplement, "插件服务不可用"))
+		return
+	}
+	var req setPluginGlobalProxyRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if req.Enabled == nil {
+		writeErr(w, domain.Errorf(domain.CodeValidation, "缺少 enabled"))
+		return
+	}
+	view, err := h.plugins.SetUseGlobalProxy(chi.URLParam(r, "id"), *req.Enabled)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w, h.pluginGlobalProxyResponse(view.SupportsGlobalProxy, view.UseGlobalProxy))
+}
+
 type pluginListResponse struct {
 	Plugins         []plugin.View     `json:"plugins"`
 	Platform        string            `json:"platform"`

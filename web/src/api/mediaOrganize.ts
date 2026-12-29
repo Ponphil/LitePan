@@ -95,10 +95,6 @@ export interface MediaOrganizeLogEntry {
 }
 
 export interface MediaOrganizeSettings {
-  proxy_enabled: boolean;
-  proxy_url: string;
-  proxy_username: string;
-  proxy_password: string;
   tmdb_api_key: string;
   tmdb_language: string;
   tmdb_api_host: string;

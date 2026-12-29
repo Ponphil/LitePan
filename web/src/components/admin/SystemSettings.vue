@@ -7,9 +7,11 @@ import {
 import {
   fetchSettings,
   saveSettings,
+  testGlobalProxy,
   type SettingCategory,
   type SettingItem,
 } from "@/api/settings";
+import { getApiErrorMessage } from "@/api/client";
 import { toast } from "@/composables/useToast";
 import { useSettingsLoad } from "@/composables/useSettingsLoad";
 import { useAdminPageLoading } from "@/composables/useAdminLoadingBar";
@@ -97,6 +99,14 @@ const ACCOUNT_DISPLAY_SETTING_KEYS = new Set([
   "account_show_membership",
 ]);
 
+const PROXY_KEYS = {
+  enabled: "global_proxy_enabled",
+  url: "global_proxy_url",
+  username: "global_proxy_username",
+  password: "global_proxy_password",
+  bypass: "global_proxy_bypass",
+} as const;
+
 const { loading, runLoad } = useSettingsLoad();
 useAdminPageLoading("settings", loading);
 const { saving, runSave } = useSettingsSave();
@@ -106,6 +116,7 @@ const settingsLoaded = ref(false);
 const systemConfigLoaded = ref(false);
 const form = reactive<Record<string, string>>({});
 const original = reactive<Record<string, string>>({});
+const proxyTesting = ref(false);
 
 const newPassword = ref("");
 const confirmPassword = ref("");
@@ -143,7 +154,8 @@ const tabs = computed(() =>
 
 const systemItems = computed(() => items.value.filter((it) => it.category === "system"));
 const accountDisplayItems = computed(() => items.value.filter((it) => it.category === "account_display"));
-const otherSettingsItems = computed(() => [...systemItems.value, ...accountDisplayItems.value]);
+const networkItems = computed(() => items.value.filter((it) => it.category === "network"));
+const otherSettingsItems = computed(() => [...systemItems.value, ...accountDisplayItems.value, ...networkItems.value]);
 const systemChangedKeys = computed(() => otherSettingsItems.value.filter((it) => isChanged(it)).map((it) => it.key));
 const systemChangedCount = computed(() => systemChangedKeys.value.length);
 const serviceSettingsCards = computed(() => [
@@ -250,6 +262,20 @@ function isChanged(it: SettingItem): boolean {
 function displayLabel(it: SettingItem): string {
   if (it.type === "int" && it.unit) return `${it.label}（${it.unit}）`;
   return it.label;
+}
+
+function proxyPlaceholder(key: string): string {
+  switch (key) {
+    case PROXY_KEYS.url:
+      return "http://127.0.0.1:7890";
+    case PROXY_KEYS.username:
+    case PROXY_KEYS.password:
+      return "可选";
+    case PROXY_KEYS.bypass:
+      return "例如：example.com, 10.0.0.0/8";
+    default:
+      return "";
+  }
 }
 
 function filterOutCacheSettings(payload: {
@@ -424,6 +450,32 @@ async function saveServices() {
     }
     if (accountDisplayChanged) await accountsStore.loadAccounts();
   }, { successMessage: "其他设置已保存" });
+}
+
+async function testProxyConnection() {
+  if (proxyTesting.value) return;
+  const url = (form[PROXY_KEYS.url] || "").trim();
+  if (!url) {
+    toast.error("请先填写代理地址");
+    return;
+  }
+  proxyTesting.value = true;
+  try {
+    const result = await testGlobalProxy({
+      url,
+      username: (form[PROXY_KEYS.username] || "").trim(),
+      password: form[PROXY_KEYS.password] || "",
+    });
+    if (result.ok) {
+      toast.success(`代理连接正常：HTTP ${result.status ?? 200} · ${result.elapsed_ms ?? 0} ms`);
+    } else {
+      toast.error(result.message || "代理连接失败");
+    }
+  } catch (error) {
+    toast.error(getApiErrorMessage(error, "代理连接测试失败"));
+  } finally {
+    proxyTesting.value = false;
+  }
 }
 
 async function submit() {
@@ -797,6 +849,63 @@ async function submit() {
               </div>
             </template>
           </SettingsRow>
+        </SettingsCard>
+
+        <SettingsCard v-if="networkItems.length" title="全局代理" :accent="accentColor">
+          <template #head-actions>
+            <AppButton
+              v-if="form[PROXY_KEYS.enabled] === 'true'"
+              type="button"
+              size="sm"
+              variant="secondary"
+              :disabled="proxyTesting"
+              @click="testProxyConnection"
+            >
+              {{ proxyTesting ? "测试中…" : "测试连接" }}
+            </AppButton>
+          </template>
+          <template v-for="it in networkItems" :key="it.key">
+            <SettingsRow
+              v-if="it.key === PROXY_KEYS.enabled || form[PROXY_KEYS.enabled] === 'true'"
+              :show-changed-badge="true"
+              :changed="isChanged(it)"
+            >
+              <template #info>
+                <div class="settings-row__label">
+                  <span>{{ displayLabel(it) }}</span>
+                  <SettingsHelpTooltip v-if="it.description" :title="`${displayLabel(it)}说明`">
+                    <p>{{ it.description }}</p>
+                  </SettingsHelpTooltip>
+                </div>
+              </template>
+              <template #control>
+                <div class="settings-row__field">
+                  <SettingsBoolSegment
+                    v-if="it.type === 'bool'"
+                    :model-value="form[it.key] === 'true'"
+                    :label="displayLabel(it)"
+                    @update:model-value="form[it.key] = $event ? 'true' : 'false'"
+                  />
+                  <div v-else-if="it.key === PROXY_KEYS.password" class="field-text">
+                    <AppInput
+                      v-model="form[it.key]"
+                      type="password"
+                      :placeholder="proxyPlaceholder(it.key)"
+                      autocomplete="new-password"
+                    />
+                  </div>
+                  <div v-else class="field-text">
+                    <AppInput
+                      v-model="form[it.key]"
+                      :placeholder="proxyPlaceholder(it.key) || it.default"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                  </div>
+                </div>
+              </template>
+            </SettingsRow>
+          </template>
         </SettingsCard>
       </template>
 

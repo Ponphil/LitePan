@@ -13,6 +13,8 @@ import (
 	"litepan/internal/domain"
 )
 
+const sensitiveMask = "******"
+
 // Service 在内存持有 DB 覆盖值快照，读取走内存加代码默认值，避免每次列目录都查库。
 type Service struct {
 	specs []Spec
@@ -186,7 +188,7 @@ func (s *Service) snapshot(includeHidden bool) Payload {
 			isDefault = value == sp.Default
 		}
 		if sp.Sensitive && value != "" {
-			value = "******"
+			value = sensitiveMask
 		}
 		items = append(items, Item{
 			Key:         sp.Key,
@@ -228,6 +230,9 @@ func (s *Service) update(ctx context.Context, in map[string]string, writeLog boo
 		val, err := sp.validate(v)
 		if err != nil {
 			return err
+		}
+		if sp.Sensitive && val == sensitiveMask {
+			continue
 		}
 		normalized[k] = val
 	}
@@ -340,6 +345,11 @@ func (sp *Spec) canonical(stored string) string {
 // validate 校验单个写入值并返回规范化后的存储字符串。
 func (sp *Spec) validate(raw string) (string, error) {
 	v := strings.TrimSpace(raw)
+	if sp.check != nil {
+		if err := sp.check(v); err != nil {
+			return "", domain.Errorf(domain.CodeValidation, "%v", err)
+		}
+	}
 	switch sp.Type {
 	case TypeString:
 		if sp.normalize != nil {

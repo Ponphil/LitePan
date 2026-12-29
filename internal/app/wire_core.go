@@ -41,7 +41,12 @@ func wireCore(ctx context.Context, cfg config.Config, logs *logx.Manager, st *st
 
 	mgr := driver.NewManager(st.store.Accounts, st.store.AuthStates, st.store.Configs, logs.For(logx.ModuleDriver))
 	plugins, err := plugin.New(plugin.Options{
-		RootDir: filepath.Join(cfg.DataDir, "plugins"), APIBaseURL: pluginAPIBaseURL(cfg.ListenAddr), Log: logs.For(logx.ModuleSystem),
+		RootDir:    filepath.Join(cfg.DataDir, "plugins"),
+		APIBaseURL: pluginAPIBaseURL(cfg.ListenAddr),
+		Log:        logs.For(logx.ModuleSystem),
+		GlobalProxyEnv: func(apiBaseURL string) []string {
+			return st.settings.OutboundProxy().Environment(apiBaseURL)
+		},
 	})
 	if err != nil {
 		return nil, err

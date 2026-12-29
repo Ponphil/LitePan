@@ -1,6 +1,9 @@
 package settings
 
-import "litepan/internal/domain"
+import (
+	"litepan/internal/domain"
+	"litepan/internal/outboundproxy"
+)
 
 // 全局设置：默认值在代码，DB 仅存用户改过的项。
 
@@ -70,10 +73,12 @@ const (
 	KeyStrmScrapeClearLogo         = "strm_scrape_clearlogo"
 	KeyStrmScrapeScopes            = "strm_scrape_scopes"
 
-	KeyMOProxyEnabled          = "mo_proxy_enabled"
-	KeyMOProxyURL              = "mo_proxy_url"
-	KeyMOProxyUsername         = "mo_proxy_username"
-	KeyMOProxyPassword         = "mo_proxy_password"
+	KeyGlobalProxyEnabled      = "global_proxy_enabled"
+	KeyGlobalProxyURL          = "global_proxy_url"
+	KeyGlobalProxyUsername     = "global_proxy_username"
+	KeyGlobalProxyPassword     = "global_proxy_password"
+	KeyGlobalProxyBypass       = "global_proxy_bypass"
+	KeyMOUseGlobalProxy        = "mo_use_global_proxy"
 	KeyMOTmdbAPIKey            = "mo_tmdb_api_key"
 	KeyMOTmdbLanguage          = "mo_tmdb_language"
 	KeyMOTmdbAPIHost           = "mo_tmdb_api_host"
@@ -132,6 +137,8 @@ type Spec struct {
 	SilentLog bool
 	// normalize 对字符串值做规范化/兜底（如 OAuth 地址校验），nil 表示不处理。
 	normalize func(string) string
+	// check 对写入值做拒绝式校验，返回错误时整批更新不落库。
+	check func(string) error
 }
 
 // Category 是设置分组，用于后台分区展示。
@@ -232,10 +239,41 @@ func defaultSpecs() []Spec {
 		{Key: KeyUIBandHiddenAutomation, Type: TypeBool, Default: "false", Hidden: true, SilentLog: true},
 		// 任务页信息面板新手提示是否已确认；不区分页签，只有点「我知道了」才置 true。
 		{Key: KeyUIBandGuideTaskSeen, Type: TypeBool, Default: "false", Hidden: true, SilentLog: true},
-		boolSpec(KeyMOProxyEnabled, "media_organize", "启用代理", "TMDB 请求经代理出站。", "false"),
-		stringSpec(KeyMOProxyURL, "media_organize", "代理地址", "HTTP/HTTPS 代理地址，例如 http://127.0.0.1:7890。", ""),
-		stringSpec(KeyMOProxyUsername, "media_organize", "代理用户名", "代理认证用户名，无认证可留空。", ""),
-		stringSpec(KeyMOProxyPassword, "media_organize", "代理密码", "代理认证密码。", ""),
+		boolSpec(KeyGlobalProxyEnabled, "network", "启用全局代理", "启用后，只有明确开启「使用全局代理」的插件和功能才经此代理出站；本机、私网和 LitePan API 始终直连。", "false"),
+		{
+			Key:         KeyGlobalProxyURL,
+			Type:        TypeString,
+			Category:    "network",
+			Label:       "代理地址",
+			Description: "支持 http://、https://、socks5://，例如 http://127.0.0.1:7890。",
+			Default:     "",
+			check: func(v string) error {
+				if v == "" {
+					return nil
+				}
+				return outboundproxy.ValidateURL(v)
+			},
+		},
+		stringSpec(KeyGlobalProxyUsername, "network", "代理用户名", "代理认证用户名，无认证可留空。", ""),
+		{
+			Key:         KeyGlobalProxyPassword,
+			Type:        TypeString,
+			Category:    "network",
+			Label:       "代理密码",
+			Description: "已保存的密码只显示为 ******；输入新密码可替换，清空可移除。",
+			Default:     "",
+			Sensitive:   true,
+		},
+		{
+			Key:         KeyGlobalProxyBypass,
+			Type:        TypeString,
+			Category:    "network",
+			Label:       "直连排除列表",
+			Description: "填写仍需直连的域名、IP 或网段，每行或用逗号分隔。本机、私网段、.local 和 LitePan API 已自动直连。",
+			Default:     "",
+			normalize:   outboundproxy.NormalizeBypass,
+		},
+		boolSpec(KeyMOUseGlobalProxy, "network", "TMDB 使用全局代理", "目录整理和 STRM 刮削访问 TMDB 时使用全局代理。", "false"),
 		stringSpec(KeyMOTmdbAPIKey, "media_organize", "TMDB API Key", "The Movie Database API 密钥。", ""),
 		stringSpec(KeyMOTmdbLanguage, "media_organize", "TMDB 搜索语言", "TMDB 搜索与详情语言，例如 zh-CN。", "zh-CN"),
 		stringSpec(KeyMOTmdbAPIHost, "media_organize", "TMDB API 主域名", "自建反代时填写主域名，程序自动补 /3。", "https://api.themoviedb.org"),
@@ -334,6 +372,7 @@ func categories() []Category {
 		{ID: "account_display", Label: "网盘账号显示"},
 		{ID: "performance", Label: "性能设置"},
 		{ID: "strm", Label: "STRM 设置"},
+		{ID: "network", Label: "网络代理"},
 		{ID: "media_organize", Label: "媒体整理设置"},
 	}
 }

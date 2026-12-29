@@ -197,21 +197,41 @@ async function handleConfirmRequest(message: Record<string, unknown>) {
 
 async function handleContextRequest(message: Record<string, unknown>) {
   const id = message.id;
-  if (props.selection) {
-    reply(id, true, { selection: props.selection });
-    return;
-  }
   try {
-    await accountsStore.loadAccounts();
-    const virtualAccounts = accountsStore.accounts.filter((account) => account.driver_type === "virtual");
-    reply(id, true, {
-      virtual_media: {
+    const context: Record<string, unknown> = {};
+    if (props.selection) {
+      context.selection = props.selection;
+    } else {
+      await accountsStore.loadAccounts();
+      const virtualAccounts = accountsStore.accounts.filter((account) => account.driver_type === "virtual");
+      context.virtual_media = {
         active_accounts: virtualAccounts.filter((account) => account.is_active).length,
         total_accounts: virtualAccounts.length,
-      },
-    });
+      };
+    }
+    if (props.plugin?.supports_global_proxy && props.plugin.id) {
+      try {
+        context.plugin_proxy = await pluginsApi.getGlobalProxy(props.plugin.id);
+      } catch {
+        // 代理状态读取失败不应阻塞插件本身打开；插件界面会隐藏代理开关。
+      }
+    }
+    reply(id, true, context);
   } catch (error) {
     reply(id, false, undefined, error instanceof Error ? error.message : "读取插件上下文失败");
+  }
+}
+
+async function handleSetPluginProxyRequest(message: Record<string, unknown>) {
+  const id = message.id;
+  try {
+    if (!props.plugin?.id) throw new Error("插件尚未就绪");
+    if (!props.plugin.supports_global_proxy) throw new Error("该插件不支持使用全局代理");
+    if (typeof message.enabled !== "boolean") throw new Error("缺少 enabled");
+    const state = await pluginsApi.setGlobalProxy(props.plugin.id, message.enabled);
+    reply(id, true, state);
+  } catch (error) {
+    reply(id, false, undefined, error instanceof Error ? error.message : "修改插件代理失败");
   }
 }
 
@@ -231,6 +251,9 @@ function onWindowMessage(event: MessageEvent) {
       break;
     case "litepan:context":
       void handleContextRequest(message);
+      break;
+    case "litepan:set-plugin-proxy":
+      void handleSetPluginProxyRequest(message);
       break;
     case "litepan:pick-file":
       void handlePickFileRequest(message);

@@ -50,6 +50,7 @@ export interface PluginManifest {
   permissions?: string[];
   executables: Record<string, string>;
   tools: PluginTool[];
+  supports_global_proxy?: boolean;
 }
 
 export interface InstalledPlugin {
@@ -71,6 +72,14 @@ export interface InstalledPlugin {
   enabled: boolean;
   incompatible?: string;
   installed_at: string;
+  supports_global_proxy?: boolean;
+  use_global_proxy?: boolean;
+}
+
+export interface PluginGlobalProxyState {
+  supported: boolean;
+  use_global_proxy: boolean;
+  global_proxy_ready: boolean;
 }
 
 export interface PluginListResponse {
@@ -127,4 +136,8 @@ export const pluginsApi = {
     ),
   uiSession: (id: string) =>
     http.get<{ token: string }>(`/admin/plugins/${encodeURIComponent(id)}/ui-session`),
+  getGlobalProxy: (id: string) =>
+    http.get<PluginGlobalProxyState>(`/admin/plugins/${encodeURIComponent(id)}/global-proxy`),
+  setGlobalProxy: (id: string, enabled: boolean) =>
+    http.put<PluginGlobalProxyState>(`/admin/plugins/${encodeURIComponent(id)}/global-proxy`, { enabled }),
 };

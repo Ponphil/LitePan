@@ -44,9 +44,6 @@ func (h *Handler) getStrmScrapeSettings(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	cfg := h.strmScrape.GetSettings()
-	if cfg.ProxyPassword != "" {
-		cfg.ProxyPassword = ""
-	}
 	writeOK(w, cfg)
 }
 

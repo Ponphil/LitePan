@@ -90,7 +90,7 @@ func (s *Service) replanMatchedGroup(
 	tmdbClient := tmdb.NewClient(tmdb.Options{
 		APIKey:        PlannerTMDBAPIKey(plannerSettings),
 		Language:      PlannerTMDBLanguage(plannerSettings),
-		ProxyURL:      tmdb.BuildProxyURL(TmdbProxyFromSettings(plannerSettings)),
+		ProxyFunc:     TMDBProxyFunc(s.settings),
 		APIBaseHost:   PlannerTMDBAPIHost(plannerSettings),
 		ImageBaseHost: PlannerTMDBImageHost(plannerSettings),
 	})

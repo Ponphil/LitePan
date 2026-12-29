@@ -98,6 +98,8 @@ type Manifest struct {
 	Tools            []Tool                `json:"tools"`
 	VirtualSource    *VirtualSourceSpec    `json:"virtual_source,omitempty"`
 	NotificationSink *NotificationSinkSpec `json:"notification_sink,omitempty"`
+	// SupportsGlobalProxy 表示插件允许管理员选择使用宿主全局代理。
+	SupportsGlobalProxy bool `json:"supports_global_proxy,omitempty"`
 }
 
 func PlatformKey(goos, goarch string) string {

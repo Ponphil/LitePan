@@ -290,6 +290,8 @@ func NewRouter(d Deps) http.Handler {
 					r.Post("/inspect", h.inspectPluginPackage)
 					r.Post("/install", h.installPlugin)
 					r.Post("/{id}/toggle", h.togglePlugin)
+					r.Get("/{id}/global-proxy", h.getPluginGlobalProxy)
+					r.Put("/{id}/global-proxy", h.setPluginGlobalProxy)
 					r.Delete("/{id}", h.uninstallPlugin)
 					r.Post("/{id}/tools/{tool}/run", h.runPluginTool)
 					r.Get("/{id}/ui-session", h.pluginUISession)
@@ -343,6 +345,7 @@ func NewRouter(d Deps) http.Handler {
 				r.Post("/accounts/{id}/refresh-profile", h.refreshAccountProfile)
 				r.Get("/settings", h.getSettings)
 				r.Put("/settings", h.updateSettings)
+				r.Post("/settings/proxy/test", h.testGlobalProxy)
 				r.Route("/api-keys", func(r chi.Router) {
 					r.Get("/", h.listApiKeys)
 					r.Post("/", h.createApiKey)

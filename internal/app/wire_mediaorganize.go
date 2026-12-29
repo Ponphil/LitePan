@@ -15,6 +15,7 @@ import (
 	"litepan/internal/mediaorganize/executor"
 	"litepan/internal/mediaorganize/planner"
 	"litepan/internal/mediaorganize/tmdb"
+	"litepan/internal/settings"
 )
 
 func wireMediaOrganize(
@@ -38,6 +39,7 @@ func wireMediaOrganize(
 			files:          files,
 			recognition:    ai,
 			classification: classifier,
+			settings:       st.settings,
 		},
 		Executor: executorAdapter{files: files},
 	})
@@ -47,6 +49,7 @@ type plannerAdapter struct {
 	files          *file.Service
 	recognition    *aiorganize.Service
 	classification *classifyorganize.Service
+	settings       *settings.Service
 }
 
 func (a plannerAdapter) Build(
@@ -65,7 +68,7 @@ func (a plannerAdapter) Build(
 	tmdbClient := tmdb.NewClient(tmdb.Options{
 		APIKey:        apiKey,
 		Language:      mediaorganize.PlannerTMDBLanguage(plannerSettings),
-		ProxyURL:      tmdb.BuildProxyURL(mediaorganize.TmdbProxyFromSettings(plannerSettings)),
+		ProxyFunc:     mediaorganize.TMDBProxyFunc(a.settings),
 		APIBaseHost:   mediaorganize.PlannerTMDBAPIHost(plannerSettings),
 		ImageBaseHost: mediaorganize.PlannerTMDBImageHost(plannerSettings),
 	})

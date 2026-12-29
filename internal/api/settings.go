@@ -2,8 +2,11 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"litepan/internal/cache"
+	"litepan/internal/domain"
+	"litepan/internal/outboundproxy"
 	"litepan/internal/settings"
 )
 
@@ -70,4 +73,42 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	h.applyTaskRuntimeFromSettings(r.Context(), in)
 	writeOK(w, h.settings.Snapshot())
+}
+
+type testGlobalProxyRequest struct {
+	URL      string `json:"url"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func (h *Handler) testGlobalProxy(w http.ResponseWriter, r *http.Request) {
+	if h.settings == nil {
+		writeErr(w, domain.Errorf(domain.CodeNotImplement, "设置服务不可用"))
+		return
+	}
+	var req testGlobalProxyRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, err)
+		return
+	}
+	proxyURL := strings.TrimSpace(req.URL)
+	if proxyURL == "" {
+		writeErr(w, domain.Errorf(domain.CodeValidation, "请先填写代理地址"))
+		return
+	}
+	if err := outboundproxy.ValidateURL(proxyURL); err != nil {
+		writeErr(w, domain.Errorf(domain.CodeValidation, "%v", err))
+		return
+	}
+	password := req.Password
+	if strings.TrimSpace(password) == "******" {
+		password = h.settings.String(settings.KeyGlobalProxyPassword)
+	}
+	result := outboundproxy.Probe(r.Context(), outboundproxy.Config{
+		Enabled:  true,
+		URL:      proxyURL,
+		Username: strings.TrimSpace(req.Username),
+		Password: strings.TrimSpace(password),
+	}, outboundproxy.DefaultProbeTarget)
+	writeOK(w, result)
 }

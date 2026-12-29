@@ -686,7 +686,7 @@ func (s *Service) ValidateTMDB(ctx context.Context, overrides map[string]any) (m
 	client := tmdb.NewClient(tmdb.Options{
 		APIKey:        apiKey,
 		Language:      language,
-		ProxyURL:      buildProxyURL(merged),
+		ProxyFunc:     TMDBProxyFunc(s.settings),
 		APIBaseHost:   stringFromAny(merged["tmdb_api_host"]),
 		ImageBaseHost: stringFromAny(merged["tmdb_image_host"]),
 	})
@@ -698,7 +698,7 @@ func (s *Service) ValidateTMDB(ctx context.Context, overrides map[string]any) (m
 		"image_ok":     image.OK,
 		"image_status": image.StatusCode,
 		"language":     language,
-		"proxy_used":   buildProxyURL(merged) != "",
+		"proxy_used":   TMDBProxyConfig(s.settings).Ready(),
 	}, nil
 }
 
@@ -1098,10 +1098,6 @@ func formatSummaryZh(summary map[string]any) string {
 		line += "（已中止）"
 	}
 	return line
-}
-
-func buildProxyURL(settingsDict map[string]any) string {
-	return tmdb.BuildProxyURL(proxyConfigFrom(settingsDict, ""))
 }
 
 func stringFromAny(v any) string {

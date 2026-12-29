@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"litepan/internal/mediaorganize"
 	"litepan/internal/mediaorganize/rules"
 	"litepan/internal/mediaorganize/tmdb"
 )
@@ -588,16 +589,10 @@ func (s *Service) newTMDBClient() *tmdb.Client {
 	if apiKey == "" {
 		return nil
 	}
-	proxy := tmdb.BuildProxyURL(tmdb.ProxyConfig{
-		Enabled:  cfg.ProxyEnabled,
-		URL:      cfg.ProxyURL,
-		Username: cfg.ProxyUsername,
-		Password: cfg.ProxyPassword,
-	})
 	return tmdb.NewClient(tmdb.Options{
 		APIKey:         apiKey,
 		Language:       cfg.TmdbLanguage,
-		ProxyURL:       proxy,
+		ProxyFunc:      mediaorganize.TMDBProxyFunc(s.settings),
 		Timeout:        20 * time.Second,
 		MaxRetries:     2,
 		RetryBaseDelay: time.Second,

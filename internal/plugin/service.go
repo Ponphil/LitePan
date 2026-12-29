@@ -35,19 +35,21 @@ const (
 )
 
 type Options struct {
-	RootDir    string
-	APIBaseURL string
-	Log        *slog.Logger
+	RootDir        string
+	APIBaseURL     string
+	Log            *slog.Logger
+	GlobalProxyEnv func(apiBaseURL string) []string
 }
 
 type installRecord struct {
-	incompatible string
-	Manifest     Manifest  `json:"manifest"`
-	Enabled      bool      `json:"enabled"`
-	Token        string    `json:"token"`
-	InstalledAt  time.Time `json:"installed_at"`
-	Style        string    `json:"style,omitempty"`
-	Logo         string    `json:"logo,omitempty"`
+	incompatible   string
+	Manifest       Manifest  `json:"manifest"`
+	Enabled        bool      `json:"enabled"`
+	Token          string    `json:"token"`
+	InstalledAt    time.Time `json:"installed_at"`
+	Style          string    `json:"style,omitempty"`
+	Logo           string    `json:"logo,omitempty"`
+	UseGlobalProxy bool      `json:"use_global_proxy,omitempty"`
 }
 
 type stateFile struct {
@@ -56,24 +58,26 @@ type stateFile struct {
 }
 
 type View struct {
-	Incompatible string       `json:"incompatible,omitempty"`
-	ID           string       `json:"id"`
-	Name         string       `json:"name"`
-	Author       string       `json:"author,omitempty"`
-	Version      string       `json:"version"`
-	Description  string       `json:"description,omitempty"`
-	APIVersion   int          `json:"api_version"`
-	Permissions  []string     `json:"permissions,omitempty"`
-	FileActions  []FileAction `json:"file_actions,omitempty"`
-	Tools        []Tool       `json:"tools"`
-	Enabled      bool         `json:"enabled"`
-	InstalledAt  time.Time    `json:"installed_at"`
-	Style        string       `json:"style,omitempty"`
-	Logo         string       `json:"logo,omitempty"`
-	UI           string       `json:"ui,omitempty"`
-	UIBare       bool         `json:"ui_bare,omitempty"`
-	UISize       string       `json:"ui_size,omitempty"`
-	UIHideTitle  bool         `json:"ui_hide_title,omitempty"`
+	Incompatible        string       `json:"incompatible,omitempty"`
+	ID                  string       `json:"id"`
+	Name                string       `json:"name"`
+	Author              string       `json:"author,omitempty"`
+	Version             string       `json:"version"`
+	Description         string       `json:"description,omitempty"`
+	APIVersion          int          `json:"api_version"`
+	Permissions         []string     `json:"permissions,omitempty"`
+	FileActions         []FileAction `json:"file_actions,omitempty"`
+	Tools               []Tool       `json:"tools"`
+	Enabled             bool         `json:"enabled"`
+	InstalledAt         time.Time    `json:"installed_at"`
+	Style               string       `json:"style,omitempty"`
+	Logo                string       `json:"logo,omitempty"`
+	UI                  string       `json:"ui,omitempty"`
+	UIBare              bool         `json:"ui_bare,omitempty"`
+	UISize              string       `json:"ui_size,omitempty"`
+	UIHideTitle         bool         `json:"ui_hide_title,omitempty"`
+	SupportsGlobalProxy bool         `json:"supports_global_proxy,omitempty"`
+	UseGlobalProxy      bool         `json:"use_global_proxy"`
 }
 
 type Staged struct {
@@ -108,12 +112,13 @@ type ToolResult struct {
 }
 
 type Service struct {
-	root       string
-	apiBaseURL string
-	log        *slog.Logger
-	mu         sync.RWMutex
-	installs   map[string]*installRecord
-	active     map[string]map[*context.CancelFunc]struct{}
+	root           string
+	apiBaseURL     string
+	log            *slog.Logger
+	mu             sync.RWMutex
+	installs       map[string]*installRecord
+	active         map[string]map[*context.CancelFunc]struct{}
+	globalProxyEnv func(apiBaseURL string) []string
 }
 
 func New(opts Options) (*Service, error) {
@@ -133,11 +138,12 @@ func New(opts Options) (*Service, error) {
 		return nil, fmt.Errorf("创建插件暂存目录：%w", err)
 	}
 	s := &Service{
-		root:       opts.RootDir,
-		apiBaseURL: strings.TrimRight(strings.TrimSpace(opts.APIBaseURL), "/"),
-		log:        opts.Log,
-		installs:   make(map[string]*installRecord),
-		active:     make(map[string]map[*context.CancelFunc]struct{}),
+		root:           opts.RootDir,
+		apiBaseURL:     strings.TrimRight(strings.TrimSpace(opts.APIBaseURL), "/"),
+		log:            opts.Log,
+		installs:       make(map[string]*installRecord),
+		active:         make(map[string]map[*context.CancelFunc]struct{}),
+		globalProxyEnv: opts.GlobalProxyEnv,
 	}
 	if err := s.loadState(); err != nil {
 		return nil, err
@@ -231,24 +237,26 @@ func viewOf(record *installRecord) View {
 		}
 	}
 	return View{
-		Incompatible: record.incompatible,
-		ID:           record.Manifest.ID,
-		Name:         record.Manifest.Name,
-		Author:       record.Manifest.Author,
-		Version:      record.Manifest.Version,
-		Description:  record.Manifest.Description,
-		APIVersion:   record.Manifest.APIVersion,
-		Permissions:  append([]string(nil), record.Manifest.Permissions...),
-		Tools:        tools,
-		FileActions:  record.Manifest.FileActions,
-		Enabled:      record.Enabled,
-		InstalledAt:  record.InstalledAt,
-		Style:        record.Style,
-		Logo:         record.Logo,
-		UI:           record.Manifest.UI,
-		UIBare:       record.Manifest.UIBare,
-		UISize:       record.Manifest.UISize,
-		UIHideTitle:  record.Manifest.UIHideTitle,
+		Incompatible:        record.incompatible,
+		ID:                  record.Manifest.ID,
+		Name:                record.Manifest.Name,
+		Author:              record.Manifest.Author,
+		Version:             record.Manifest.Version,
+		Description:         record.Manifest.Description,
+		APIVersion:          record.Manifest.APIVersion,
+		Permissions:         append([]string(nil), record.Manifest.Permissions...),
+		Tools:               tools,
+		FileActions:         record.Manifest.FileActions,
+		Enabled:             record.Enabled,
+		InstalledAt:         record.InstalledAt,
+		Style:               record.Style,
+		Logo:                record.Logo,
+		UI:                  record.Manifest.UI,
+		UIBare:              record.Manifest.UIBare,
+		UISize:              record.Manifest.UISize,
+		UIHideTitle:         record.Manifest.UIHideTitle,
+		SupportsGlobalProxy: record.Manifest.SupportsGlobalProxy,
+		UseGlobalProxy:      record.UseGlobalProxy,
 	}
 }
 
@@ -462,6 +470,9 @@ func (s *Service) InstallStaged(uploadID string) (View, error) {
 	if old != nil {
 		record.Enabled = old.Enabled
 		record.InstalledAt = old.InstalledAt
+		if manifest.SupportsGlobalProxy && old.Manifest.SupportsGlobalProxy {
+			record.UseGlobalProxy = old.UseGlobalProxy
+		}
 	}
 	s.installs[manifest.ID] = record
 	if err := s.saveStateLocked(); err != nil {
@@ -498,6 +509,39 @@ func (s *Service) Toggle(id string) (View, error) {
 	}
 	if !record.Enabled {
 		s.cancelActiveLocked(id)
+	}
+	return viewOf(record), nil
+}
+
+// GlobalProxyState 返回插件是否支持以及当前是否选择使用全局代理。
+func (s *Service) GlobalProxyState(id string) (supported, enabled bool, err error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	record, ok := s.installs[id]
+	if !ok {
+		return false, false, domain.Errorf(domain.CodeNotFound, "插件不存在")
+	}
+	return record.Manifest.SupportsGlobalProxy, record.UseGlobalProxy, nil
+}
+
+// SetUseGlobalProxy 修改插件级选择；关闭时下一次调用就不再注入代理环境变量。
+func (s *Service) SetUseGlobalProxy(id string, enabled bool) (View, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.installs[id]
+	if !ok {
+		return View{}, domain.Errorf(domain.CodeNotFound, "插件不存在")
+	}
+	if !record.Manifest.SupportsGlobalProxy {
+		return View{}, domain.Errorf(domain.CodeValidation, "该插件不支持使用全局代理")
+	}
+	if record.UseGlobalProxy == enabled {
+		return viewOf(record), nil
+	}
+	record.UseGlobalProxy = enabled
+	if err := s.saveStateLocked(); err != nil {
+		record.UseGlobalProxy = !enabled
+		return View{}, domain.Wrap(domain.CodeInternal, err)
 	}
 	return viewOf(record), nil
 }
@@ -621,6 +665,7 @@ func (s *Service) RunTool(ctx context.Context, pluginID, toolID string, input ma
 	}
 	toolCopy := *tool
 	manifest := record.Manifest
+	useGlobalProxy := record.UseGlobalProxy && manifest.SupportsGlobalProxy
 	timeout := time.Duration(toolCopy.TimeoutSeconds) * time.Second
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -660,7 +705,7 @@ func (s *Service) RunTool(ctx context.Context, pluginID, toolID string, input ma
 	cmd := exec.CommandContext(callCtx, executablePath)
 	configurePluginProcess(cmd)
 	cmd.Dir = filepath.Join(s.root, manifest.ID, manifest.Version)
-	cmd.Env = s.pluginEnv(record, requestID)
+	cmd.Env = s.pluginEnv(record, requestID, useGlobalProxy)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return ToolResult{}, domain.Errorf(domain.CodeInternal, "无法写入插件")
@@ -775,7 +820,7 @@ func (s *Service) logPluginError(id, kind, stderr string) {
 	s.log.Warn("插件执行异常", "plugin_id", id, "kind", kind, "stderr", stderr)
 }
 
-func (s *Service) pluginEnv(record *installRecord, requestID string) []string {
+func (s *Service) pluginEnv(record *installRecord, requestID string, useGlobalProxy bool) []string {
 	const safeKeys = "PATH,HOME,TMPDIR,TEMP,TMP,SYSTEMROOT,COMSPEC,PATHEXT,WINDIR,USERPROFILE,LOCALAPPDATA,PROGRAMDATA,LANG,LC_ALL"
 	allowed := make(map[string]bool)
 	for _, key := range strings.Split(safeKeys, ",") {
@@ -798,6 +843,9 @@ func (s *Service) pluginEnv(record *installRecord, requestID string) []string {
 		"LITEPAN_OS="+runtime.GOOS,
 		"LITEPAN_ARCH="+runtime.GOARCH,
 	)
+	if useGlobalProxy && s.globalProxyEnv != nil {
+		env = append(env, s.globalProxyEnv(s.apiBaseURL)...)
+	}
 	return env
 }
 

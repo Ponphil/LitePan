@@ -1,11 +1,12 @@
 package mediaorganize
 
 import (
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
-	"litepan/internal/mediaorganize/rules"
-	"litepan/internal/mediaorganize/tmdb"
+	"litepan/internal/outboundproxy"
 	"litepan/internal/settings"
 )
 
@@ -52,15 +53,18 @@ func PlannerTMDBImageHost(plannerSettings map[string]any) string {
 	return strings.TrimSpace(stringFromAny(plannerSettings["mo_tmdb_image_host"]))
 }
 
-func TmdbProxyFromSettings(settings map[string]any) tmdb.ProxyConfig {
-	return proxyConfigFrom(settings, "mo_")
+// TMDBProxyConfig 返回 TMDB 当前使用的全局代理配置；目录整理和 STRM 刮削共用
+// 全局代理配置与同一个 TMDB 开关，两个功能不再各自维护代理。
+func TMDBProxyConfig(svc *settings.Service) outboundproxy.Config {
+	if svc == nil {
+		return outboundproxy.Config{}
+	}
+	cfg := svc.OutboundProxy()
+	cfg.Enabled = cfg.Enabled && svc.Bool(settings.KeyMOUseGlobalProxy)
+	return cfg
 }
 
-func proxyConfigFrom(settings map[string]any, prefix string) tmdb.ProxyConfig {
-	return tmdb.ProxyConfig{
-		Enabled:  rules.SettingBool(settings[prefix+"proxy_enabled"], false),
-		URL:      stringFromAny(settings[prefix+"proxy_url"]),
-		Username: stringFromAny(settings[prefix+"proxy_username"]),
-		Password: stringFromAny(settings[prefix+"proxy_password"]),
-	}
+// TMDBProxyFunc 为 TMDB 客户端构造代理函数；未开启或被绕过时返回 nil。
+func TMDBProxyFunc(svc *settings.Service) func(*http.Request) (*url.URL, error) {
+	return TMDBProxyConfig(svc).ProxyFunc()
 }
