@@ -31,12 +31,11 @@ func TestChannelDirectory(t *testing.T) {
 }
 
 func TestSubscriptionLifecycle(t *testing.T) {
-	root := t.TempDir()
-	version := filepath.Join(root, "live-sources", "1.0")
-	if err := os.MkdirAll(version, 0700); err != nil {
+	data := liveTestDir(t)
+	version := filepath.Join(filepath.Dir(data), "1.0")
+	if err := os.Mkdir(version, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("LITEPAN_PLUGIN_DATA_DIR", version)
 	body := "#EXTM3U\n#EXTINF:-1 group-title=\"新闻\",本地台\n/one.m3u8\n"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
 	defer server.Close()
@@ -67,19 +66,18 @@ func TestSubscriptionLifecycle(t *testing.T) {
 	if got := call("virtual-resolve", rel)["url"]; got != server.URL+"/one.m3u8" {
 		t.Fatal(got)
 	}
-	state := filepath.Join(root, "live-sources.state.json")
+	state := filepath.Join(data, "state.json")
 	fi, err := os.Stat(state)
 	if err != nil || fi.Mode().Perm()&0077 != 0 {
 		t.Fatal("订阅文件应私有", err)
 	}
-	if err := os.RemoveAll(filepath.Dir(version)); err != nil {
+	if err := os.RemoveAll(version); err != nil {
 		t.Fatal(err)
 	}
-	version = filepath.Join(root, "live-sources", "1.1")
+	version = filepath.Join(filepath.Dir(data), "1.1")
 	if err := os.MkdirAll(version, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("LITEPAN_PLUGIN_DATA_DIR", version)
 	body = strings.ReplaceAll(body, "one", "two")
 	call("manage", input{Action: "refresh", Name: "家庭"})
 	body = "无效订阅"
@@ -97,13 +95,12 @@ func TestSubscriptionLifecycle(t *testing.T) {
 
 func liveTestDir(t *testing.T) string {
 	t.Helper()
-	root := t.TempDir()
-	version := filepath.Join(root, "live-sources", "1.0")
-	if err := os.MkdirAll(version, 0700); err != nil {
+	data := filepath.Join(t.TempDir(), "live-sources", "data")
+	if err := os.MkdirAll(data, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("LITEPAN_PLUGIN_DATA_DIR", version)
-	return root
+	t.Setenv("LITEPAN_PLUGIN_DATA_DIR", data)
+	return data
 }
 
 func TestManualChannels(t *testing.T) {
@@ -200,9 +197,9 @@ func TestPreviewRejectsInvalidSubscriptionName(t *testing.T) {
 }
 
 func TestManualChannelRejectsReservedLegacySubscription(t *testing.T) {
-	root := liveTestDir(t)
+	data := liveTestDir(t)
 	state := `[{"name":"手动频道","url":"https://example.test/sub","channels":[],"updated":"2026-01-01T00:00:00Z","skipped":0}]`
-	if err := os.WriteFile(filepath.Join(root, "live-sources.state.json"), []byte(state), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(data, "state.json"), []byte(state), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := handle(t.Context(), "manage", input{Action: "add-channel", Name: "CCTV-1", URL: "https://example.test/cctv1.m3u8"}); err == nil || !strings.Contains(err.Error(), "已有名为") {

@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -44,13 +43,9 @@ func TestConcurrentStateWriters(t *testing.T) {
 	}
 }
 
-func setupTestState(t *testing.T) string {
+func setupTestState(t *testing.T) {
 	t.Helper()
-	// stateFilePath 取 dataDir 的上两级作为插件根，所以这里模拟真实版本目录。
-	dir := filepath.Join(t.TempDir(), "plugins", "vod-sources", "1.0")
-	t.Setenv("LITEPAN_PLUGIN_DATA_DIR", dir)
-	t.Setenv("LITEPAN_PLUGIN_ID", "vod-sources")
-	return dir
+	t.Setenv("LITEPAN_PLUGIN_DATA_DIR", t.TempDir())
 }
 
 type mockCMS struct {

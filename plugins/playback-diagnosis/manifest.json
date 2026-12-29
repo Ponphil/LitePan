@@ -2,7 +2,7 @@
   "id": "playback-diagnosis",
   "name": "播放诊断",
   "author": "ponphil",
-  "version": "1.0",
+  "version": "1.1",
   "description": "解析文件播放动作，并在插件内执行只读 HEAD / Range 探测上游响应。",
   "ui": "ui/index.html",
   "ui_size": "md",

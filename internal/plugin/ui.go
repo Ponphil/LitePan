@@ -29,15 +29,19 @@ func (s *Service) UISessionToken(pluginID string) (string, error) {
 
 // UIFile 只允许读取 manifest.ui 所在 ui/ 目录里的普通文件。
 func (s *Service) UIFile(pluginID, relative string) ([]byte, error) {
-	s.mu.Lock()
+	s.mu.RLock()
 	record, ok := s.installs[pluginID]
 	if !ok || record.Manifest.UI == "" {
-		s.mu.Unlock()
+		s.mu.RUnlock()
 		return nil, domain.Errorf(domain.CodeNotFound, "插件界面不存在")
+	}
+	if err := s.checkAccess(record); err != nil {
+		s.mu.RUnlock()
+		return nil, err
 	}
 	manifestUI := record.Manifest.UI
 	version := record.Manifest.Version
-	s.mu.Unlock()
+	s.mu.RUnlock()
 
 	if relative == "" {
 		relative = manifestUI

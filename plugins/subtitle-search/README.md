@@ -48,7 +48,7 @@
 bash scripts/build-subtitle-search-lpp.sh
 ```
 
-生成 `dist/subtitle-search-1.0.lpp`（linux-amd64、linux-arm64）。Mac 开发验证可带平台参数：
+生成 `dist/1.1/subtitle-search-1.1.lpp`（linux-amd64、linux-arm64）。Mac 开发验证可带平台参数：
 
 ```bash
 bash scripts/build-subtitle-search-lpp.sh darwin-arm64

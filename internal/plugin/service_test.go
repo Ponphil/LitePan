@@ -121,7 +121,7 @@ func TestPluginLifecycleAndScopedToken(t *testing.T) {
 		t.Fatal("停用插件仍可运行工具")
 	}
 
-	if err := svc.Uninstall("test-plugin"); err != nil {
+	if err := svc.Uninstall("test-plugin", false); err != nil {
 		t.Fatal(err)
 	}
 	if len(svc.List()) != 0 {
@@ -132,6 +132,171 @@ func TestPluginLifecycleAndScopedToken(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "test-plugin")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("卸载后目录仍存在：%v", err)
+	}
+}
+
+func stageTestPlugin(t *testing.T, svc *Service, m Manifest) Staged {
+	t.Helper()
+	staged, err := svc.Stage(bytes.NewReader(testPluginZip(t, m, pluginTestScript(), nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return staged
+}
+
+func TestPluginUpgradeAndDataLifetime(t *testing.T) {
+	svc, err := New(Options{RootDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := testPluginManifest()
+	m.Version = "1.9"
+	first, err := svc.InstallStaged(stageTestPlugin(t, svc, m).UploadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldToken := svc.installs[m.ID].Token
+	root := filepath.Join(svc.root, m.ID)
+	config := filepath.Join(root, "data", "state.json")
+	if err := os.WriteFile(config, []byte("保留"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"1.9.0", "1.8"} {
+		m.Version = version
+		if got := stageTestPlugin(t, svc, m); got.BlockedReason == "" || got.UploadID != "" {
+			t.Fatalf("应拦截 %s: %+v", version, got)
+		}
+	}
+	m.Version = "1.10"
+	m.Permissions = []string{"files.read"}
+	upgrade := stageTestPlugin(t, svc, m)
+	if upgrade.CurrentVersion != "1.9" || len(upgrade.AddedPermissions) != 1 || upgrade.AddedPermissions[0] != "files.read" {
+		t.Fatalf("升级预览不正确: %+v", upgrade)
+	}
+	// 用户确认期间有任务启动，安装时仍需拦截。
+	_, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	svc.registerActiveLocked(m.ID, &cancel)
+	if _, err := svc.InstallStaged(upgrade.UploadID); err == nil || stageTestPlugin(t, svc, m).BlockedReason == "" {
+		t.Fatal("任务执行期间不应升级")
+	}
+	svc.unregisterActiveLocked(m.ID, &cancel)
+	if _, err := svc.Toggle(m.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.InstallStaged(upgrade.UploadID)
+	if err != nil || got.Enabled || !got.InstalledAt.Equal(first.InstalledAt) || got.Version != "1.10" {
+		t.Fatalf("升级未保留停用状态或安装时间: %+v, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, first.Version)); !os.IsNotExist(err) {
+		t.Fatal("升级后旧程序目录仍在")
+	}
+	if _, err := svc.Toggle(m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Authenticate(oldToken); err == nil {
+		t.Fatal("旧令牌仍然有效")
+	}
+	principal, err := svc.Authenticate(svc.installs[m.ID].Token)
+	if err != nil || len(principal.Scopes) != 1 || principal.Scopes[0] != "files.read" {
+		t.Fatalf("新版权限未生效: %+v %v", principal, err)
+	}
+	if err := svc.Uninstall(m.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.InstallStaged(stageTestPlugin(t, svc, m).UploadID); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(config); err != nil || string(raw) != "保留" {
+		t.Fatalf("重装后配置丢失: %q %v", raw, err)
+	}
+	if err := svc.Uninstall(m.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatal("勾选清除数据后仍有残留")
+	}
+}
+
+func TestPluginUpgradeSaveFailureKeepsOldVersion(t *testing.T) {
+	svc, err := New(Options{RootDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := testPluginManifest()
+	if _, err := svc.InstallStaged(stageTestPlugin(t, svc, m).UploadID); err != nil {
+		t.Fatal(err)
+	}
+	old := svc.installs[m.ID]
+	data := filepath.Join(svc.root, m.ID, "data", "settings")
+	if err := os.WriteFile(data, []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// 用同名目录阻止状态文件替换。
+	state := filepath.Join(svc.root, "state.json")
+	if err := os.Rename(state, state+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m.Version = "1.1"
+	if _, err := svc.InstallStaged(stageTestPlugin(t, svc, m).UploadID); err == nil {
+		t.Fatal("保存状态失败时不应升级成功")
+	}
+	if _, err := svc.Authenticate(old.Token); err != nil {
+		t.Fatalf("旧版不可用: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(svc.root, m.ID, m.Version)); !os.IsNotExist(err) {
+		t.Fatal("新版本目录未清理")
+	}
+	if raw, err := os.ReadFile(data); err != nil || string(raw) != "ok" {
+		t.Fatalf("升级失败损坏数据: %q %v", raw, err)
+	}
+}
+
+func TestPluginCompatibilityOnStageAndReload(t *testing.T) {
+	opts := Options{RootDir: t.TempDir()}
+	svc, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*Manifest){
+		func(m *Manifest) { m.MinHostVersion = "v99.0" },
+		func(m *Manifest) { m.APIVersion++ },
+		func(m *Manifest) { m.Permissions = []string{"unknown"} },
+	} {
+		m := testPluginManifest()
+		change(&m)
+		if stage := stageTestPlugin(t, svc, m); stage.BlockedReason == "" || stage.UploadID != "" || stage.Manifest.Name != m.Name {
+			t.Fatalf("不兼容预览: %+v", stage)
+		}
+	}
+	m := testPluginManifest()
+	if _, err := svc.InstallStaged(stageTestPlugin(t, svc, m).UploadID); err != nil {
+		t.Fatal(err)
+	}
+	old := svc.installs[m.ID]
+	old.Manifest.MinHostVersion = "v99.0"
+	if err := svc.saveStateLocked(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list := reloaded.List(); len(list) != 1 || !list[0].Enabled || list[0].Incompatible == "" || reloaded.IsEnabled(m.ID) {
+		t.Fatalf("应保留用户的启用选择但禁止执行: %+v", list)
+	}
+	if _, err := reloaded.Authenticate(old.Token); err == nil {
+		t.Fatal("不兼容时应拒绝令牌")
+	}
+	if _, err := reloaded.RunTool(t.Context(), m.ID, "echo", map[string]any{"value": "x"}); err == nil || !strings.Contains(err.Error(), "v99.0") {
+		t.Fatalf("不兼容时应拦截工具: %v", err)
+	}
+	m.Version = "1.1"
+	if _, err := reloaded.InstallStaged(stageTestPlugin(t, reloaded, m).UploadID); err != nil || !reloaded.IsEnabled(m.ID) {
+		t.Fatalf("应允许升级至兼容版本: %v", err)
 	}
 }
 

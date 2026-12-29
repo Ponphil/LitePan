@@ -16,7 +16,7 @@ const APIVersion = 1
 
 var (
 	manifestIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
-	versionPattern    = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$`)
+	versionPattern    = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
 )
 
 // 权限标签是插件可申请 scope 的完整白名单。
@@ -112,6 +112,32 @@ func PermissionLabel(scope string) string {
 
 // ValidateManifest 在安装前收敛 manifest 的可信输入边界。
 func ValidateManifest(manifest Manifest) error {
+	if err := validateManifestFields(manifest); err != nil {
+		return err
+	}
+	return checkCompatibility(manifest)
+}
+
+// 安装预览仍需展示不兼容插件的基本信息，启动时复用同一套宿主检查。
+func checkCompatibility(manifest Manifest) error {
+	if manifest.APIVersion != APIVersion {
+		return fmt.Errorf("插件 API 版本为 %d，当前 LitePan 支持版本 %d", manifest.APIVersion, APIVersion)
+	}
+	if err := validateMinHostVersion(manifest.MinHostVersion, buildinfo.Version); err != nil {
+		return err
+	}
+	if _, ok := manifest.Executables[CurrentPlatformKey()]; !ok {
+		return fmt.Errorf("插件不支持当前平台（%s）", CurrentPlatformKey())
+	}
+	for _, scope := range manifest.Permissions {
+		if _, ok := permissionLabels[scope]; !ok {
+			return fmt.Errorf("未支持的权限：%s", scope)
+		}
+	}
+	return nil
+}
+
+func validateManifestFields(manifest Manifest) error {
 	if !manifestIDPattern.MatchString(manifest.ID) {
 		return fmt.Errorf("插件 ID 不合法")
 	}
@@ -121,8 +147,8 @@ func ValidateManifest(manifest Manifest) error {
 	if len([]rune(manifest.Author)) > 80 {
 		return fmt.Errorf("作者名称不能超过 80 个字符")
 	}
-	if !versionPattern.MatchString(manifest.Version) {
-		return fmt.Errorf("插件版本号不合法")
+	if _, ok := parseSemver(manifest.Version); !ok || len(manifest.Version) > 32 || !versionPattern.MatchString(manifest.Version) {
+		return fmt.Errorf("插件版本号应为两段或三段数字，例如 1.0 或 1.0.1")
 	}
 	if manifest.Style != "" {
 		cleaned, err := cleanPackagePath(manifest.Style)
@@ -143,17 +169,8 @@ func ValidateManifest(manifest Manifest) error {
 			return fmt.Errorf("ui_size 只能是 sm、md、lg 或 xl")
 		}
 	}
-	if manifest.APIVersion != APIVersion {
-		return fmt.Errorf("插件 API 版本不兼容（需要 %d）", APIVersion)
-	}
-	if err := validateMinHostVersion(manifest.MinHostVersion, buildinfo.Version); err != nil {
-		return err
-	}
 	seenScopes := make(map[string]bool)
 	for _, scope := range manifest.Permissions {
-		if _, ok := permissionLabels[scope]; !ok {
-			return fmt.Errorf("未支持的权限：%s", scope)
-		}
 		if seenScopes[scope] {
 			return fmt.Errorf("权限重复：%s", scope)
 		}
@@ -169,9 +186,6 @@ func ValidateManifest(manifest Manifest) error {
 		if _, err := cleanPackagePath(executable); err != nil {
 			return fmt.Errorf("平台 %s 的可执行文件路径不合法", platform)
 		}
-	}
-	if _, ok := manifest.Executables[CurrentPlatformKey()]; !ok {
-		return fmt.Errorf("插件包不包含当前平台（%s）的可执行文件", CurrentPlatformKey())
 	}
 	if len(manifest.Tools) == 0 {
 		return fmt.Errorf("插件至少需要声明一个工具")

@@ -89,16 +89,28 @@ PY
 }
 
 lpp_package() {
-  local staging="$1" output="$2" zip_date="$3"
-  mkdir -p "$(dirname "$output")"
-  python3 - "$staging" "$output" "$zip_date" <<'PY'
+  local staging="$1" zip_date="$2" dev_platform="${3:-}"
+  python3 - "$staging" "$zip_date" "$dev_platform" <<'PY'
+import json
 import pathlib
+import re
 import sys
 import zipfile
 
 staging = pathlib.Path(sys.argv[1])
-output = pathlib.Path(sys.argv[2])
-year, month, day = (int(value) for value in sys.argv[3].split("-"))
+year, month, day = (int(value) for value in sys.argv[2].split("-"))
+dev_platform = sys.argv[3]
+manifest = json.loads((staging / "manifest.json").read_text())
+plugin, version = manifest["id"], manifest["version"]
+if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,63}", plugin) or not re.fullmatch(r"[0-9]+\.[0-9]+(\.[0-9]+)?", version):
+    raise SystemExit("插件 ID 或版本号不合法")
+directory = pathlib.Path("dist") / version
+name = f"{plugin}-{version}"
+if dev_platform:
+    directory /= "dev"
+    name += f"-{dev_platform}"
+directory.mkdir(parents=True, exist_ok=True)
+output = directory / f"{name}.lpp"
 with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
     for path in sorted(staging.rglob("*")):
         if not path.is_file():

@@ -38,6 +38,6 @@ stderr 写日志。宿主注入 `LITEPAN_API_BASE_URL` 和 `LITEPAN_PLUGIN_TOKEN
 bash scripts/build-playback-diagnosis-lpp.sh
 ```
 
-脚本先构建插件 UI，再生成 `dist/playback-diagnosis-1.0.lpp`，包含四个平台的可执行文件、manifest、logo、README 和 `ui/` 静态资源。
+脚本先构建插件 UI，再生成 `dist/1.1/playback-diagnosis-1.1.lpp`，包含四个平台的可执行文件、manifest、logo、README 和 `ui/` 静态资源。
 
 `logo.png` 是可选图标（PNG，≤256 KiB）；有则插件卡片和安装弹窗使用它，否则使用名称首字的渐变图标。

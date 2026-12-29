@@ -141,8 +141,8 @@ func (s *Service) virtualSourceSpec(pluginID string) (VirtualSourceSpec, error) 
 	if !ok {
 		return VirtualSourceSpec{}, domain.Errorf(domain.CodeNotFound, "插件不存在")
 	}
-	if !record.Enabled {
-		return VirtualSourceSpec{}, domain.Errorf(domain.CodeValidation, "插件已停用")
+	if err := s.checkAccess(record); err != nil {
+		return VirtualSourceSpec{}, err
 	}
 	spec := record.Manifest.VirtualSource
 	if spec == nil {

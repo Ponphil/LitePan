@@ -2,7 +2,7 @@
   "id": "notify-push",
   "name": "多渠道消息推送",
   "author": "ponphil",
-  "version": "1.0",
+  "version": "1.1",
   "description": "将账号告警、任务异常与自动联动结果推送至 TG、Bark、企微、飞书或 Webhook。",
   "ui": "ui/index.html",
   "ui_size": "lg",

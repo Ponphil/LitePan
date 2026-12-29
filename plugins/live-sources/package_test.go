@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -42,7 +43,16 @@ func TestPackagedLiveSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	install := func(id string) {
-		f, err := os.Open(filepath.Join("../../dist", id+"-1.0.lpp"))
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join("..", id, "manifest.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var manifest plugin.Manifest
+		if err := json.Unmarshal(raw, &manifest); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open(filepath.Join("../../dist", manifest.Version, id+"-"+manifest.Version+".lpp"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,7 +119,7 @@ func TestPackagedLiveSource(t *testing.T) {
 	if _, err := v.(driver.Downloader).ResolveDownload(ctx, driver.DownloadRequest{FileID: id}); err == nil {
 		t.Fatal("已停用的直播仍可解析")
 	}
-	if err = s.Uninstall("live-sources"); err != nil {
+	if err = s.Uninstall("live-sources", false); err != nil {
 		t.Fatal(err)
 	}
 	install("live-sources")

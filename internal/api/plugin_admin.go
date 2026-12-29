@@ -107,7 +107,7 @@ func (h *Handler) uninstallPlugin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	if err := h.plugins.Uninstall(id); err != nil {
+	if err := h.plugins.Uninstall(id, r.URL.Query().Get("delete_data") == "true"); err != nil {
 		writeErr(w, err)
 		return
 	}

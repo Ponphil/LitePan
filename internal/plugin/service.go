@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -40,12 +41,13 @@ type Options struct {
 }
 
 type installRecord struct {
-	Manifest    Manifest  `json:"manifest"`
-	Enabled     bool      `json:"enabled"`
-	Token       string    `json:"token"`
-	InstalledAt time.Time `json:"installed_at"`
-	Style       string    `json:"style,omitempty"`
-	Logo        string    `json:"logo,omitempty"`
+	incompatible string
+	Manifest     Manifest  `json:"manifest"`
+	Enabled      bool      `json:"enabled"`
+	Token        string    `json:"token"`
+	InstalledAt  time.Time `json:"installed_at"`
+	Style        string    `json:"style,omitempty"`
+	Logo         string    `json:"logo,omitempty"`
 }
 
 type stateFile struct {
@@ -54,28 +56,32 @@ type stateFile struct {
 }
 
 type View struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Author      string    `json:"author,omitempty"`
-	Version     string    `json:"version"`
-	Description string    `json:"description,omitempty"`
-	APIVersion  int       `json:"api_version"`
-	Permissions []string  `json:"permissions,omitempty"`
-	Tools       []Tool    `json:"tools"`
-	Enabled     bool      `json:"enabled"`
-	InstalledAt time.Time `json:"installed_at"`
-	Style       string    `json:"style,omitempty"`
-	Logo        string    `json:"logo,omitempty"`
-	UI          string    `json:"ui,omitempty"`
-	UIBare      bool      `json:"ui_bare,omitempty"`
-	UISize      string    `json:"ui_size,omitempty"`
-	UIHideTitle bool      `json:"ui_hide_title,omitempty"`
+	Incompatible string    `json:"incompatible,omitempty"`
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Author       string    `json:"author,omitempty"`
+	Version      string    `json:"version"`
+	Description  string    `json:"description,omitempty"`
+	APIVersion   int       `json:"api_version"`
+	Permissions  []string  `json:"permissions,omitempty"`
+	Tools        []Tool    `json:"tools"`
+	Enabled      bool      `json:"enabled"`
+	InstalledAt  time.Time `json:"installed_at"`
+	Style        string    `json:"style,omitempty"`
+	Logo         string    `json:"logo,omitempty"`
+	UI           string    `json:"ui,omitempty"`
+	UIBare       bool      `json:"ui_bare,omitempty"`
+	UISize       string    `json:"ui_size,omitempty"`
+	UIHideTitle  bool      `json:"ui_hide_title,omitempty"`
 }
 
 type Staged struct {
-	UploadID string   `json:"upload_id"`
-	Manifest Manifest `json:"manifest"`
-	Logo     string   `json:"logo,omitempty"`
+	CurrentVersion   string   `json:"current_version,omitempty"`
+	AddedPermissions []string `json:"added_permissions,omitempty"`
+	BlockedReason    string   `json:"blocked_reason,omitempty"`
+	UploadID         string   `json:"upload_id"`
+	Manifest         Manifest `json:"manifest"`
+	Logo             string   `json:"logo,omitempty"`
 }
 
 type Principal struct {
@@ -155,6 +161,9 @@ func (s *Service) loadState() error {
 		if record == nil || record.Manifest.ID == "" {
 			continue
 		}
+		if err := checkCompatibility(record.Manifest); err != nil {
+			record.incompatible = err.Error()
+		}
 		s.installs[record.Manifest.ID] = record
 	}
 	return nil
@@ -221,22 +230,23 @@ func viewOf(record *installRecord) View {
 		}
 	}
 	return View{
-		ID:          record.Manifest.ID,
-		Name:        record.Manifest.Name,
-		Author:      record.Manifest.Author,
-		Version:     record.Manifest.Version,
-		Description: record.Manifest.Description,
-		APIVersion:  record.Manifest.APIVersion,
-		Permissions: append([]string(nil), record.Manifest.Permissions...),
-		Tools:       tools,
-		Enabled:     record.Enabled,
-		InstalledAt: record.InstalledAt,
-		Style:       record.Style,
-		Logo:        record.Logo,
-		UI:          record.Manifest.UI,
-		UIBare:      record.Manifest.UIBare,
-		UISize:      record.Manifest.UISize,
-		UIHideTitle: record.Manifest.UIHideTitle,
+		Incompatible: record.incompatible,
+		ID:           record.Manifest.ID,
+		Name:         record.Manifest.Name,
+		Author:       record.Manifest.Author,
+		Version:      record.Manifest.Version,
+		Description:  record.Manifest.Description,
+		APIVersion:   record.Manifest.APIVersion,
+		Permissions:  append([]string(nil), record.Manifest.Permissions...),
+		Tools:        tools,
+		Enabled:      record.Enabled,
+		InstalledAt:  record.InstalledAt,
+		Style:        record.Style,
+		Logo:         record.Logo,
+		UI:           record.Manifest.UI,
+		UIBare:       record.Manifest.UIBare,
+		UISize:       record.Manifest.UISize,
+		UIHideTitle:  record.Manifest.UIHideTitle,
 	}
 }
 
@@ -252,6 +262,9 @@ func (s *Service) checkInstallDir(record *installRecord) error {
 }
 
 func (s *Service) checkAccess(record *installRecord) error {
+	if record.incompatible != "" {
+		return domain.Errorf(domain.CodePermissionDenied, "%s", record.incompatible)
+	}
 	if !record.Enabled {
 		return domain.Errorf(domain.CodePermissionDenied, "插件已停用")
 	}
@@ -330,7 +343,48 @@ func (s *Service) Stage(file io.Reader) (Staged, error) {
 		_ = os.Remove(filename)
 		return Staged{}, domain.Errorf(domain.CodeValidation, "%s", err.Error())
 	}
-	return Staged{UploadID: id, Manifest: manifest, Logo: logo}, nil
+	preview := Staged{UploadID: id, Manifest: manifest, Logo: logo}
+	s.mu.RLock()
+	old := s.installs[manifest.ID]
+	preview.BlockedReason = s.installProblemLocked(manifest, old)
+	s.mu.RUnlock()
+	if old != nil {
+		preview.CurrentVersion = old.Manifest.Version
+		for _, scope := range manifest.Permissions {
+			if !slices.Contains(old.Manifest.Permissions, scope) {
+				preview.AddedPermissions = append(preview.AddedPermissions, scope)
+			}
+		}
+	}
+	if preview.BlockedReason != "" {
+		_ = os.Remove(filename)
+		preview.UploadID = ""
+	}
+	return preview, nil
+}
+
+func (s *Service) installProblemLocked(manifest Manifest, old *installRecord) string {
+	if err := checkCompatibility(manifest); err != nil {
+		return err.Error()
+	}
+	if old == nil {
+		return ""
+	}
+	current, ok := parseSemver(old.Manifest.Version)
+	if !ok {
+		return "无法比较已安装的插件版本，请先卸载旧版"
+	}
+	next, _ := parseSemver(manifest.Version)
+	switch compareSemver(next, current) {
+	case 0:
+		return "已安装相同版本的插件"
+	case -1:
+		return "已安装更高版本，无法降级"
+	}
+	if len(s.active[manifest.ID]) != 0 {
+		return "插件正在执行任务，请在任务结束后再升级"
+	}
+	return ""
 }
 
 func validUploadID(id string) bool {
@@ -357,8 +411,9 @@ func (s *Service) InstallStaged(uploadID string) (View, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, exists := s.installs[manifest.ID]; exists {
-		return View{}, domain.Errorf(domain.CodeValidation, "插件 %s 已安装，请先卸载", manifest.Name)
+	old := s.installs[manifest.ID]
+	if problem := s.installProblemLocked(manifest, old); problem != "" {
+		return View{}, domain.Errorf(domain.CodeValidation, "%s", problem)
 	}
 	finalDir := filepath.Join(s.root, manifest.ID, manifest.Version)
 	if _, err := os.Stat(finalDir); err == nil {
@@ -383,18 +438,17 @@ func (s *Service) InstallStaged(uploadID string) (View, error) {
 	if err != nil {
 		return View{}, domain.Errorf(domain.CodeValidation, "%s", err.Error())
 	}
-	if err := os.MkdirAll(filepath.Dir(finalDir), 0o700); err != nil {
-		return View{}, domain.Errorf(domain.CodeInternal, "创建插件目录失败")
+	token, err := newPluginToken()
+	if err != nil {
+		return View{}, domain.Wrap(domain.CodeInternal, err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.root, manifest.ID, "data"), 0o700); err != nil {
+		return View{}, domain.Errorf(domain.CodeInternal, "创建插件数据目录失败")
 	}
 	if err := os.Rename(tmpDir, finalDir); err != nil {
 		return View{}, domain.Errorf(domain.CodeInternal, "安装插件失败")
 	}
 	_ = os.Remove(stagePath)
-	token, err := newPluginToken()
-	if err != nil {
-		_ = os.RemoveAll(filepath.Dir(finalDir))
-		return View{}, domain.Wrap(domain.CodeInternal, err)
-	}
 	record := &installRecord{
 		Manifest:    manifest,
 		Enabled:     true,
@@ -403,11 +457,22 @@ func (s *Service) InstallStaged(uploadID string) (View, error) {
 		Style:       styleCSS,
 		Logo:        logo,
 	}
+	if old != nil {
+		record.Enabled = old.Enabled
+		record.InstalledAt = old.InstalledAt
+	}
 	s.installs[manifest.ID] = record
 	if err := s.saveStateLocked(); err != nil {
-		delete(s.installs, manifest.ID)
-		_ = os.RemoveAll(filepath.Dir(finalDir))
+		if old != nil {
+			s.installs[manifest.ID] = old
+		} else {
+			delete(s.installs, manifest.ID)
+		}
+		_ = os.RemoveAll(finalDir)
 		return View{}, domain.Wrap(domain.CodeInternal, err)
+	}
+	if old != nil {
+		_ = os.RemoveAll(filepath.Join(s.root, manifest.ID, old.Manifest.Version))
 	}
 	return viewOf(record), nil
 }
@@ -418,6 +483,9 @@ func (s *Service) Toggle(id string) (View, error) {
 	record, ok := s.installs[id]
 	if !ok {
 		return View{}, domain.Errorf(domain.CodeNotFound, "插件不存在")
+	}
+	if record.incompatible != "" {
+		return View{}, domain.Errorf(domain.CodeValidation, "%s", record.incompatible)
 	}
 	record.Enabled = !record.Enabled
 	if err := s.saveStateLocked(); err != nil {
@@ -430,7 +498,7 @@ func (s *Service) Toggle(id string) (View, error) {
 	return viewOf(record), nil
 }
 
-func (s *Service) Uninstall(id string) error {
+func (s *Service) Uninstall(id string, deleteData bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	record, ok := s.installs[id]
@@ -443,7 +511,19 @@ func (s *Service) Uninstall(id string) error {
 		return domain.Wrap(domain.CodeInternal, err)
 	}
 	s.cancelActiveLocked(id)
-	_ = os.RemoveAll(filepath.Join(s.root, record.Manifest.ID))
+	root := filepath.Join(s.root, record.Manifest.ID)
+	target := filepath.Join(root, record.Manifest.Version)
+	if deleteData {
+		target = root
+	}
+	if err := os.RemoveAll(target); err != nil {
+		return domain.Errorf(domain.CodeInternal, "插件已卸载，但本地文件未完全删除")
+	}
+	if !deleteData {
+		// 仅移除空目录，保留已有配置。
+		_ = os.Remove(filepath.Join(root, "data"))
+		_ = os.Remove(root)
+	}
 	return nil
 }
 
@@ -516,9 +596,9 @@ func (s *Service) RunTool(ctx context.Context, pluginID, toolID string, input ma
 		s.mu.Unlock()
 		return ToolResult{}, domain.Errorf(domain.CodeNotFound, "插件不存在")
 	}
-	if !record.Enabled {
+	if err := s.checkAccess(record); err != nil {
 		s.mu.Unlock()
-		return ToolResult{}, domain.Errorf(domain.CodeValidation, "插件已停用")
+		return ToolResult{}, err
 	}
 	var tool *Tool
 	for i := range record.Manifest.Tools {
@@ -537,23 +617,9 @@ func (s *Service) RunTool(ctx context.Context, pluginID, toolID string, input ma
 	}
 	toolCopy := *tool
 	manifest := record.Manifest
-	s.mu.Unlock()
-
-	executable, ok := manifest.Executables[CurrentPlatformKey()]
-	if !ok {
-		return ToolResult{}, domain.Errorf(domain.CodeValidation, "插件不支持当前平台")
-	}
-	executablePath := filepath.Join(s.root, manifest.ID, manifest.Version, filepath.FromSlash(executable))
-	if info, err := os.Stat(executablePath); err != nil || info.IsDir() {
-		return ToolResult{}, domain.Errorf(domain.CodeInternal, "插件可执行文件不存在")
-	}
-	if s.apiBaseURL == "" {
-		return ToolResult{}, domain.Errorf(domain.CodeInternal, "插件 API 地址未配置")
-	}
 	timeout := time.Duration(toolCopy.TimeoutSeconds) * time.Second
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	s.mu.Lock()
 	s.registerActiveLocked(pluginID, &cancel)
 	s.mu.Unlock()
 	defer func() {
@@ -561,6 +627,15 @@ func (s *Service) RunTool(ctx context.Context, pluginID, toolID string, input ma
 		s.unregisterActiveLocked(pluginID, &cancel)
 		s.mu.Unlock()
 	}()
+
+	executable := manifest.Executables[CurrentPlatformKey()]
+	executablePath := filepath.Join(s.root, manifest.ID, manifest.Version, filepath.FromSlash(executable))
+	if info, err := os.Stat(executablePath); err != nil || info.IsDir() {
+		return ToolResult{}, domain.Errorf(domain.CodeInternal, "插件可执行文件不存在")
+	}
+	if s.apiBaseURL == "" {
+		return ToolResult{}, domain.Errorf(domain.CodeInternal, "插件 API 地址未配置")
+	}
 
 	requestID, err := randomHex(12)
 	if err != nil {
@@ -715,7 +790,7 @@ func (s *Service) pluginEnv(record *installRecord, requestID string) []string {
 		"LITEPAN_PLUGIN_ID="+record.Manifest.ID,
 		"LITEPAN_API_VERSION=1",
 		"LITEPAN_REQUEST_ID="+requestID,
-		"LITEPAN_PLUGIN_DATA_DIR="+filepath.Join(s.root, record.Manifest.ID, record.Manifest.Version),
+		"LITEPAN_PLUGIN_DATA_DIR="+filepath.Join(s.root, record.Manifest.ID, "data"),
 		"LITEPAN_OS="+runtime.GOOS,
 		"LITEPAN_ARCH="+runtime.GOARCH,
 	)
@@ -834,7 +909,7 @@ func validateArchive(zr *zip.Reader) (Manifest, error) {
 	if !foundManifest {
 		return manifest, fmt.Errorf("插件包缺少 manifest.json")
 	}
-	if err := ValidateManifest(manifest); err != nil {
+	if err := validateManifestFields(manifest); err != nil {
 		return manifest, err
 	}
 	if manifest.Style != "" {

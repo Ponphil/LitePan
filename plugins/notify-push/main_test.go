@@ -11,16 +11,14 @@ import (
 	"testing"
 )
 
-func setupPluginDataDir(t *testing.T) (pluginsRoot string, versionDir string) {
+func setupPluginDataDir(t *testing.T) string {
 	t.Helper()
-	pluginsRoot = t.TempDir()
-	versionDir = filepath.Join(pluginsRoot, "notify-push", "1.0")
-	if err := os.MkdirAll(versionDir, 0o700); err != nil {
+	data := filepath.Join(t.TempDir(), "notify-push", "data")
+	if err := os.MkdirAll(data, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("LITEPAN_PLUGIN_ID", "notify-push")
-	t.Setenv("LITEPAN_PLUGIN_DATA_DIR", versionDir)
-	return pluginsRoot, versionDir
+	t.Setenv("LITEPAN_PLUGIN_DATA_DIR", data)
+	return data
 }
 
 func TestSendAllFiveProviders(t *testing.T) {
@@ -457,7 +455,11 @@ func TestFailedDeliveryDoesNotOccupyDedup(t *testing.T) {
 }
 
 func TestStateSurvivesPluginUninstallAndUpgrade(t *testing.T) {
-	pluginsRoot, _ := setupPluginDataDir(t)
+	data := setupPluginDataDir(t)
+	root := filepath.Dir(data)
+	if err := os.Mkdir(filepath.Join(root, "1.0"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := handleManage(map[string]any{
 		"action": "save_channel",
 		"channel": map[string]any{
@@ -469,21 +471,17 @@ func TestStateSurvivesPluginUninstallAndUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 确认状态文件保存在插件根目录旁，而不是版本目录内
-	wantPath := filepath.Join(pluginsRoot, "notify-push.state.json")
+	wantPath := filepath.Join(data, "state.json")
 	if _, err := os.Stat(wantPath); err != nil {
 		t.Fatalf("状态文件应位于 %s: %v", wantPath, err)
 	}
 
-	// 模拟卸载旧版（删除 <plugins>/notify-push）并安装新版 1.1
-	if err := os.RemoveAll(filepath.Join(pluginsRoot, "notify-push")); err != nil {
+	if err := os.RemoveAll(filepath.Join(root, "1.0")); err != nil {
 		t.Fatal(err)
 	}
-	nextVersionDir := filepath.Join(pluginsRoot, "notify-push", "1.1")
-	if err := os.MkdirAll(nextVersionDir, 0o700); err != nil {
+	if err := os.Mkdir(filepath.Join(root, "1.1"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("LITEPAN_PLUGIN_DATA_DIR", nextVersionDir)
 
 	st, err := loadState()
 	if err != nil {

@@ -2,7 +2,7 @@
   "id": "cover-extract",
   "name": "视频海报生成",
   "author": "ponphil",
-  "version": "1.0",
+  "version": "1.1",
   "description": "适用于 TMDB 未收录的视频（如生活日常、自己拍摄的小文件），可为 MP4 / MKV 格式生成海报。",
   "ui": "ui/index.html",
   "ui_bare": true,

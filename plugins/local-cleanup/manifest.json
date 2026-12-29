@@ -2,7 +2,7 @@
   "id": "local-cleanup",
   "name": "垃圾清理",
   "author": "ponphil",
-  "version": "1.0",
+  "version": "1.1",
   "description": "扫描 STRM 残留、上传与下载临时文件、历史日志和缓存占用，按风险分级预览，勾选后安全清除。",
   "ui": "ui/index.html",
   "api_version": 1,

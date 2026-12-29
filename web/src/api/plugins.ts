@@ -52,6 +52,7 @@ export interface InstalledPlugin {
   tools: PluginTool[];
   logo?: string;
   enabled: boolean;
+  incompatible?: string;
   installed_at: string;
 }
 
@@ -65,6 +66,9 @@ export interface PluginListResponse {
 export interface PluginStaged {
   upload_id: string;
   manifest: PluginManifest;
+  current_version?: string;
+  added_permissions?: string[];
+  blocked_reason?: string;
   logo?: string;
 }
 
@@ -94,8 +98,8 @@ export const pluginsApi = {
     http.post<InstalledPlugin>("/admin/plugins/install", { upload_id: uploadId }),
   toggle: (id: string) =>
     http.post<InstalledPlugin>(`/admin/plugins/${encodeURIComponent(id)}/toggle`),
-  uninstall: (id: string) =>
-    http.del<{ id: string }>(`/admin/plugins/${encodeURIComponent(id)}`),
+  uninstall: (id: string, deleteData: boolean) =>
+    http.del<{ id: string }>(`/admin/plugins/${encodeURIComponent(id)}${deleteData ? "?delete_data=true" : ""}`),
   runTool: (id: string, tool: string, input: Record<string, unknown>, signal?: AbortSignal) =>
     http.postWithTimeout<PluginToolResult>(
       `/admin/plugins/${encodeURIComponent(id)}/tools/${encodeURIComponent(tool)}/run`,

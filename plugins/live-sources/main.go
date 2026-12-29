@@ -208,9 +208,9 @@ func handle(ctx context.Context, tool string, in input) (map[string]any, error) 
 	}
 	dir := os.Getenv("LITEPAN_PLUGIN_DATA_DIR")
 	if !filepath.IsAbs(dir) {
-		return nil, errors.New("缺少插件安装目录")
+		return nil, errors.New("缺少插件数据目录")
 	}
-	path := filepath.Join(filepath.Dir(filepath.Dir(dir)), "live-sources.state.json")
+	path := filepath.Join(dir, "state.json")
 	write := tool == "manage" && (in.Action == "add" || in.Action == "refresh" || in.Action == "remove" || in.Action == "add-channel" || in.Action == "remove-channel")
 	if write {
 		f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)

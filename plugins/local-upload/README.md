@@ -13,4 +13,4 @@
 bash scripts/build-local-upload-lpp.sh
 ```
 
-产物：`dist/local-upload-1.0.lpp`。插件只包含一段配置界面和四个平台的占位可执行文件，不包含上传逻辑。
+产物：`dist/1.1/local-upload-1.1.lpp`。插件只包含一段配置界面和四个平台的占位可执行文件，不包含上传逻辑。

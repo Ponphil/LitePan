@@ -26,7 +26,7 @@ func TestOpenLocalResourceGrantPreservesSpaces(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const state = `{"installs":[{"manifest":{"id":"cleanup","version":"1.0.0","permissions":["local-resources.delete"]},"enabled":true,"token":"lpp_cleanup_test"}]}`
+	state := fmt.Sprintf(`{"installs":[{"manifest":{"id":"cleanup","version":"1.0.0","api_version":%d,"executables":{%q:"bin/cleanup"},"permissions":["local-resources.delete"]},"enabled":true,"token":"lpp_cleanup_test"}]}`, plugin.APIVersion, plugin.CurrentPlatformKey())
 	if err := os.WriteFile(filepath.Join(root, "state.json"), []byte(state), 0600); err != nil {
 		t.Fatal(err)
 	}

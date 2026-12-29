@@ -59,19 +59,12 @@ func newID(prefix string) string {
 	return prefix + hex.EncodeToString(b)
 }
 
-// stateFilePath 把状态放到插件根目录旁：卸载/升级会删掉 <plugins>/<ID>/<version>，
-// 当前宿主还没有通用插件私有状态 API，所以不能把用户源列表放版本目录里。
 func stateFilePath() (string, error) {
 	dataDir := strings.TrimSpace(os.Getenv("LITEPAN_PLUGIN_DATA_DIR"))
 	if dataDir == "" {
 		return "", errors.New("未设置插件数据目录")
 	}
-	id := strings.TrimSpace(os.Getenv("LITEPAN_PLUGIN_ID"))
-	if id == "" {
-		id = "vod-sources"
-	}
-	pluginRoot := filepath.Dir(filepath.Clean(dataDir))
-	return filepath.Join(filepath.Dir(pluginRoot), id+".state.json"), nil
+	return filepath.Join(dataDir, "state.json"), nil
 }
 
 func loadState() (*State, error) {

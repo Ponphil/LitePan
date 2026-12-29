@@ -78,27 +78,8 @@ func defaultState() PluginState {
 	}
 }
 
-// statePath 把状态放到插件根目录旁（与 vod-sources / live-sources 保持一致）：
-// 宿主卸载或升级插件会删除 <plugins>/<ID>/<version>，状态放在 <plugins>/<ID>.state.json 即可跨卸载/重装保留配置。
 func statePath() string {
-	dir := strings.TrimSpace(os.Getenv("LITEPAN_PLUGIN_DATA_DIR"))
-	if dir == "" {
-		return "notify-push.state.json"
-	}
-	id := strings.TrimSpace(os.Getenv("LITEPAN_PLUGIN_ID"))
-	if id == "" {
-		id = "notify-push"
-	}
-	pluginRoot := filepath.Dir(filepath.Clean(dir))
-	return filepath.Join(filepath.Dir(pluginRoot), id+".state.json")
-}
-
-func legacyStatePath() string {
-	dir := strings.TrimSpace(os.Getenv("LITEPAN_PLUGIN_DATA_DIR"))
-	if dir == "" {
-		return ""
-	}
-	return filepath.Join(dir, "notify-push-state.json")
+	return filepath.Join(os.Getenv("LITEPAN_PLUGIN_DATA_DIR"), "state.json")
 }
 
 func withStateLock(fn func() error) error {
@@ -129,13 +110,6 @@ func withStateLock(fn func() error) error {
 
 func loadState() (PluginState, error) {
 	raw, err := os.ReadFile(statePath())
-	if errors.Is(err, os.ErrNotExist) {
-		if legacy := legacyStatePath(); legacy != "" {
-			if legacyRaw, legacyErr := os.ReadFile(legacy); legacyErr == nil {
-				raw, err = legacyRaw, nil
-			}
-		}
-	}
 	if errors.Is(err, os.ErrNotExist) {
 		return defaultState(), nil
 	}
