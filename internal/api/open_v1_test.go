@@ -70,6 +70,14 @@ func TestOpenV1PluginTokenMetaAndScopes(t *testing.T) {
 	}
 
 	// 这个插件只申请了 playback.read，任何没有声明 scope 的 v1 路由都必须拒绝。
+	linkRequest := httptest.NewRequest(http.MethodPost, "/api/open/v1/files/download-links", nil)
+	linkRequest.Header.Set("Authorization", "Bearer "+token)
+	linkResponse := httptest.NewRecorder()
+	router.ServeHTTP(linkResponse, linkRequest)
+	if linkResponse.Code != http.StatusForbidden {
+		t.Fatalf("download-links scope = %d", linkResponse.Code)
+	}
+
 	accountsRequest := httptest.NewRequest(http.MethodGet, "/api/open/v1/accounts", nil)
 	accountsRequest.Header.Set("Authorization", "Bearer "+token)
 	accountsResponse := httptest.NewRecorder()

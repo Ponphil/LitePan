@@ -5,7 +5,7 @@ import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
 import type { Account } from "@/api/types";
 import { getApiErrorMessage } from "@/api/client";
 import { useAccountsStore } from "@/stores/accounts";
-import { pluginsApi, type InstalledPlugin, type PluginTool } from "@/api/plugins";
+import { pluginsApi, type FileActionSelection, type InstalledPlugin, type PluginTool } from "@/api/plugins";
 import { confirm } from "@/composables/useConfirm";
 import { toast } from "@/composables/useToast";
 
@@ -13,6 +13,7 @@ const props = defineProps<{
   open: boolean;
   plugin: InstalledPlugin | null;
   tool: PluginTool | null;
+  selection?: FileActionSelection;
 }>();
 const emit = defineEmits<{ close: []; ready: [] }>();
 
@@ -197,6 +198,10 @@ async function handleConfirmRequest(message: Record<string, unknown>) {
 
 async function handleContextRequest(message: Record<string, unknown>) {
   const id = message.id;
+  if (props.selection) {
+    reply(id, true, { selection: props.selection });
+    return;
+  }
   try {
     await accountsStore.loadAccounts();
     const virtualAccounts = accountsStore.accounts.filter((account) => account.driver_type === "virtual");

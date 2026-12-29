@@ -17,9 +17,21 @@ type pluginListResponse struct {
 	Permissions     map[string]string `json:"permissions"`
 }
 
-func (h *Handler) listPlugins(w http.ResponseWriter, _ *http.Request) {
+func (h *Handler) listPlugins(w http.ResponseWriter, r *http.Request) {
 	if h.plugins == nil {
 		writeErr(w, domain.Errorf(domain.CodeNotImplement, "插件服务不可用"))
+		return
+	}
+	plugins := h.plugins.List()
+	if r.URL.Query().Get("file_actions") == "1" {
+		available := plugins[:0]
+		for _, p := range plugins {
+			if p.Enabled && p.Incompatible == "" && len(p.FileActions) > 0 {
+				p.Logo, p.Style = "", ""
+				available = append(available, p)
+			}
+		}
+		writeOK(w, available)
 		return
 	}
 	permissions := make(map[string]string)
@@ -27,7 +39,7 @@ func (h *Handler) listPlugins(w http.ResponseWriter, _ *http.Request) {
 		permissions[scope] = plugin.PermissionLabel(scope)
 	}
 	writeOK(w, pluginListResponse{
-		Plugins:         h.plugins.List(),
+		Plugins:         plugins,
 		Platform:        plugin.CurrentPlatformKey(),
 		SupportedScopes: plugin.SupportedScopes(),
 		Permissions:     permissions,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, toRef, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, toRef, watch } from "vue";
 import type { FileItem } from "@/api/types";
 import type { FileRowOperation, SortKey, SortOrder } from "@/types/file-browser";
 import { formatSize, formatTime } from "@/utils/format";
@@ -18,6 +18,7 @@ const props = defineProps<{
   view: "list" | "grid";
   loading: boolean;
   isAdmin: boolean;
+  accountId: number | null;
   isMobile: boolean;
   selectedIds: string[];
   sortKey: SortKey;
@@ -64,7 +65,9 @@ const emit = defineEmits<{
   "drop-on-folder": [file: FileItem];
 }>();
 
+const PluginUIDialog = defineAsyncComponent(() => import("@/components/admin/PluginUIDialog.vue"));
 const inline = useFileTableInline({
+  accountId: toRef(props, "accountId"),
   files: toRef(props, "files"),
   selectedIds: toRef(props, "selectedIds"),
   isAdmin: toRef(props, "isAdmin"),
@@ -103,6 +106,7 @@ const {
   isInlineRenaming,
   isInlineProcessing,
   getRowOperationText,
+  pluginDialog,
   openContextMenu,
   openContextMenuAt,
   cancelInlineRename,
@@ -997,6 +1001,14 @@ function handleHeaderMenuKeydown(event: KeyboardEvent) {
       aria-hidden="true"
     />
 
+    <PluginUIDialog
+      v-if="isAdmin && pluginDialog"
+      :open="true"
+      :plugin="pluginDialog.plugin"
+      :tool="null"
+      :selection="pluginDialog.selection"
+      @close="pluginDialog = null"
+    />
     <FileContextMenu
       :open="contextMenu.open"
       :x="contextMenu.x"

@@ -23,6 +23,7 @@ var (
 var permissionLabels = map[string]string{
 	"accounts.read":          "读取网盘账号列表",
 	"files.read":             "读取网盘文件列表和文件信息",
+	"files.download-links":   "签发单文件临时下载链接（24 小时内持链接可下载）",
 	"files.stream":           "读取网盘文件内容（支持 Range）",
 	"files.upload":           "上传文件到网盘",
 	"files.write":            "创建文件夹、重命名、移动和复制网盘文件",
@@ -69,6 +70,15 @@ type NotificationSinkSpec struct {
 	DeliverTool string `json:"deliver_tool"`
 }
 
+type FileAction struct {
+	Tool       string   `json:"tool"`
+	Name       string   `json:"name"`
+	Files      bool     `json:"files,omitempty"`
+	Folders    bool     `json:"folders,omitempty"`
+	Multiple   bool     `json:"multiple,omitempty"`
+	Extensions []string `json:"extensions,omitempty"`
+}
+
 type Manifest struct {
 	ID               string                `json:"id"`
 	Name             string                `json:"name"`
@@ -84,6 +94,7 @@ type Manifest struct {
 	MinHostVersion   string                `json:"min_host_version,omitempty"`
 	Permissions      []string              `json:"permissions,omitempty"`
 	Executables      map[string]string     `json:"executables"`
+	FileActions      []FileAction          `json:"file_actions,omitempty"`
 	Tools            []Tool                `json:"tools"`
 	VirtualSource    *VirtualSourceSpec    `json:"virtual_source,omitempty"`
 	NotificationSink *NotificationSinkSpec `json:"notification_sink,omitempty"`
@@ -238,6 +249,17 @@ func validateManifestFields(manifest Manifest) error {
 			if field.Type == "file" && field.AccountKey != "" && !accountFields[field.AccountKey] {
 				return fmt.Errorf("工具 %s 的文件字段引用了不存在的账号字段：%s", tool.ID, field.AccountKey)
 			}
+		}
+	}
+	if seenScopes["files.download-links"] && !seenScopes["files.read"] {
+		return fmt.Errorf("签发下载链接需要 files.read 权限")
+	}
+	for _, action := range manifest.FileActions {
+		if manifest.UI == "" || !seenScopes["files.read"] {
+			return fmt.Errorf("文件菜单需要插件 UI 和 files.read 权限")
+		}
+		if !seenTools[action.Tool] || strings.TrimSpace(action.Name) == "" || (!action.Files && !action.Folders) {
+			return fmt.Errorf("文件菜单需指定已声明的工具、名称和适用对象")
 		}
 	}
 	if vs := manifest.VirtualSource; vs != nil {

@@ -11,6 +11,7 @@
     "build:local-upload-ui": "vite build --config vite.local-upload-ui.config.ts",
     "build:cover-extract-ui": "vite build --config vite.cover-extract-ui.config.ts",
     "build:subtitle-ui": "vite build --config vite.subtitle-ui.config.ts",
+    "build:aria2-push-ui": "vite build --config vite.aria2-push-ui.config.ts",
     "build:notify-push-ui": "vite build --config vite.notify-push-ui.config.ts",
     "preview": "vite preview",
     "type-check": "vue-tsc -b",

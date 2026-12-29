@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -167,11 +166,10 @@ func (d *Driver) ResolveDownload(ctx context.Context, req driver.DownloadRequest
 		mode = domain.DownloadRedirect
 	}
 	item := fileToItem(info)
-	downloadURL, err := d.downloadURLWithToken(info.DLink)
+	downloadURL, err := d.resolveDownloadRedirect(ctx, info.DLink)
 	if err != nil {
 		return nil, err
 	}
-	downloadURL = d.resolveDownloadRedirect(ctx, downloadURL)
 	headers := http.Header{"User-Agent": []string{defaultUA}}
 	return &domain.DownloadInfo{
 		URL:         downloadURL,
@@ -186,41 +184,40 @@ func (d *Driver) ResolveDownload(ctx context.Context, req driver.DownloadRequest
 	}, nil
 }
 
-func (d *Driver) resolveDownloadRedirect(ctx context.Context, rawURL string) string {
+func (d *Driver) resolveDownloadRedirect(ctx context.Context, rawURL string) (string, error) {
+	token := d.currentToken()
+	if token == "" {
+		return "", domain.Errf(domain.CodeAuthExpired)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, strings.TrimSpace(rawURL), nil)
+	if err != nil {
+		return "", domain.Errorf(domain.CodeDriverError, "百度下载链接无效")
+	}
+	// 带账号令牌的地址仅用于内部取链，不能作为下载地址或随请求错误返回。
+	q := req.URL.Query()
+	q.Set("access_token", token)
+	req.URL.RawQuery = q.Encode()
+	req.Header.Set("User-Agent", defaultUA)
+
 	client := *d.client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, rawURL, nil)
-	if err != nil {
-		return rawURL
-	}
-	req.Header.Set("User-Agent", defaultUA)
 	resp, err := client.Do(req)
 	if err != nil {
-		return rawURL
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", domain.Errorf(domain.CodeDriverError, "百度下载地址解析失败")
 	}
 	defer resp.Body.Close()
 	location, err := resp.Location()
-	if err != nil {
-		return rawURL
+	if resp.StatusCode < 300 || resp.StatusCode >= 400 || err != nil ||
+		(location.Scheme != "https" && location.Scheme != "http") || location.Host == "" ||
+		location.Query().Has("access_token") || strings.Contains(location.String(), token) {
+		return "", domain.Errorf(domain.CodeDriverError, "百度未返回可用的下载地址")
 	}
-	return location.String()
-}
-
-func (d *Driver) downloadURLWithToken(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return "", domain.Errorf(domain.CodeDriverError, "百度下载链接无效：%v", err)
-	}
-	token := strings.TrimSpace(d.currentToken())
-	if token == "" {
-		return "", domain.Errf(domain.CodeAuthExpired)
-	}
-	q := u.Query()
-	q.Set("access_token", token)
-	u.RawQuery = q.Encode()
-	return u.String(), nil
+	return location.String(), nil
 }
 
 func (d *Driver) getDownloadMeta(ctx context.Context, fileID string) (fileEntry, error) {

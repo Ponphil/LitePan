@@ -12,6 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -104,7 +107,7 @@ func TestOpenV1FilesUploadAndContent(t *testing.T) {
 	const token = "lpp_files_transfer_token"
 	manifest := map[string]any{
 		"id": "files-transfer", "name": "Files Transfer", "version": "1.0.0", "api_version": 1,
-		"permissions": []string{"files.stream", "files.upload", "playback.read"},
+		"permissions": []string{"files.stream", "files.upload", "playback.read", "files.read", "files.download-links"},
 		"executables": map[string]string{plugin.CurrentPlatformKey(): "bin/test"},
 		"tools":       []map[string]any{{"id": "test", "name": "Test"}},
 	}
@@ -128,10 +131,13 @@ func TestOpenV1FilesUploadAndContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	secret := []byte("temporary-link-test")
+	stream := playback.NewService(exec, dirCache)
 	router := NewRouter(Deps{
+		Secret:     secret,
 		AccountSvc: account.NewService(account.Options{Accounts: repos.Accounts, AuthStates: repos.AuthStates}),
 		Files:      files,
-		Playback:   playback.NewService(exec, dirCache),
+		Playback:   stream,
 		Plugins:    plugins,
 		Uploads:    new(upload.Manager),
 	})
@@ -164,6 +170,105 @@ func TestOpenV1FilesUploadAndContent(t *testing.T) {
 		_ = writer.Close()
 		return do(http.MethodPost, "/api/open/v1/files/upload", bytes.NewReader(body.Bytes()), writer.FormDataContentType())
 	}
+
+	t.Run("单文件签名链接", func(t *testing.T) {
+		issue := func(id string) *httptest.ResponseRecorder {
+			body, _ := json.Marshal(map[string]any{"account_id": accountID, "file_id": id})
+			return do(http.MethodPost, "/api/open/v1/files/download-links", bytes.NewReader(body), "application/json")
+		}
+		if got := issue(folderID); got.Code != http.StatusBadRequest {
+			t.Fatalf("目录签发 %d %s", got.Code, got.Body)
+		}
+		var link struct{ Path, Name string }
+		decodeOpenData(t, issue(sourceID), &link)
+		if link.Name != "source.mkv" || !strings.HasPrefix(link.Path, "/api/d/") || strings.Contains(link.Path, token) {
+			t.Fatal("签发结果错误")
+		}
+		fetch := func(method, path, byteRange string) *httptest.ResponseRecorder {
+			r := httptest.NewRequest(method, path, nil)
+			r.Header.Set("User-Agent", "test-downloader")
+			if byteRange != "" {
+				r.Header.Set("Range", byteRange)
+			}
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, r)
+			return w
+		}
+		if w := fetch("HEAD", link.Path, ""); w.Code != 200 || w.Body.Len() != 0 || w.Header().Get("Content-Length") != "10" {
+			t.Fatalf("HEAD %d %s", w.Code, w.Body)
+		}
+		var wg sync.WaitGroup
+		for _, part := range []struct{ r, text string }{{"bytes=0-3", "0123"}, {"bytes=4-", "456789"}, {"bytes=0-3", "0123"}} {
+			wg.Go(func() {
+				w := fetch("GET", link.Path, part.r)
+				if w.Code != 206 || w.Body.String() != part.text {
+					t.Errorf("Range %s = %d %q", part.r, w.Code, w.Body)
+				}
+			})
+		}
+		wg.Wait()
+		expired := downloadTicket{AccountID: accountID, FileID: sourceID, Expires: time.Now().Unix() - 1}
+		for _, path := range []string{link.Path + "x", expired.path(signDownload(secret, "litepan/download/v1"))} {
+			if w := fetch("GET", path, ""); w.Code != 403 {
+				t.Fatalf("无效链接返回 %d", w.Code)
+			}
+		}
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Cookie") != "driver=secret" {
+				t.Error("代理未携带驱动凭据")
+			}
+			http.ServeContent(w, r, "source.mkv", time.Time{}, strings.NewReader("0123456789"))
+		}))
+		defer upstream.Close()
+		stream.InvalidateAccount(accountID) // 清除前面本地文件的解析结果。
+		epoch := dirCache.Epoch()
+		var calls atomic.Int32
+		stream.SetDownloadResolverHook(func(_ context.Context, id int64, _, fileID, ua string, media bool) (*domain.DownloadInfo, bool, error) {
+			if id != accountID || fileID != sourceID || ua != "test-downloader" || media {
+				t.Error("没有按原文件和请求 UA 取链")
+			}
+			n := calls.Add(1)
+			link := &domain.DownloadInfo{Mode: domain.DownloadRedirect, URL: fmt.Sprintf("%s/%d", upstream.URL, n), Size: 10, FileName: "source.mkv"}
+			if n <= 2 {
+				link.NoCache = true
+			} else {
+				link.Headers = http.Header{"Cookie": {"driver=secret"}}
+			}
+			return link, true, nil
+		})
+		defer stream.SetDownloadResolverHook(nil)
+		for i := 1; i <= 2; i++ {
+			w := fetch("GET", link.Path, "bytes=0-3")
+			if w.Code != 302 || w.Header().Get("Location") != fmt.Sprintf("%s/%d", upstream.URL, i) {
+				t.Fatalf("重定向 %d %v", w.Code, w.Header())
+			}
+			if w.Body.Len() != 0 {
+				t.Fatalf("重定向响应体 = %q，期望为空", w.Body.Bytes())
+			}
+			if got := w.Header().Get("Content-Length"); got != "" && got != "0" {
+				t.Fatalf("重定向 Content-Length = %q，期望为空或 0", got)
+			}
+		}
+		for i := range 8 {
+			wg.Go(func() {
+				w := fetch("GET", link.Path, fmt.Sprintf("bytes=%d-%d", i, i+1))
+				if w.Code != 206 || w.Body.String() != "0123456789"[i:i+2] {
+					t.Errorf("并发代理分段 %d = %d %q", i, w.Code, w.Body)
+				}
+			})
+		}
+		wg.Wait()
+		w := fetch("GET", link.Path, "bytes=2-5")
+		if w.Code != 206 || w.Body.String() != "2345" || w.Header().Get("Location") != "" || w.Header().Get("Cookie") != "" {
+			t.Fatalf("凭据代理 %d %s", w.Code, w.Body)
+		}
+		if got := calls.Load() - 2; got != 1 {
+			t.Errorf("并发代理分段及重试应共用一次取链，实际 %d 次", got)
+		}
+		if dirCache.Epoch() != epoch {
+			t.Error("签名下载不应主动失效共享缓存")
+		}
+	})
 
 	// Range 读取应返回部分内容，证明 files.stream 能供 ffmpeg 按 Range 探测/取帧。
 	contentRequest := httptest.NewRequest(http.MethodGet, fmt.Sprintf(

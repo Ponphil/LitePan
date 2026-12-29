@@ -1404,6 +1404,7 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
 
         <div class="browser__main">
           <FileTable
+            :account-id="currentAccountId"
             :is-mobile="isMobile"
             :key="browserRenderKey"
             :files="files"

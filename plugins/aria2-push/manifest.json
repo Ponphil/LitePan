@@ -1,0 +1,42 @@
+{
+  "id": "aria2-push",
+  "name": "Aria2 推送下载",
+  "author": "ponphil",
+  "version": "1.1",
+  "description": "从文件列表将文件或整个目录发送到 Aria2，保留目录结构。",
+  "ui": "ui/index.html",
+  "ui_size": "lg",
+  "ui_hide_title": true,
+  "api_version": 1,
+  "min_host_version": "v1.1.1",
+  "permissions": [
+    "files.read",
+    "files.download-links"
+  ],
+  "executables": {
+    "darwin-arm64": "bin/darwin-arm64/aria2-push",
+    "linux-amd64": "bin/linux-amd64/aria2-push",
+    "linux-arm64": "bin/linux-arm64/aria2-push",
+    "windows-amd64": "bin/windows-amd64/aria2-push.exe"
+  },
+  "tools": [
+    {
+      "id": "manage",
+      "name": "配置 Aria2"
+    },
+    {
+      "id": "push",
+      "name": "推送到 Aria2",
+      "hidden": true
+    }
+  ],
+  "file_actions": [
+    {
+      "tool": "push",
+      "name": "推送到 Aria2",
+      "files": true,
+      "folders": true,
+      "multiple": true
+    }
+  ]
+}

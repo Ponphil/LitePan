@@ -142,6 +142,7 @@ type Handler struct {
 	localResources    *localresources.Service
 	plugins           *plugin.Service
 	hlsProxy          *hlsproxy.Service
+	downloadKey       []byte
 	dataDir           string
 	strmDir           string
 	onSettingsUpdated func(map[string]string)
@@ -201,6 +202,7 @@ func NewRouter(d Deps) http.Handler {
 	h.localResources = d.LocalResources
 	if len(d.Secret) > 0 {
 		h.hlsProxy = hlsproxy.New(d.Secret)
+		h.downloadKey = signDownload(d.Secret, "litepan/download/v1")
 	}
 	r := chi.NewRouter()
 	r.Use(chimw.RequestID)
@@ -211,6 +213,8 @@ func NewRouter(d Deps) http.Handler {
 
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/health", h.health)
+		r.Get("/d/{token}", h.downloadSignedFile)
+		r.Head("/d/{token}", h.downloadSignedFile)
 		if h.hlsProxy != nil {
 			r.Get("/hls", h.hlsProxy.ServeHTTP)
 			r.Head("/hls", h.hlsProxy.ServeHTTP)
@@ -249,6 +253,7 @@ func NewRouter(d Deps) http.Handler {
 				r.With(h.requireOpenScope("accounts.read")).Get("/accounts", h.openAccounts)
 				r.With(h.requireOpenScope("files.read")).Get("/files/list", h.openFileList)
 				r.With(h.requireOpenScope("files.read")).Get("/files/info", h.openFileInfo)
+				r.With(h.requireOpenScope("files.download-links")).Post("/files/download-links", h.openDownloadLink)
 				r.With(h.requireOpenScope("files.stream")).Get("/files/content", h.openFileContent)
 				r.With(h.requireOpenScope("files.upload")).Post("/files/upload", h.openFileUpload)
 				r.With(h.requireOpenScope("files.write")).Post("/files/create-folder", h.openFileCreateFolder)

@@ -11,6 +11,7 @@
 /dist/
 /internal/api/web/
 plugins/*/ui/dist/
+plugins/*/ui/.vite/
 *.out
 *.test
 

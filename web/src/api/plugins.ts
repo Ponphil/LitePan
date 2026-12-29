@@ -19,7 +19,23 @@ export interface PluginTool {
   inputs?: PluginInputField[];
 }
 
+export interface FileAction {
+  name: string;
+  tool: string;
+  files?: boolean;
+  folders?: boolean;
+  multiple?: boolean;
+  extensions?: string[];
+}
+
+export interface FileActionSelection {
+  tool: string;
+  account_id: number;
+  files: { id: string; name: string; size: number; is_dir: boolean }[];
+}
+
 export interface PluginManifest {
+  file_actions?: FileAction[];
   id: string;
   name: string;
   author?: string;
@@ -37,6 +53,7 @@ export interface PluginManifest {
 }
 
 export interface InstalledPlugin {
+  file_actions?: FileAction[];
   id: string;
   name: string;
   author?: string;
@@ -88,6 +105,7 @@ export interface PluginToolResult {
 }
 
 export const pluginsApi = {
+  fileActions: () => http.get<InstalledPlugin[]>("/admin/plugins/?file_actions=1"),
   list: () => http.get<PluginListResponse>("/admin/plugins/"),
   inspect: (file: File) => {
     const form = new FormData();

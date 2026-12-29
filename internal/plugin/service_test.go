@@ -381,6 +381,38 @@ func TestNewResolvesRelativeRoot(t *testing.T) {
 	}
 }
 
+func TestManifestFileActions(t *testing.T) {
+	m := testPluginManifest()
+	m.UI = "ui/index.html"
+	m.Permissions = []string{"files.read", "files.download-links"}
+	m.FileActions = []FileAction{{Tool: "echo", Name: "处理文件", Files: true, Multiple: true}}
+	if err := ValidateManifest(m); err != nil {
+		t.Fatal(err)
+	}
+	if actions := viewOf(&installRecord{Manifest: m}).FileActions; len(actions) != 1 || !actions[0].Multiple {
+		t.Fatal("文件菜单未传给前端")
+	}
+	m.FileActions[0].Tool = "missing"
+	if ValidateManifest(m) == nil {
+		t.Fatal("允许了未声明工具")
+	}
+	m.FileActions[0].Tool = "echo"
+	m.UI = ""
+	if ValidateManifest(m) == nil {
+		t.Fatal("允许了无 UI 的文件动作")
+	}
+	m.UI = "ui/index.html"
+	m.Permissions = nil
+	if ValidateManifest(m) == nil {
+		t.Fatal("允许了无文件读取权限的文件动作")
+	}
+	m.FileActions = nil
+	m.Permissions = []string{"files.download-links"}
+	if ValidateManifest(m) == nil {
+		t.Fatal("允许了无文件读取权限的签发")
+	}
+}
+
 func TestValidateManifestFileFilter(t *testing.T) {
 	manifest := testPluginManifest()
 	manifest.Tools[0].Inputs = append(manifest.Tools[0].Inputs, InputField{

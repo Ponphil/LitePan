@@ -2,6 +2,7 @@ package playback
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -151,6 +152,9 @@ func TestWriteRedirectDisablesCaching(t *testing.T) {
 	}, Intent{})
 
 	assertDynamicRedirect(t, recorder.Result())
+	if recorder.Body.Len() == 0 {
+		t.Fatal("普通播放重定向应保留默认响应体")
+	}
 }
 
 func TestWriteRedirectWebDAVRangeDisablesCaching(t *testing.T) {
@@ -189,5 +193,31 @@ func assertDynamicRedirect(t *testing.T, response *http.Response) {
 		if got := response.Header.Get(name); got != want {
 			t.Fatalf("%s = %q", name, got)
 		}
+	}
+}
+
+func TestWriteRedirectForSignedDownloadOmitsBody(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/d/token", nil)
+	recorder := httptest.NewRecorder()
+
+	writeRedirect(recorder, req, Resolved{
+		Link: domain.DownloadInfo{URL: "https://cdn.example/电影.mkv?sign=a%2Fb&n=1"},
+	}, Intent{OriginalFile: true, OmitRedirectBody: true})
+
+	response := recorder.Result()
+	defer response.Body.Close()
+	const wantURL = "https://cdn.example/%e7%94%b5%e5%bd%b1.mkv?sign=a%2Fb&n=1"
+	if response.StatusCode != http.StatusFound || response.Header.Get("Location") != wantURL {
+		t.Fatalf("重定向响应 = %d %v", response.StatusCode, response.Header)
+	}
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("读取重定向响应体：%v", err)
+	}
+	if len(body) != 0 {
+		t.Fatalf("重定向响应体 = %q，期望为空", body)
+	}
+	if got := response.Header.Get("Content-Length"); got != "" && got != "0" {
+		t.Fatalf("Content-Length = %q，期望为空或 0", got)
 	}
 }

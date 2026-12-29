@@ -1,4 +1,5 @@
-import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Ref } from "vue";
+import { pluginsApi, type FileActionSelection, type InstalledPlugin } from "@/api/plugins";
 import type { FileItem } from "@/api/types";
 import { renameSelectionEnd } from "@/utils/fileName";
 import type { DeleteFileHooks } from "@/composables/useFileActions";
@@ -8,6 +9,8 @@ export type ContextMenuItem = {
   action: string;
   label: string;
   danger?: boolean;
+  plugin?: InstalledPlugin;
+  tool?: string;
   accessoryAction?: string;
   accessoryIcon?: string;
   accessoryTitle?: string;
@@ -17,6 +20,7 @@ export function useFileTableInline(options: {
   files: Ref<FileItem[]>;
   selectedIds: Ref<string[]>;
   isAdmin: Ref<boolean>;
+  accountId: Ref<number | null>;
   loading: Ref<boolean>;
   createFolderRequest: Ref<number>;
   // 外部（批量删除/移动/复制）下发的行内操作状态，与内部重命名/单删状态合并展示。
@@ -53,6 +57,14 @@ export function useFileTableInline(options: {
   const activeRowOp = ref<{ key: string; op: FileRowOperation } | null>(null);
   const deleteSaving = ref(false);
   const createFolderPendingName = ref("");
+
+  const menuPlugins = shallowRef<InstalledPlugin[]>([]);
+  const pluginDialog = shallowRef<{ plugin: InstalledPlugin; selection: FileActionSelection } | null>(null);
+
+  async function loadFileActions() {
+    if (!options.isAdmin.value || options.accountId.value == null) return;
+    menuPlugins.value = await pluginsApi.fileActions().catch(() => []);
+  }
 
   const contextMenu = ref({
     open: false,
@@ -141,6 +153,13 @@ export function useFileTableInline(options: {
     openContextMenuAt(event.clientX, event.clientY, file);
   }
 
+  function actionTargets(file: FileItem) {
+    const ids = options.selectedIds.value;
+    if (ids.length < 2 || !ids.includes(fileKey(file))) return [file];
+    const selected = new Set(ids);
+    return options.files.value.filter((item) => selected.has(fileKey(item)));
+  }
+
   function contextMenuItemsFor(file: FileItem): ContextMenuItem[] {
     if (!options.isAdmin.value) return [];
     const items: ContextMenuItem[] = [];
@@ -152,7 +171,16 @@ export function useFileTableInline(options: {
     if (!file.is_dir && options.files.value.filter((item) => !item.is_dir).length >= 3) {
       items.push({ action: "name-align", label: "命名对齐" });
     }
-    const useBatchActions = options.selectedIds.value.length > 1 && options.selectedIds.value.includes(fileKey(file));
+    const targets = actionTargets(file);
+    const useBatchActions = targets.length > 1;
+    for (const plugin of menuPlugins.value) {
+      for (const action of plugin.file_actions ?? []) {
+        if (useBatchActions && !action.multiple) continue;
+        const applies = targets.every((item) => item.is_dir ? action.folders : action.files &&
+          (!action.extensions?.length || action.extensions.some((ext) => item.name.toLowerCase().endsWith("." + ext.toLowerCase()))));
+        if (applies) items.push({ action: "plugin:" + plugin.id + ":" + action.tool, label: action.name, plugin, tool: action.tool });
+      }
+    }
     if (options.shareSupported.value) {
       items.push({
         action: "share-create",
@@ -269,18 +297,25 @@ export function useFileTableInline(options: {
 
   function handleContextAction(action: string) {
     const file = contextMenu.value.file;
+    const item = contextMenuItems.value.find((entry) => entry.action === action);
     closeContextMenu();
     if (!file) return;
+    if (item?.plugin && item.tool && options.accountId.value != null) {
+      pluginDialog.value = {
+        plugin: item.plugin,
+        selection: {
+          tool: item.tool,
+          account_id: options.accountId.value,
+          files: actionTargets(file).map(({ id, name, size, is_dir }) => ({ id, name, size, is_dir })),
+        },
+      };
+      return;
+    }
 
     if (action === "organize-directory" && file.is_dir) options.organizeDirectory(file);
     if (action === "download") options.downloadFile(file);
     if (action === "name-align") options.nameAlignFile(file);
-    if (action === "share-create") {
-      const useSelection = options.selectedIds.value.length > 1 && options.selectedIds.value.includes(fileKey(file));
-      options.createShare(useSelection
-        ? options.files.value.filter((item) => options.selectedIds.value.includes(fileKey(item)))
-        : [file]);
-    }
+    if (action === "share-create") options.createShare(actionTargets(file));
     if (action === "share-manage") options.manageShares();
     if (action === "rename") void startInlineRename(file);
     if (action === "delete") void startInlineDelete(file);
@@ -307,6 +342,8 @@ export function useFileTableInline(options: {
   );
 
   onMounted(() => {
+    void loadFileActions();
+    window.addEventListener("focus", loadFileActions);
     document.addEventListener("click", handleClickOutside);
     document.addEventListener("keydown", handleContextKeydown);
     window.addEventListener("resize", closeContextMenu);
@@ -314,6 +351,7 @@ export function useFileTableInline(options: {
   });
 
   onUnmounted(() => {
+    window.removeEventListener("focus", loadFileActions);
     document.removeEventListener("click", handleClickOutside);
     document.removeEventListener("keydown", handleContextKeydown);
     window.removeEventListener("resize", closeContextMenu);
@@ -331,6 +369,7 @@ export function useFileTableInline(options: {
     createFolderDraft,
     createFolderSaving,
     createFolderComposing,
+    pluginDialog,
     contextMenu,
     contextMenuItems,
     emptyStateText,

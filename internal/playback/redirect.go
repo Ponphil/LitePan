@@ -19,6 +19,10 @@ func writeRedirect(w http.ResponseWriter, r *http.Request, res Resolved, intent 
 			return
 		}
 	}
+	if intent.OmitRedirectBody {
+		// 预置此键让 http.Redirect 省略 HTML，避免下载器误用其长度。
+		w.Header()["Content-Type"] = nil
+	}
 	http.Redirect(w, r, url, http.StatusFound)
 }
 

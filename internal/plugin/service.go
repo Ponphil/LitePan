@@ -56,23 +56,24 @@ type stateFile struct {
 }
 
 type View struct {
-	Incompatible string    `json:"incompatible,omitempty"`
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Author       string    `json:"author,omitempty"`
-	Version      string    `json:"version"`
-	Description  string    `json:"description,omitempty"`
-	APIVersion   int       `json:"api_version"`
-	Permissions  []string  `json:"permissions,omitempty"`
-	Tools        []Tool    `json:"tools"`
-	Enabled      bool      `json:"enabled"`
-	InstalledAt  time.Time `json:"installed_at"`
-	Style        string    `json:"style,omitempty"`
-	Logo         string    `json:"logo,omitempty"`
-	UI           string    `json:"ui,omitempty"`
-	UIBare       bool      `json:"ui_bare,omitempty"`
-	UISize       string    `json:"ui_size,omitempty"`
-	UIHideTitle  bool      `json:"ui_hide_title,omitempty"`
+	Incompatible string       `json:"incompatible,omitempty"`
+	ID           string       `json:"id"`
+	Name         string       `json:"name"`
+	Author       string       `json:"author,omitempty"`
+	Version      string       `json:"version"`
+	Description  string       `json:"description,omitempty"`
+	APIVersion   int          `json:"api_version"`
+	Permissions  []string     `json:"permissions,omitempty"`
+	FileActions  []FileAction `json:"file_actions,omitempty"`
+	Tools        []Tool       `json:"tools"`
+	Enabled      bool         `json:"enabled"`
+	InstalledAt  time.Time    `json:"installed_at"`
+	Style        string       `json:"style,omitempty"`
+	Logo         string       `json:"logo,omitempty"`
+	UI           string       `json:"ui,omitempty"`
+	UIBare       bool         `json:"ui_bare,omitempty"`
+	UISize       string       `json:"ui_size,omitempty"`
+	UIHideTitle  bool         `json:"ui_hide_title,omitempty"`
 }
 
 type Staged struct {
@@ -239,6 +240,7 @@ func viewOf(record *installRecord) View {
 		APIVersion:   record.Manifest.APIVersion,
 		Permissions:  append([]string(nil), record.Manifest.Permissions...),
 		Tools:        tools,
+		FileActions:  record.Manifest.FileActions,
 		Enabled:      record.Enabled,
 		InstalledAt:  record.InstalledAt,
 		Style:        record.Style,
