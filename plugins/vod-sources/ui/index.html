@@ -8,9 +8,91 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="app">
-    <main id="view"><p class="empty-box">正在加载…</p></main>
-    <p class="footnote">加入片库后，可在「虚拟媒体源 → 在线片库」查看；首次使用请先添加「虚拟媒体源」账号。</p>
+  <div class="console" id="console" data-watermark="VOD">
+    <aside class="rail" aria-label="点播源概况">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 16 16" fill="none">
+            <rect x="2.5" y="3.5" width="11" height="9" rx="1.4" stroke="currentColor" stroke-width="1.35"/>
+            <path d="m6.9 6.1 2.9 1.9-2.9 1.9z" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="brand-text"><strong>VOD</strong><span>在线片库</span></span>
+      </div>
+      <div class="rail-copy">
+        <span class="eyebrow">Media source console</span>
+        <h1>片源，<br>自己挑选。</h1>
+        <p>搜一次所有已启用的源，挑一个能播的，收进自己的片库。</p>
+      </div>
+      <nav class="rail-nav" aria-label="点播源主要页面">
+        <span class="rail-nav-title">WORKSPACE</span>
+        <button type="button" class="is-on" data-action="switch-tab" data-tab="search" aria-current="page">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4" stroke="currentColor" stroke-width="1.4"/><path d="m10 10 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          搜索
+        </button>
+        <button type="button" data-action="switch-tab" data-tab="library">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="3" width="4" height="10" rx=".8" stroke="currentColor" stroke-width="1.3"/><rect x="8.5" y="3" width="5" height="4" rx=".8" stroke="currentColor" stroke-width="1.3"/><rect x="8.5" y="9" width="5" height="4" rx=".8" stroke="currentColor" stroke-width="1.3"/></svg>
+          片库<span class="nav-count" id="nav-library-count">0 部</span>
+        </button>
+      </nav>
+      <div class="rail-metrics" aria-label="点播源概况">
+        <div class="rail-metric"><strong id="rail-source-count">0 个</strong><span>已启用源</span></div>
+        <div class="rail-metric"><strong id="rail-library-count">0 部</strong><span>片库收藏</span></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div id="settings-menu" class="settings-menu">
+        <button
+          id="settings-menu-toggle"
+          class="settings-menu__toggle"
+          type="button"
+          aria-label="设置"
+          aria-haspopup="dialog"
+          aria-expanded="false"
+          aria-controls="settings-menu-panel"
+          title="设置"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <div id="settings-menu-panel" class="settings-menu__panel" role="dialog" aria-label="点播源设置" hidden>
+          <button type="button" class="settings-menu__item" id="menu-source-item" data-action="open-settings">
+            <span class="settings-menu__item-glyph" aria-hidden="true">
+              <svg viewBox="0 0 16 16" fill="none"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><circle cx="10" cy="4.5" r="1.6" stroke="currentColor" stroke-width="1.25"/><circle cx="6" cy="11.5" r="1.6" stroke="currentColor" stroke-width="1.25"/></svg>
+            </span>
+            <span class="settings-menu__item-copy">
+              <strong>点播源管理</strong>
+              <span id="menu-source-summary">正在读取…</span>
+            </span>
+            <svg class="settings-menu__chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6 4 4 4-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div id="proxy-divider" class="settings-menu__divider" hidden></div>
+          <div id="proxy-setting" class="settings-menu__row" hidden>
+            <span class="settings-menu__copy">
+              <span class="settings-menu__title">使用全局代理</span>
+              <span id="proxy-hint" class="settings-menu__hint">由系统设置统一配置</span>
+            </span>
+            <button id="global-proxy-switch" class="switch" type="button" role="switch" aria-checked="false" aria-label="使用全局代理" data-action="toggle-global-proxy" disabled></button>
+          </div>
+        </div>
+      </div>
+
+      <header class="main-head">
+        <span class="eyebrow" id="head-eyebrow">DISCOVER</span>
+        <div class="title-row">
+          <h2 id="head-title">想看的，先搜一搜。</h2>
+          <span class="head-status is-idle" id="head-status" aria-live="polite">
+            <i class="dot" aria-hidden="true"></i><span id="head-status-text">正在读取…</span>
+          </span>
+        </div>
+        <p id="head-copy">正在读取点播源状态…</p>
+      </header>
+      <div id="virtual-warning" class="virtual-warning" role="status" hidden></div>
+      <div class="main-body" id="view"><p class="empty-state">正在加载…</p></div>
+      <p class="page-foot" id="footnote">加入片库后，可在「虚拟媒体源 → 在线片库」查看；首次使用请先添加「虚拟媒体源」账号。</p>
+    </main>
   </div>
   <script type="module">
     import {
@@ -19,10 +101,12 @@
     } from "../../internal/bridge";
 
     (() => {
-      // 宿主通过 ?theme= 传当前主题；同源时跟随宿主 data-theme 变化，无需重开弹窗。
-      const queryTheme = new URLSearchParams(location.search).get('theme');
+      // 宿主通过 ?theme= 与 ?skin= 传当前外观；同源时跟随宿主变化，无需重开弹窗。
+      const appearance = new URLSearchParams(location.search);
+      const queryTheme = appearance.get('theme');
       if (queryTheme === 'dark' || queryTheme === 'light') document.documentElement.dataset.theme = queryTheme;
       else document.documentElement.dataset.theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+      document.documentElement.dataset.skin = appearance.get('skin') === 'brutal' ? 'brutal' : 'default';
       try {
         if (window.parent !== window) {
           const parentRoot = window.parent.document.documentElement;
@@ -30,18 +114,25 @@
             const theme = parentRoot.dataset.theme;
             if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
           };
+          const syncSkin = () => {
+            document.documentElement.dataset.skin = parentRoot.dataset.skin === 'brutal' ? 'brutal' : 'default';
+          };
           syncTheme();
+          syncSkin();
           new MutationObserver(syncTheme).observe(parentRoot, { attributes: true, attributeFilter: ['data-theme'] });
+          new MutationObserver(syncSkin).observe(parentRoot, { attributes: true, attributeFilter: ['data-skin'] });
         }
       } catch (error) { /* cross-origin embed: fall back to query/system theme */ }
       const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
       const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
+      const appEl = document.querySelector('.console');
       const viewEl = document.getElementById('view');
       let state = { sources: [], library: [] };
       let tab = 'search';
       let libraryFilter = '全部';
       let settingsOpen = false;
       let settingsPanel = 'list';
+      let menuOpen = false;
       let moveItemId = null;
       let movePath = '';
       let virtualAccountState = 'unknown';
@@ -62,7 +153,7 @@
       let checkActive = 0;
 
       const host = window.parent;
-      if (host === window) document.querySelector('.footnote').textContent = '请从 LitePan 管理后台的插件入口打开此页面。';
+      if (host === window) document.getElementById('footnote').textContent = '请从 LitePan 管理后台的插件入口打开此页面。';
 
       function setBusy(delta) {
         busyDepth = Math.max(0, busyDepth + delta);
@@ -70,7 +161,7 @@
       }
       function docHeight() {
         // scrollHeight 是整数，会舍掉小数；398.3px 的内容只报 398 时 iframe 根会多出 0.3px 的滚动条。
-        return Math.max(120, Math.ceil(document.querySelector('.app').getBoundingClientRect().height));
+        return Math.max(120, Math.ceil(appEl.getBoundingClientRect().height));
       }
       function syncHeight() { notifyHostHeight(docHeight()); }
       function scheduleHeight() { requestAnimationFrame(syncHeight); }
@@ -113,11 +204,9 @@
         return '<datalist id="library-dir-options">' + dirs.map((dir) => `<option value="${esc(dir)}"></option>`).join('') + '</datalist>';
       }
       function destinationHTML() {
-        return `<div class="destination">
-          <span class="dest-label">加入位置</span>
-          <input id="join-dir" class="dest-input" value="${esc(targetDir)}" list="library-dir-options" placeholder="根目录（可输入目录）" aria-label="加入片库的目录" autocomplete="off">
-          <span class="dest-hint">如 电影 / 电视剧</span>
-        </div>${directoryOptionsHTML()}`;
+        return `<label class="dest-control">加入位置
+          <input id="join-dir" value="${esc(targetDir)}" list="library-dir-options" placeholder="留空为根目录" aria-label="加入片库的目录" autocomplete="off">
+        </label>${directoryOptionsHTML()}`;
       }
       function posterHue(name) {
         let hue = 0;
@@ -126,33 +215,35 @@
       }
       function posterHTML(group) {
         const pic = typeof group.pic === 'string' && /^(https?:)?\/\//i.test(group.pic) ? group.pic : '';
-        if (pic) return `<span class="poster" style="--hue:${posterHue(group.name)}" aria-hidden="true"><img src="${esc(pic)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>`;
-        return `<span class="poster" style="--hue:${posterHue(group.name)}" aria-hidden="true"><span class="poster-initial">${esc(Array.from(group.name)[0] || '片')}</span></span>`;
+        const initial = esc(Array.from(String(group.name || '').trim()).slice(0, 2).join('') || '片');
+        const image = pic ? `<img class="cover-image" src="${esc(pic)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '';
+        return `<span class="cover" style="--hue:${posterHue(group.name)}" aria-hidden="true"><span class="cover-text">${initial}</span>${image}</span>`;
       }
 
       function checkLine(key) {
         const c = checks[key];
         if (!c) return '';
-        return `<div class="check-note ${c.state}">${esc(c.text)}</div>`;
+        const tone = c.state === 'ok' ? 'is-ok' : c.state === 'bad' ? 'is-bad' : '';
+        return `<span class="manage-check ${tone}"><i class="dot" aria-hidden="true"></i>${esc(c.text)}</span>`;
       }
 
       function checkStatusHTML(key, allowRetry) {
         const c = checks[key];
-        if (!c) return '<span class="check-state">未检测</span>';
+        if (!c) return '<span class="source-state">未检测</span>';
         if (c.state === 'busy') {
-          return '<span class="check-state is-busy"><span class="spinner" aria-hidden="true"></span>检测中…</span>';
+          return '<span class="source-state is-busy"><span class="spinner" aria-hidden="true"></span>检测中…</span>';
         }
         const text = String(c.text || (c.state === 'ok' ? '可播放' : '不可用'));
         if (c.state === 'ok') {
           const m = text.match(/^可播放（(.+)）$/);
           if (m) {
-            return `<span class="check-state is-ok" title="${esc(text)}"><span class="state-dot" aria-hidden="true"></span>可播放<span class="check-detail">${esc(m[1].replace(/，/g, ' · '))}</span></span>`;
+            return `<span class="source-state is-ok" title="${esc(text)}"><i class="dot" aria-hidden="true"></i>可播放<span class="check-detail">${esc(m[1].replace(/，/g, ' · '))}</span></span>`;
           }
-          return `<span class="check-state is-ok" title="${esc(text)}"><span class="state-dot" aria-hidden="true"></span>${esc(text)}</span>`;
+          return `<span class="source-state is-ok" title="${esc(text)}"><i class="dot" aria-hidden="true"></i>${esc(text)}</span>`;
         }
-        let html = `<span class="check-state is-bad" title="${esc(text)}"><span class="state-dot" aria-hidden="true"></span><span class="check-text">${esc(text)}</span></span>`;
+        let html = `<span class="source-state is-bad" title="${esc(text)}"><i class="dot" aria-hidden="true"></i><span class="check-text">${esc(text)}</span></span>`;
         if (allowRetry && c.source_id && c.vod_id) {
-          html += ` <button type="button" class="link-btn" data-action="recheck-vod" data-source="${esc(c.source_id)}" data-vod="${esc(c.vod_id)}">重试</button>`;
+          html += ` <button type="button" class="text-btn" data-action="recheck-vod" data-source="${esc(c.source_id)}" data-vod="${esc(c.vod_id)}">重试</button>`;
         }
         return html;
       }
@@ -336,13 +427,13 @@
         if (hit.type_name && hit.type_name !== group.typeName) bits.push(hit.type_name);
         if (hit.year && hit.year !== group.year) bits.push(hit.year);
         if (hit.remarks) bits.push(hit.remarks);
-        const sub = bits.length ? `<div class="source-sub">${esc(bits.join(' · '))}</div>` : '';
+        const sub = bits.length ? `<span class="result-source-sub">${esc(bits.join(' · '))}</span>` : '';
         const action = added
           ? '<span class="added">已加入片库</span>'
-          : `<button type="button" class="btn small add" data-action="add-vod" data-source="${esc(hit.source_id)}" data-vod="${esc(hit.vod_id)}" data-title="${esc(hit.title)}" data-year="${esc(hit.year)}" data-type="${esc(hit.type_name)}">加入片库</button>`;
-        return `<div class="source-row">
-          <div class="source-main"><div class="source-name">${esc(hit.source_name || '未知源')}</div>${sub}</div>
-          <div class="check-actions" data-check="${esc(key)}" data-allow-retry="1">${checkStatusHTML(key, true)}</div>
+          : `<button type="button" class="btn secondary small" data-action="add-vod" data-source="${esc(hit.source_id)}" data-vod="${esc(hit.vod_id)}" data-title="${esc(hit.title)}" data-year="${esc(hit.year)}" data-type="${esc(hit.type_name)}">加入片库</button>`;
+        return `<div class="result-source">
+          <div class="result-source-main"><span class="result-source-name">${esc(hit.source_name || '未知源')}</span>${sub}</div>
+          <div class="result-source-check" data-check="${esc(key)}" data-allow-retry="1">${checkStatusHTML(key, true)}</div>
           <div class="source-action">${action}</div>
         </div>`;
       }
@@ -358,17 +449,17 @@
         const invalidRows = bad.map((hit) => sourceRowHTML(hit, group)).join('');
         const invalidToggle = bad.length ? `<button type="button" class="invalid-toggle" data-action="toggle-invalid" data-group="${group.id}" aria-expanded="${reveal}">${reveal ? '收起无效源' : '更多无效源'}<span>${bad.length}</span><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : '';
         // 展开时，无效源集中排在所有正常来源之后；不回到它们原来的位置。
-        return `<section class="group-card${open ? ' is-open' : ''}">
-          <button type="button" class="group-summary" data-action="toggle-group" data-group="${group.id}" aria-expanded="${open}">
+        return `<section class="result-group${open ? ' is-open' : ''}">
+          <button type="button" class="group-head" data-action="toggle-group" data-group="${group.id}" aria-expanded="${open}">
             ${posterHTML(group)}
             <span class="group-copy">
               <span class="group-title-row"><span class="group-title">${esc(group.name)}</span>${group.year ? `<span class="group-year">${esc(group.year)}</span>` : ''}</span>
               <span class="group-meta">${esc(meta)}</span>
             </span>
             <span class="group-probe" data-group-probe="${group.id}">${esc(groupProgressText(group))}</span>
-            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg class="group-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
-          <div class="group-body"${open ? '' : ' hidden'}><div class="group-inner">${rows}${invalidToggle}${reveal ? `<div class="invalid-list">${invalidRows}</div>` : ''}</div></div>
+          <div class="group-sources"${open ? '' : ' hidden'}>${rows}${invalidToggle}${reveal ? `<div class="invalid-list">${invalidRows}</div>` : ''}</div>
         </section>`;
       }
 
@@ -376,37 +467,6 @@
         if (!search.failures.length) return '';
         const rows = search.failures.map((f) => `<li><strong>${esc(f.source_name || '未知源')}</strong> ${esc(f.error || '')}</li>`).join('');
         return `<details class="failures"><summary>${search.failures.length} 个源失败</summary><ul>${rows}</ul></details>`;
-      }
-
-      function mainNavHTML(active) {
-        return `<nav class="main-nav" aria-label="页面">
-          <button type="button" class="${active === 'search' ? 'is-on' : ''}" data-action="switch-tab" data-tab="search">搜索</button>
-          <button type="button" class="${active === 'library' ? 'is-on' : ''}" data-action="switch-tab" data-tab="library">片库<span class="nav-count">${state.library.length}</span></button>
-        </nav>`;
-      }
-
-      function gearButtonHTML() {
-        return `<button type="button" class="gear-btn${settingsOpen ? ' is-on' : ''}" data-action="open-settings" aria-label="点播源管理设置" title="点播源管理设置"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>`;
-      }
-
-      function virtualWarningHTML() {
-        if (virtualAccountState === 'available' || virtualAccountState === 'unknown') return '';
-        const message = virtualAccountState === 'inactive'
-          ? '「虚拟媒体源」账号已添加但当前处于停用状态。请到「存储管理」启用该账号，之后才能在文件列表里看到在线片库。'
-          : '还没有可用的「虚拟媒体源」账号。请到「存储管理 → 添加账号 → 虚拟媒体源」创建（无需认证），之后可在「虚拟媒体源 → 在线片库」查看。';
-        return `<div class="virtual-warning" role="status">${esc(message)}</div>`;
-      }
-
-      function proxyRowHTML() {
-        if (!proxyState || !proxyState.supported) return '';
-        const ready = Boolean(proxyState.global_proxy_ready);
-        const hint = ready ? '源站搜索、检测与播放解析经系统统一代理' : '请先在系统设置开启全局代理';
-        return `<div class="proxy-row" title="由「系统设置 → 其他设置 → 全局代理」统一配置">
-          <span class="proxy-row__label">使用全局代理</span>
-          <span class="proxy-row__hint">${hint}</span>
-          <span class="proxy-row__spacer"></span>
-          <button type="button" class="proxy-switch" role="switch" aria-label="使用全局代理" aria-checked="${proxyState.use_global_proxy ? 'true' : 'false'}" data-action="toggle-global-proxy"${!ready || proxyUpdating ? ' disabled' : ''}></button>
-        </div>`;
       }
 
       function footnoteText() {
@@ -432,61 +492,72 @@
         } catch (error) { /* 旧宿主没有 context 或独立打开：保持普通提示 */ }
       }
 
-      function pageHeadHTML(title, subtitle, backHTML) {
-        return `<header class="page-head">
-          <div class="page-copy"><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div>
-          <div class="page-tools">${backHTML || ''}${mainNavHTML(settingsOpen ? '' : tab)}${gearButtonHTML()}</div>
-        </header>`;
-      }
-
       function sourceListHTML() {
-        if (!state.sources.length) return '<div class="empty-box">还没有点播源。可以填写一个点播源接口地址，或导入已有订阅。</div>';
-        const rows = state.sources.map((source, index) => `<div class="source-line">
-          <span class="source-no">${String(index + 1).padStart(2, '0')}</span>
-          <span class="source-info"><span class="source-line-name">${esc(source.name)}</span><span class="source-line-url" title="${esc(source.url)}">${esc(source.url)}</span>${checkLine('source:' + source.id)}</span>
-          <span class="source-line-enabled${source.enabled ? '' : ' is-off'}">${source.enabled ? '已启用' : '已停用'}</span>
-          <label class="switch" aria-label="启用或停用 ${esc(source.name)}"><input type="checkbox" data-action="toggle-source" data-id="${esc(source.id)}" ${source.enabled ? 'checked' : ''}><span class="switch-track"></span></label>
-          <button type="button" class="link-btn" data-action="check-source" data-id="${esc(source.id)}">测活</button>
-          <button type="button" class="link-btn danger" data-action="delete-source" data-id="${esc(source.id)}">删除</button>
+        const rows = state.sources.map((source, index) => `<div class="manage-row">
+          <span class="manage-no">${String(index + 1).padStart(2, '0')}</span>
+          <div class="manage-info">
+            <span class="manage-name">${esc(source.name)}</span>
+            <span class="manage-url" title="${esc(source.url)}">${esc(source.url)}</span>
+            ${checkLine('source:' + source.id)}
+          </div>
+          <span class="manage-state${source.enabled ? '' : ' is-off'}">${source.enabled ? '已启用' : '已停用'}</span>
+          <button type="button" class="switch" role="switch" aria-label="启用或停用 ${esc(source.name)}" aria-checked="${source.enabled}" data-action="toggle-source" data-id="${esc(source.id)}"></button>
+          <div class="manage-actions">
+            <button type="button" class="text-btn" data-action="check-source" data-id="${esc(source.id)}">测活</button>
+            <button type="button" class="text-btn danger" data-action="delete-source" data-id="${esc(source.id)}">删除</button>
+          </div>
         </div>`).join('');
-        return `<div class="source-lines">${rows}</div>`;
+        return `<div class="surface-list">
+          <div class="list-head"><strong>点播源</strong><span>${state.sources.length} 个来源</span></div>
+          ${rows || '<div class="empty-state">还没有点播源。可以填写一个点播源接口地址，或导入已有订阅。</div>'}
+        </div>`;
       }
 
       function settingsFormHTML() {
+        const back = '<button type="button" class="text-btn" data-action="settings-panel" data-panel="list">← 返回源列表</button>';
         if (settingsPanel === 'add') {
-          return `<div class="settings-form"><div class="settings-form-head"><strong>添加点播源</strong><span>填写点播源接口地址</span><button type="button" class="link-btn" data-action="settings-panel" data-panel="list">← 返回源列表</button></div>
-            <form class="form-row" data-form="add-source">
-              <label>源名称<input name="name" placeholder="例如：测试源" autocomplete="off"></label>
-              <label>接口地址<input name="url" placeholder="https://example.com/api.php/provide/vod" autocomplete="off"></label>
-              <div class="form-actions"><button class="primary-btn" type="button" data-run-form>添加源</button></div>
+          return `<div class="form-block is-primary">
+            <div class="form-head">${back}</div>
+            <form data-form="add-source">
+              <div class="form-grid">
+                <label class="field"><span>源名称</span><input class="input" name="name" placeholder="例如：测试源" autocomplete="off"></label>
+                <label class="field"><span>接口地址</span><input class="input mono" name="url" placeholder="https://example.com/api.php/provide/vod" autocomplete="off" spellcheck="false"></label>
+              </div>
+              <div class="form-actions"><button class="btn primary" type="button" data-run-form>添加源</button></div>
             </form>
           </div>`;
         }
-        return `<div class="settings-form"><div class="settings-form-head"><strong>导入订阅</strong><span>LibreTV-SourceList JSON</span><button type="button" class="link-btn" data-action="settings-panel" data-panel="list">← 返回源列表</button></div>
-          <form class="form-row" data-form="import-subscription">
-            <label>订阅地址<input name="sub_url" placeholder="https://.../sources.json" autocomplete="off"></label>
-            <div class="form-actions"><button class="primary-btn" type="button" data-run-form>导入订阅</button></div>
+        return `<div class="form-block is-primary">
+          <div class="form-head">${back}</div>
+          <form data-form="import-subscription">
+            <div class="form-grid">
+              <label class="field span-all"><span>订阅地址</span><input class="input mono" name="sub_url" placeholder="https://.../sources.json" autocomplete="off" spellcheck="false"></label>
+            </div>
+            <p class="inline-note">LibreTV-SourceList JSON；导入不会覆盖已有源。</p>
+            <div class="form-actions"><button class="btn primary" type="button" data-run-form>导入订阅</button></div>
           </form>
-          <p class="small-note">导入不会覆盖已有源。</p>
         </div>`;
       }
 
       function settingsView() {
         const enabled = state.sources.filter((source) => source.enabled).length;
-        const list = settingsPanel === 'list';
-        const back = '<button type="button" class="back-btn" data-action="close-settings">← 返回</button>';
-        return `<section class="settings-page">
-          ${pageHeadHTML('点播源管理', '管理点播源接口，或导入订阅。', back)}
-          ${virtualWarningHTML()}
-          ${list ? proxyRowHTML() : ''}
-          ${list ? `<div class="settings-toolbar"><button type="button" class="tool-btn" data-action="settings-panel" data-panel="add">＋ 添加源</button><button type="button" class="tool-btn" data-action="settings-panel" data-panel="import">导入订阅</button><span class="tool-spacer"></span><span class="tool-count">已启用 ${enabled} 个源</span></div>${sourceListHTML()}` : settingsFormHTML()}
-        </section>`;
+        if (settingsPanel !== 'list') return settingsFormHTML();
+        const backLabel = tab === 'library' ? '片库' : '搜索';
+        return `<div class="view-back">
+            <button type="button" class="text-btn" data-action="close-settings">← 返回${backLabel}</button>
+          </div>
+          <div class="toolbar">
+            <button type="button" class="btn primary" data-action="settings-panel" data-panel="add">＋ 添加源</button>
+            <button type="button" class="btn secondary" data-action="settings-panel" data-panel="import">导入订阅</button>
+            <span class="toolbar-count">已启用 ${enabled} 个源</span>
+          </div>
+          ${sourceListHTML()}`;
       }
 
       async function toggleGlobalProxy() {
         if (!proxyState || !proxyState.global_proxy_ready || proxyUpdating) return;
         proxyUpdating = true;
-        render();
+        renderMenu();
         try {
           const next = await setHostPluginProxy(!proxyState.use_global_proxy);
           if (next && next.supported) proxyState = next;
@@ -494,7 +565,7 @@
           toast('error', error && error.message ? error.message : '修改全局代理失败');
         } finally {
           proxyUpdating = false;
-          render();
+          renderMenu();
         }
       }
 
@@ -502,19 +573,19 @@
         const item = state.library.find((entry) => entry.id === moveItemId);
         if (!item) return '';
         const choices = [{ value: '', label: '根目录' }].concat(libraryDirectories().map((dir) => ({ value: dir, label: '根目录 / ' + dir.split('/').join(' / ') })));
-        const choiceHTML = choices.map((choice) => `<button type="button" class="move-choice${movePath === choice.value ? ' is-on' : ''}" data-action="set-move-path" data-path="${esc(choice.value)}">${esc(choice.label)}</button>`).join('');
-        const back = '<button type="button" class="back-btn" data-action="close-move">← 返回片库</button>';
-        return `<section class="move-page">
-          ${pageHeadHTML('修改位置', item.folder, back)}
-          <div class="move-body">
-            <div class="move-current">当前位置<b>${esc(libraryPath(item))}</b></div>
-            <div class="move-label">移动到</div>
-            <div class="move-choices">${choiceHTML}</div>
-            <label class="move-input-label">或输入新目录<input id="move-dir-input" data-move-input value="${esc(movePath)}" placeholder="留空即根目录，例如：电影 / 科幻" autocomplete="off"></label>
-            <p class="move-note">新路径会立即创建；同目录重名会自动加序号。</p>
-            <div class="move-actions"><button type="button" class="tool-btn" data-action="close-move">取消</button><button type="button" class="primary-btn" data-action="confirm-move">移动到这里</button></div>
+        const choiceHTML = choices.map((choice) => `<button type="button" class="chip${movePath === choice.value ? ' is-on' : ''}" data-action="set-move-path" data-path="${esc(choice.value)}">${esc(choice.label)}</button>`).join('');
+        return `<div class="view-back">
+            <button type="button" class="text-btn" data-action="close-move">← 返回片库</button>
           </div>
-        </section>`;
+          <div class="form-block is-primary">
+            <p class="move-current">当前位置<b>${esc(libraryPath(item))}</b></p>
+            <div class="move-label">移动到</div>
+            <div class="chips">${choiceHTML}</div>
+            <label class="field move-field"><span>或输入新目录</span><input class="input mono" id="move-dir-input" data-move-input value="${esc(movePath)}" placeholder="留空即根目录，例如：电影 / 科幻" autocomplete="off"></label>
+            <p class="inline-note">新路径会立即创建；同目录重名会自动加序号。</p>
+            <div class="form-actions"><button type="button" class="btn ghost" data-action="close-move">取消</button><button type="button" class="btn primary" data-action="confirm-move">移动到这里</button></div>
+          </div>
+        `;
       }
 
       function libraryItemsIn(dir) {
@@ -535,50 +606,50 @@
       function libraryCardHTML(item) {
         const ckey = item.kind === 'vod' ? vodCheckKey(item.source_id, item.vod_id) : '';
         const source = item.kind === 'manual' ? '手动 HLS 链接' : (item.source_name || '点播源');
-        const numeric = item.kind === 'manual' ? '' : `<button type="button" class="link-btn" data-action="check-vod" data-source="${esc(item.source_id)}" data-vod="${esc(item.vod_id)}">检测</button>`;
-        const status = ckey && checks[ckey] ? `<div class="library-card-status" data-check="${esc(ckey)}">${checkStatusHTML(ckey, false)}</div>` : '';
-        return `<article class="library-card">
-          <span class="lib-cover" style="--hue:${posterHue(item.folder)}" aria-hidden="true">${esc(Array.from(item.folder || '片')[0])}</span>
-          <span class="library-card-body">
-            <span class="library-card-title" title="${esc(item.folder)}">${esc(item.folder)}</span>
-            <span class="library-card-meta">${esc(source)} · ${(item.episodes || []).length} 集</span>
-            <span class="library-card-path">${esc(libraryPath(item))}</span>
+        const numeric = item.kind === 'manual' ? '' : `<button type="button" class="text-btn" data-action="check-vod" data-source="${esc(item.source_id)}" data-vod="${esc(item.vod_id)}">检测</button>`;
+        const status = ckey && checks[ckey] ? `<div class="media-status" data-check="${esc(ckey)}">${checkStatusHTML(ckey, false)}</div>` : '';
+        const cover = esc(Array.from(String(item.folder || '片').trim()).slice(0, 2).join('') || '片');
+        return `<article class="media-card">
+          <span class="cover" style="--hue:${posterHue(item.folder)}" aria-hidden="true"><span class="cover-text">${cover}</span></span>
+          <div class="media-body">
+            <div class="media-title" title="${esc(item.folder)}">${esc(item.folder)}</div>
+            <div class="media-meta">${esc(source)} · ${(item.episodes || []).length} 集</div>
+            <div class="media-path" title="${esc(libraryPath(item))}">${esc(libraryPath(item))}</div>
             ${status}
-            <span class="library-card-actions">${numeric}<button type="button" class="link-btn" data-action="open-move" data-id="${esc(item.id)}">修改位置</button><button type="button" class="link-btn danger" data-action="remove-library" data-id="${esc(item.id)}">移除</button></span>
-          </span>
+            <div class="media-actions">${numeric}<button type="button" class="text-btn" data-action="open-move" data-id="${esc(item.id)}">修改位置</button><button type="button" class="text-btn danger" data-action="remove-library" data-id="${esc(item.id)}">移除</button></div>
+          </div>
         </article>`;
       }
 
       function libraryView() {
         const dirs = libraryDirectories();
         if (libraryFilter !== '全部' && libraryFilter !== '根目录' && !dirs.includes(libraryFilter)) libraryFilter = '全部';
-        const chips = [{ value: '全部', label: '全部' }, { value: '根目录', label: '根目录' }].concat(dirs.map((dir) => ({ value: dir, label: dir }))).map((chip) => `<button type="button" class="lib-chip${libraryFilter === chip.value ? ' is-on' : ''}" data-action="filter-library" data-dir="${esc(chip.value)}">${esc(chip.label)}<span>${libraryItemsIn(chip.value).length}</span></button>`).join('');
+        const chips = [{ value: '全部', label: '全部' }, { value: '根目录', label: '根目录' }].concat(dirs.map((dir) => ({ value: dir, label: dir }))).map((chip) => `<button type="button" class="chip${libraryFilter === chip.value ? ' is-on' : ''}" data-action="filter-library" data-dir="${esc(chip.value)}">${esc(chip.label)}<span>${libraryItemsIn(chip.value).length}</span></button>`).join('');
         const items = libraryItemsIn(libraryFilter);
         const groups = libraryGroups(items);
         let body = '';
         if (!state.library.length) {
-          body = '<div class="empty-box">片库还是空的。<button type="button" class="link-btn" data-action="switch-tab" data-tab="search">去搜索页添加</button></div>';
+          body = '<div class="empty-state">片库还是空的。<button type="button" class="text-btn" data-action="switch-tab" data-tab="search">去搜索页添加</button></div>';
         } else if (!groups.length) {
-          body = '<div class="filter-none">这个目录还没有影片。</div>';
+          body = '<div class="empty-state">这个目录还没有影片。</div>';
         } else {
-          body = `<div class="library-sections">${groups.map((group) => `<section class="library-section"><div class="library-section-head"><h2>${esc(group.dir ? libraryPath({ dir: group.dir }) : '根目录')}</h2><span>${group.items.length} 部</span></div><div class="library-grid">${group.items.map(libraryCardHTML).join('')}</div></section>`).join('')}</div>`;
+          body = `<div class="collection">${groups.map((group) => `<section><div class="collection-head"><h3>${esc(group.dir ? libraryPath({ dir: group.dir }) : '根目录')}</h3><span>${group.items.length} 部</span></div><div class="media-grid">${group.items.map(libraryCardHTML).join('')}</div></section>`).join('')}</div>`;
         }
-        return `<section class="library-page">
-          ${pageHeadHTML('片库', `${state.library.length} 部 · ${dirs.length} 个目录`)}
-          ${virtualWarningHTML()}
-          <div class="library-tabs">${chips}</div>
+        return `<div class="chips">${chips}</div>
           ${body}
           <details class="manual-panel"><summary>手动 HLS 链接<span>无需搜索接口</span></summary>
             <form class="manual-form" data-form="add-manual">
-              <input class="input" name="title" placeholder="名称，例如：测试片源" autocomplete="off">
-              <input class="input" name="url" placeholder="https://.../index.m3u8" autocomplete="off">
-              <input class="input" name="dir" list="library-dir-options" value="${esc(targetDir)}" placeholder="目录，留空=根目录" autocomplete="off">
-              <button class="btn" type="button" data-run-form>加入片库</button>
+              <div class="form-grid">
+                <label class="field"><span>名称</span><input class="input" name="title" placeholder="例如：测试片源" autocomplete="off"></label>
+                <label class="field"><span>保存目录</span><input class="input" name="dir" list="library-dir-options" value="${esc(targetDir)}" placeholder="留空=根目录" autocomplete="off"></label>
+                <label class="field span-all"><span>播放地址</span><input class="input mono" name="url" placeholder="https://.../index.m3u8" autocomplete="off" spellcheck="false"></label>
+              </div>
+              ${directoryOptionsHTML()}
+              <p class="inline-note">目录相对「在线片库」根目录；留空直接放入根目录。手动链接只保存地址，HLS 预览走宿主网关。</p>
+              <div class="form-actions"><button class="btn secondary" type="button" data-run-form>加入片库</button></div>
             </form>
-            ${directoryOptionsHTML()}
-            <p class="small-note">目录相对「在线片库」根目录；留空直接放入根目录。手动链接只保存地址，HLS 预览走宿主网关。</p>
           </details>
-        </section>`;
+        `;
       }
 
       function searchView() {
@@ -588,24 +659,19 @@
           body = '<div class="loading-row"><span class="spinner" aria-hidden="true"></span>正在搜索已启用的源…</div>';
         } else if (search.done) {
           if (!search.results.length) {
-            body = '<div class="empty-box">没有找到结果。换个片名，或者到右上角点播源管理里确认已启用源。</div>';
+            body = `<div class="empty-state">${enabled ? '没有找到结果。换个片名，或者到右上角设置 → 点播源管理里确认已启用源。' : '还没有启用任何源。打开右上角设置 → 点播源管理，添加或启用至少一个源。'}</div>`;
           } else {
-            body = `<div class="result-head"><span class="result-label">搜索结果</span><span class="result-count"><b>${search.groups.length}</b> 个合集<span class="sep">·</span>${search.results.length} 个来源${search.truncated ? ' · 已截断到 200 条' : ''}</span></div>
-              <div class="results">${search.groups.map(groupHTML).join('')}</div>`;
+            body = `<div class="result-head"><strong>搜索结果</strong><span>${search.groups.length} 个合集 · ${search.results.length} 个来源${search.truncated ? ' · 已截断到 200 条' : ''}</span></div>
+              <div class="results surface-list">${search.groups.map(groupHTML).join('')}</div>`;
           }
         }
-        return `<section class="search-page">
-          ${pageHeadHTML('想看的，先搜一搜。', enabled ? `一次搜索已启用的 ${enabled} 个源，挑一个能播的来源加入片库。` : '还没有启用任何源。打开右上角设置，添加或启用至少一个源。')}
-          ${virtualWarningHTML()}
-          <form class="searchbox" data-form="search">
-            <svg class="search-icon" width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><path d="M8.8 3.2a5.6 5.6 0 1 0 3.4 10l3.3 3.3 1.1-1.1-3.3-3.3a5.6 5.6 0 0 0-4.5-8.9Zm0 1.6a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z" fill="currentColor"/></svg>
+        return `<form class="searchbox" data-form="search">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.8 3.2a5.6 5.6 0 1 0 3.4 10l3.3 3.3 1.1-1.1-3.3-3.3a5.6 5.6 0 0 0-4.5-8.9Zm0 1.6a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z" fill="currentColor"/></svg>
             <input name="keyword" value="${esc(search.keyword)}" placeholder="输入片名搜索" aria-label="搜索片名" autocomplete="off">
-            <span class="source-count"><span class="live-dot" aria-hidden="true"></span>已启用 ${enabled} 个源</span>
-            <button class="search-submit" type="button" data-run-form ${search.loading ? 'disabled' : ''}>${search.loading ? '搜索中…' : '搜索'}</button>
+            <button class="btn primary" type="button" data-run-form ${search.loading ? 'disabled' : ''}>${search.loading ? '搜索中…' : '搜索'}</button>
           </form>
-          <div class="search-under">${destinationHTML()}<span class="hint">展开检测 · 按延迟排序</span></div>
-          ${failuresHTML()}${body}
-        </section>`;
+          <div class="search-tools">${destinationHTML()}<span class="hint">展开检测 · 按延迟排序</span></div>
+          ${failuresHTML()}${body}`;
       }
 
       async function confirmMove(button) {
@@ -625,15 +691,133 @@
         finally { setBusy(-1); restore(); }
       }
 
+      function setText(id, text) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+      }
+
+      function accountStatus() {
+        if (virtualAccountState === 'available') return { text: '虚拟媒体源已就绪', ok: true };
+        if (virtualAccountState === 'inactive') return { text: '虚拟媒体源已停用', ok: false };
+        if (virtualAccountState === 'missing') return { text: '未配置虚拟媒体源', ok: false };
+        return { text: '虚拟媒体源未确认', ok: false };
+      }
+
+      function renderChrome() {
+        const enabled = state.sources.filter((source) => source.enabled).length;
+        for (const button of appEl.querySelectorAll('.rail-nav [data-action="switch-tab"]')) {
+          const active = !settingsOpen && button.dataset.tab === tab;
+          button.classList.toggle('is-on', active);
+          if (active) button.setAttribute('aria-current', 'page');
+          else button.removeAttribute('aria-current');
+        }
+        setText('nav-library-count', `${state.library.length} 部`);
+        setText('rail-source-count', `${enabled} 个`);
+        setText('rail-library-count', `${state.library.length} 部`);
+
+        const account = accountStatus();
+        const moving = !settingsOpen && moveItemId ? state.library.find((item) => item.id === moveItemId) : null;
+        let eyebrow = 'DISCOVER';
+        let title = '想看的，先搜一搜。';
+        let copy = enabled
+          ? `一次搜索已启用的 ${enabled} 个源，挑一个能播的来源加入片库。`
+          : '还没有启用任何源。打开右上角设置，添加或启用至少一个源。';
+        let statusText = enabled ? `${enabled} 个源已启用` : '没有启用的源';
+        let statusOk = enabled > 0;
+
+        if (settingsOpen) {
+          statusText = enabled ? `${enabled} 个源已启用` : '没有启用的源';
+          statusOk = enabled > 0;
+          if (settingsPanel === 'add') {
+            eyebrow = 'NEW SOURCE';
+            title = '添加点播源';
+            copy = '填写点播源接口地址，保存后即可在搜索中使用。';
+          } else if (settingsPanel === 'import') {
+            eyebrow = 'IMPORT SUBSCRIPTION';
+            title = '导入订阅';
+            copy = '从 LibreTV-SourceList JSON 导入已有订阅，不会覆盖已有源。';
+          } else {
+            eyebrow = 'SOURCES';
+            title = '点播源管理';
+            copy = '管理点播源接口，或导入已有订阅。';
+          }
+        } else if (moving) {
+          eyebrow = 'LIBRARY / MOVE';
+          title = '修改位置';
+          copy = moving.folder;
+          statusText = account.text;
+          statusOk = account.ok;
+        } else if (tab === 'library') {
+          eyebrow = 'LIBRARY';
+          title = '片库';
+          copy = state.library.length
+            ? `${state.library.length} 部已收藏，分布在 ${libraryDirectories().length} 个目录。`
+            : '片库还是空的。先到「搜索」挑一部能播的作品，或用手动 HLS 链接添加。';
+          statusText = account.text;
+          statusOk = account.ok;
+        }
+
+        setText('head-eyebrow', eyebrow);
+        setText('head-title', title);
+        setText('head-copy', copy);
+        setText('head-status-text', statusText);
+        const statusEl = document.getElementById('head-status');
+        statusEl.classList.remove('is-ok', 'is-idle');
+        statusEl.classList.add(statusOk ? 'is-ok' : 'is-idle');
+      }
+
+      function renderMenu() {
+        const toggle = document.getElementById('settings-menu-toggle');
+        const panel = document.getElementById('settings-menu-panel');
+        const item = document.getElementById('menu-source-item');
+        const summary = document.getElementById('menu-source-summary');
+        const divider = document.getElementById('proxy-divider');
+        const proxySetting = document.getElementById('proxy-setting');
+        const hint = document.getElementById('proxy-hint');
+        const proxySwitch = document.getElementById('global-proxy-switch');
+        panel.hidden = !menuOpen;
+        toggle.setAttribute('aria-expanded', String(menuOpen));
+        toggle.classList.toggle('is-current', settingsOpen);
+        item.classList.toggle('is-on', settingsOpen);
+        const enabled = state.sources.filter((source) => source.enabled).length;
+        summary.textContent = `${state.sources.length} 个源 · ${enabled} 个已启用`;
+        const supported = Boolean(proxyState && proxyState.supported);
+        divider.hidden = !supported;
+        proxySetting.hidden = !supported;
+        if (supported) {
+          const ready = Boolean(proxyState.global_proxy_ready);
+          hint.textContent = ready ? '由系统设置统一配置' : '请先在系统设置开启全局代理';
+          proxySwitch.setAttribute('aria-checked', String(proxyState.use_global_proxy));
+          proxySwitch.disabled = !ready || proxyUpdating;
+        } else {
+          proxySwitch.disabled = true;
+        }
+      }
+
+      function renderVirtualWarning() {
+        const el = document.getElementById('virtual-warning');
+        if (virtualAccountState === 'available' || virtualAccountState === 'unknown') {
+          el.hidden = true;
+          el.textContent = '';
+          return;
+        }
+        el.textContent = virtualAccountState === 'inactive'
+          ? '「虚拟媒体源」账号已添加但当前处于停用状态。请到「存储管理」启用该账号，之后才能在文件列表里看到在线片库。'
+          : '还没有可用的「虚拟媒体源」账号。请到「存储管理 → 添加账号 → 虚拟媒体源」创建（无需认证），之后可在「虚拟媒体源 → 在线片库」查看。';
+        el.hidden = false;
+      }
+
       function render() {
+        renderChrome();
+        renderMenu();
+        renderVirtualWarning();
         const content = settingsOpen ? settingsView() : moveItemId ? moveViewHTML() : (tab === 'library' ? libraryView() : searchView());
         viewEl.innerHTML = content;
-        const foot = document.querySelector('.footnote');
+        const foot = document.getElementById('footnote');
         if (foot && host !== window) {
           const missing = virtualAccountState === 'missing' || virtualAccountState === 'inactive';
           foot.hidden = missing;
           foot.textContent = footnoteText();
-          foot.classList.toggle('is-warning', missing);
         }
         scheduleHeight();
       }
@@ -664,7 +848,7 @@
 
       viewEl.addEventListener('error', (event) => {
         const img = event.target;
-        if (img && img.tagName === 'IMG' && img.closest('.poster')) img.remove();
+        if (img && img.tagName === 'IMG' && img.closest('.cover')) img.remove();
       }, true);
 
       async function submitForm(form) {
@@ -751,18 +935,7 @@
         void submitForm(form);
       });
 
-      viewEl.addEventListener('change', async (event) => {
-        const checkbox = event.target.closest('input[data-action="toggle-source"]');
-        if (!checkbox) return;
-        const id = checkbox.dataset.id;
-        setBusy(1);
-        try {
-          const result = await tool('manage', { op: 'set-source-enabled', id, enabled: checkbox.checked });
-          await afterStateResult(result, '更新失败');
-        } catch (error) { toast('error', error.message || '更新失败'); render(); } finally { setBusy(-1); }
-      });
-
-      viewEl.addEventListener('click', async (event) => {
+      appEl.addEventListener('click', async (event) => {
         const runButton = event.target.closest('[data-run-form]');
         if (runButton) {
           event.preventDefault();
@@ -774,9 +947,11 @@
         if (!button) return;
         const action = button.dataset.action;
         if (action === 'switch-tab') {
+          menuOpen = false;
           tab = button.dataset.tab; settingsOpen = false; settingsPanel = 'list'; moveItemId = null; movePath = ''; render();
         } else if (action === 'open-settings') {
-          if (settingsOpen) { settingsOpen = false; settingsPanel = 'list'; } else { settingsOpen = true; settingsPanel = 'list'; moveItemId = null; }
+          menuOpen = false;
+          settingsOpen = true; settingsPanel = 'list'; moveItemId = null; movePath = '';
           render();
         } else if (action === 'close-settings') {
           settingsOpen = false; settingsPanel = 'list'; render();
@@ -784,6 +959,14 @@
           settingsPanel = button.dataset.panel; render();
         } else if (action === 'toggle-global-proxy') {
           await toggleGlobalProxy();
+        } else if (action === 'toggle-source') {
+          const source = state.sources.find((item) => item.id === button.dataset.id);
+          if (!source) return;
+          setBusy(1);
+          try {
+            const result = await tool('manage', { op: 'set-source-enabled', id: source.id, enabled: !source.enabled });
+            await afterStateResult(result, '更新失败');
+          } catch (error) { toast('error', error.message || '更新失败'); render(); } finally { setBusy(-1); }
         } else if (action === 'filter-library') {
           libraryFilter = button.dataset.dir; render();
         } else if (action === 'toggle-invalid') {
@@ -792,7 +975,7 @@
           render();
         } else if (action === 'open-move') {
           const item = state.library.find((x) => x.id === button.dataset.id);
-          if (item) { settingsOpen = false; moveItemId = item.id; movePath = item.dir || ''; render(); }
+          if (item) { menuOpen = false; settingsOpen = false; moveItemId = item.id; movePath = item.dir || ''; render(); }
         } else if (action === 'close-move') {
           moveItemId = null; movePath = ''; render();
         } else if (action === 'set-move-path') {
@@ -847,9 +1030,24 @@
       });
 
 
+      const settingsMenuEl = document.getElementById('settings-menu');
+      const settingsMenuToggleEl = document.getElementById('settings-menu-toggle');
+      settingsMenuToggleEl.addEventListener('click', () => {
+        menuOpen = !menuOpen;
+        renderMenu();
+      });
+      document.addEventListener('pointerdown', (event) => {
+        if (!menuOpen) return;
+        if (event.target instanceof Node && !settingsMenuEl.contains(event.target)) {
+          menuOpen = false;
+          renderMenu();
+        }
+      }, true);
+
       document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') return;
-        if (settingsOpen) { settingsOpen = false; render(); }
+        if (menuOpen) { menuOpen = false; renderMenu(); settingsMenuToggleEl.focus(); }
+        else if (settingsOpen) { settingsOpen = false; settingsPanel = 'list'; render(); }
         else if (moveItemId) { moveItemId = null; movePath = ''; render(); }
       });
 
@@ -862,7 +1060,10 @@
           await loadHostContext();
           render();
         } catch (error) {
-          viewEl.innerHTML = `<p class="error-line">${esc(error.message || '加载失败')}</p>`;
+          renderChrome();
+          renderMenu();
+          renderVirtualWarning();
+          viewEl.innerHTML = `<div class="empty-state">${esc(error.message || '加载失败')}</div>`;
         }
         notifyHostReady(docHeight());
         if (window.ResizeObserver) new ResizeObserver(scheduleHeight).observe(document.body);

@@ -12,10 +12,15 @@ import {
 type Summary = { name: string; count: number; groups: number; sample: string[]; skipped: number; updated?: string };
 type ManualChannel = { name: string; group: string };
 type ListData = { subscriptions: Summary[]; manual_channels: ManualChannel[] };
+type Tab = "subscriptions" | "manual";
+
 const field = (id: string) => document.getElementById(id) as HTMLInputElement;
+const app = document.querySelector<HTMLElement>("#console")!;
 const saveButton = document.querySelector<HTMLButtonElement>("#save")!;
-const main = document.querySelector("main")!;
-const app = document.querySelector<HTMLElement>(".app")!;
+const previewButton = document.querySelector<HTMLButtonElement>("#preview")!;
+const previewBox = document.querySelector<HTMLElement>("#preview-box")!;
+const previewMeta = document.querySelector<HTMLElement>("#preview-meta")!;
+const previewText = document.querySelector<HTMLElement>("#preview-text")!;
 const settingsMenu = document.querySelector<HTMLElement>("#settings-menu")!;
 const settingsMenuToggle = document.querySelector<HTMLButtonElement>("#settings-menu-toggle")!;
 const settingsMenuPanel = document.querySelector<HTMLElement>("#settings-menu-panel")!;
@@ -24,12 +29,18 @@ const globalProxySwitch = document.querySelector<HTMLButtonElement>("#global-pro
 let working = false;
 let proxyState: HostPluginProxy | null = null;
 let proxyUpdating = false;
+let currentTab: Tab = "subscriptions";
+let currentList: ListData = { subscriptions: [], manual_channels: [] };
+
+const SUBSCRIPTION_GLYPH = `<svg viewBox="0 0 16 16" fill="none"><rect x="2.3" y="3.4" width="11.4" height="8.4" rx="1.3" stroke="currentColor" stroke-width="1.35"/><path d="m6.7 5.9 2.9 1.9-2.9 1.9z" fill="currentColor"/><path d="M5.8 13.3h4.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>`;
 
 (() => {
-  const queryTheme = new URLSearchParams(location.search).get("theme");
+  const params = new URLSearchParams(location.search);
+  const queryTheme = params.get("theme");
   document.documentElement.dataset.theme = queryTheme === "dark" || queryTheme === "light"
     ? queryTheme
     : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  document.documentElement.dataset.skin = params.get("skin") === "brutal" ? "brutal" : "default";
   try {
     if (window.parent !== window) {
       const parentRoot = window.parent.document.documentElement;
@@ -37,8 +48,13 @@ let proxyUpdating = false;
         const theme = parentRoot.dataset.theme;
         if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
       };
+      const syncSkin = () => {
+        document.documentElement.dataset.skin = parentRoot.dataset.skin === "brutal" ? "brutal" : "default";
+      };
       syncTheme();
+      syncSkin();
       new MutationObserver(syncTheme).observe(parentRoot, {attributes: true, attributeFilter: ["data-theme"]});
+      new MutationObserver(syncSkin).observe(parentRoot, {attributes: true, attributeFilter: ["data-skin"]});
     }
   } catch { /* cross-origin embed: keep query/system theme */ }
 })();
@@ -52,19 +68,27 @@ function status(text: string, error = false, target = "status") {
   const el = document.getElementById(target);
   if (!el) return;
   el.textContent = text;
-  el.classList.toggle("error", error);
+  el.classList.toggle("is-error", error);
 }
 async function run(fn: () => Promise<void>, statusID = "status") {
   if (working) return;
   working = true;
-  const toggle = (value: boolean) => main.querySelectorAll<HTMLInputElement | HTMLButtonElement>("button,input").forEach(el => el.disabled = value);
+  const toggle = (value: boolean) => {
+    app.querySelectorAll<HTMLInputElement | HTMLButtonElement>("button,input").forEach((el) => {
+      if (el.closest("#settings-menu")) return;
+      el.disabled = value;
+    });
+  };
   toggle(true);
   try { await fn(); } catch(e) { status(e instanceof Error ? e.message : "操作失败", true, statusID); }
   finally { working = false; toggle(false); }
 }
 function renderProxyControl() {
-  if (!proxyState?.supported) return;
-  app.classList.add("has-settings-menu");
+  if (!proxyState?.supported) {
+    settingsMenu.hidden = true;
+    setProxyMenu(false);
+    return;
+  }
   settingsMenu.hidden = false;
   const ready = proxyState.global_proxy_ready;
   settingsMenuHint.textContent = ready ? "由系统设置统一配置" : "请先在系统设置开启全局代理";
@@ -108,43 +132,83 @@ function formatUpdated(value?: string) {
 }
 function emptyState(text: string) {
   const p = document.createElement("p");
-  p.className = "empty";
+  p.className = "empty-state";
   p.textContent = text;
   return p;
 }
-function switchTab(tab: "subscriptions" | "manual") {
+function subscriptionChannels() {
+  return currentList.subscriptions.reduce((total, item) => total + item.count, 0);
+}
+function updateHead() {
+  const subscriptions = currentTab === "subscriptions";
+  const present = subscriptions ? currentList.subscriptions.length > 0 : currentList.manual_channels.length > 0;
+  setText("head-eyebrow", subscriptions ? "SUBSCRIPTIONS" : "MANUAL CHANNELS");
+  setText("head-title", subscriptions ? "我的订阅" : "手动频道");
+  setText("head-copy", subscriptions
+    ? "订阅随源刷新，只更新流地址，原虚拟路径仍可播放。"
+    : "手动频道固定放在「手动频道」目录下，不依赖订阅刷新。");
+  setText("head-status-text", subscriptions
+    ? `${currentList.subscriptions.length} 个订阅 · ${subscriptionChannels()} 个频道`
+    : `${currentList.manual_channels.length} 个频道`);
+  const statusEl = document.getElementById("head-status")!;
+  statusEl.classList.toggle("is-ok", present);
+  statusEl.classList.toggle("is-idle", !present);
+}
+function switchTab(tab: Tab) {
+  currentTab = tab;
   document.getElementById("panel-subscriptions")!.hidden = tab !== "subscriptions";
   document.getElementById("panel-manual")!.hidden = tab !== "manual";
   const subscriptions = document.getElementById("tab-subscriptions")!;
   const manual = document.getElementById("tab-manual")!;
   subscriptions.classList.toggle("is-on", tab === "subscriptions");
   manual.classList.toggle("is-on", tab === "manual");
-  subscriptions.setAttribute("aria-pressed", String(tab === "subscriptions"));
-  manual.setAttribute("aria-pressed", String(tab === "manual"));
+  if (tab === "subscriptions") {
+    subscriptions.setAttribute("aria-current", "page");
+    manual.removeAttribute("aria-current");
+  } else {
+    manual.setAttribute("aria-current", "page");
+    subscriptions.removeAttribute("aria-current");
+  }
+  updateHead();
+}
+function setPreviewVisible(visible: boolean) {
+  previewBox.hidden = !visible;
+  saveButton.hidden = !visible;
+  saveButton.classList.toggle("primary", visible);
+  saveButton.classList.toggle("secondary", !visible);
+  previewButton.classList.toggle("primary", !visible);
+  previewButton.classList.toggle("secondary", visible);
 }
 function render(data: ListData) {
+  currentList = data;
   const list = data.subscriptions;
   const el = field("sources");
   el.replaceChildren();
   if (!list.length) el.append(emptyState("暂无订阅。添加后，可在「虚拟媒体源 → 电视直播」中查看。"));
   for (const s of list) {
-    const row = document.createElement("div"); row.className = "source-row";
-    const badge = document.createElement("span"); badge.className = "source-badge"; badge.textContent = "订阅";
-    const text = document.createElement("div"); text.className = "source-main";
-    const title = document.createElement("div"); title.className = "source-title"; title.textContent = s.name;
+    const row = document.createElement("div"); row.className = "entry-row";
+    const badge = document.createElement("span"); badge.className = "entry-glyph"; badge.setAttribute("aria-hidden", "true"); badge.innerHTML = SUBSCRIPTION_GLYPH;
+    const text = document.createElement("div"); text.className = "entry-main";
+    const title = document.createElement("div"); title.className = "entry-title"; title.textContent = s.name;
     text.append(title);
-    const meta = document.createElement("div"); meta.className = "source-sub";
-    meta.textContent = `${s.groups} 个分组 · ${s.count} 个频道` + (s.skipped ? ` · 跳过 ${s.skipped} 条` : "") + (s.updated ? ` · ${formatUpdated(s.updated)}` : "");
+    const meta = document.createElement("div"); meta.className = "entry-meta";
+    meta.textContent = `${s.groups} 个分组 · ${s.count} 个频道` + (s.skipped ? ` · 跳过 ${s.skipped} 条` : "");
     text.append(meta);
     if (s.sample.length) {
-      const sample = document.createElement("div"); sample.className = "source-sub";
+      const sample = document.createElement("div"); sample.className = "entry-sample";
       sample.textContent = `例如：${s.sample.join("、")}`;
       text.append(sample);
     }
     row.append(badge, text);
-    const actions = document.createElement("div"); actions.className = "source-actions";
+    const side = document.createElement("div"); side.className = "entry-side";
+    const updated = formatUpdated(s.updated);
+    if (updated) {
+      const time = document.createElement("span"); time.className = "entry-time"; time.textContent = updated;
+      side.append(time);
+    }
+    const actions = document.createElement("div"); actions.className = "entry-actions";
     for (const [action,label] of [["refresh","刷新"],["remove","移除"]]) {
-      const button = document.createElement("button"); button.type = "button"; button.className = action === "remove" ? "link danger" : "link"; button.textContent = label;
+      const button = document.createElement("button"); button.type = "button"; button.className = action === "remove" ? "text-btn danger" : "text-btn"; button.textContent = label;
       button.onclick = () => void run(async () => {
         if (action === "remove" && !await hostConfirm({title:"移除直播订阅",message:`移除「${s.name}」及它的频道目录？`,danger:true,confirmText:"移除"})) return;
         status(`${label}中…`);
@@ -153,32 +217,40 @@ function render(data: ListData) {
       });
       actions.append(button);
     }
-    row.append(actions);
+    side.append(actions);
+    row.append(side);
     el.append(row);
   }
   const manualEl = document.getElementById("manual")!;
   manualEl.replaceChildren();
   if (!data.manual_channels.length) manualEl.append(emptyState("暂无手动频道。"));
   for (const channel of data.manual_channels) {
-    const row = document.createElement("div"); row.className = "manual-row";
-    const badge = document.createElement("span"); badge.className = "source-badge"; badge.textContent = "频道";
-    const text = document.createElement("div"); text.className = "source-main";
-    const title = document.createElement("div"); title.className = "source-title"; title.textContent = channel.name;
-    const meta = document.createElement("div"); meta.className = "source-sub"; meta.textContent = channel.group;
+    const row = document.createElement("div"); row.className = "entry-row";
+    const badge = document.createElement("span"); badge.className = "entry-glyph entry-glyph--channel"; badge.setAttribute("aria-hidden", "true"); badge.textContent = "CH";
+    const text = document.createElement("div"); text.className = "entry-main";
+    const title = document.createElement("div"); title.className = "entry-title"; title.textContent = channel.name;
+    const meta = document.createElement("div"); meta.className = "entry-meta"; meta.textContent = channel.group || "未分组";
     text.append(title, meta);
-    const button = document.createElement("button"); button.type = "button"; button.className = "link danger"; button.textContent = "移除";
+    const side = document.createElement("div"); side.className = "entry-side";
+    const actions = document.createElement("div"); actions.className = "entry-actions";
+    const button = document.createElement("button"); button.type = "button"; button.className = "text-btn danger"; button.textContent = "移除";
     button.onclick = () => void run(async () => {
       if (!await hostConfirm({title:"移除手动频道",message:`移除「${channel.group} / ${channel.name}」？`,danger:true,confirmText:"移除"})) return;
       render(await manage<ListData>("remove-channel", {group: channel.group, name: channel.name}));
       status("手动频道已移除", false, "channel-status");
     }, "channel-status");
-    row.append(badge, text, button);
+    actions.append(button);
+    side.append(actions);
+    row.append(badge, text, side);
     manualEl.append(row);
   }
-  setText("subscription-count", String(list.length));
-  setText("manual-count", String(data.manual_channels.length));
-  setText("subscription-summary", `${list.length} 个订阅 · ${list.reduce((total, s) => total + s.count, 0)} 个频道`);
+  setText("subscription-count", `${list.length} 个`);
+  setText("manual-count", `${data.manual_channels.length} 个`);
+  setText("subscription-summary", `${list.length} 个订阅 · ${subscriptionChannels()} 个频道`);
   setText("manual-summary", `${data.manual_channels.length} 个频道`);
+  setText("rail-channels", String(subscriptionChannels() + data.manual_channels.length));
+  setText("rail-subscriptions", `${list.length} 个`);
+  updateHead();
 }
 function inputs() {
   const name = field("name").value.trim(), url = field("url").value.trim();
@@ -191,7 +263,13 @@ document.getElementById("focus-subscription")!.addEventListener("click", () => {
   switchTab("subscriptions");
   field("name").focus();
 });
-main.addEventListener("input", () => { saveButton.hidden = true; status(""); status("", false, "channel-status"); });
+for (const id of ["name", "url"]) field(id).addEventListener("input", () => {
+  setPreviewVisible(false);
+  status("");
+});
+for (const id of ["channel-name", "channel-group", "channel-url"]) field(id).addEventListener("input", () => {
+  status("", false, "channel-status");
+});
 settingsMenuToggle.addEventListener("click", () => setProxyMenu(settingsMenuPanel.hidden !== false));
 globalProxySwitch.addEventListener("click", () => void toggleGlobalProxy());
 document.addEventListener("pointerdown", (event) => {
@@ -204,17 +282,20 @@ document.addEventListener("keydown", (event) => {
   setProxyMenu(false);
   settingsMenuToggle.focus();
 });
-field("preview").onclick = () => void run(async () => {
-  saveButton.hidden = true;
+previewButton.onclick = () => void run(async () => {
+  setPreviewVisible(false);
   const data = inputs();
   status("正在读取频道表…");
   const preview = await manage<Summary>("preview",data);
-  status(`${preview.groups} 个分组 · ${preview.count} 个频道${preview.skipped ? ` · 跳过 ${preview.skipped} 条` : ""}。例如：${preview.sample.join("、")}`);
-  saveButton.hidden = false;
+  const sample = preview.sample || [];
+  previewMeta.textContent = `${preview.groups} 个分组 · ${preview.count} 个频道${preview.skipped ? ` · 跳过 ${preview.skipped} 条` : ""}`;
+  previewText.textContent = sample.length ? `例如：${sample.join("、")}。保存后可前往虚拟媒体源播放。` : "保存后可前往虚拟媒体源播放。";
+  setPreviewVisible(true);
+  status("预览已生成，核对后保存。");
 });
 saveButton.onclick = () => void run(async () => {
   const data = await manage<ListData>("add",inputs());
-  render(data); field("name").value = ""; field("url").value = ""; saveButton.hidden = true;
+  render(data); field("name").value = ""; field("url").value = ""; setPreviewVisible(false);
   status("已保存，可前往虚拟媒体源播放。");
 });
 document.getElementById("add-channel")!.onclick = () => void run(async () => {
