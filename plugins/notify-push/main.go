@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 type toolResult struct {
 	OK      bool           `json:"ok"`
 	Summary string         `json:"summary,omitempty"`
+	Notes   []string       `json:"notes,omitempty"`
 	Data    map[string]any `json:"data,omitempty"`
 }
 
@@ -60,11 +62,10 @@ func stateResponse(st PluginState) map[string]any {
 			Enabled: ch.Enabled,
 			Summary: maskTarget(ch),
 			Config:  ch.Config,
-			Scopes:  ch.EffectiveScopes(st.Scopes),
+			Scopes:  ch.Scopes,
 		})
 	}
 	return map[string]any{
-		"scopes":   st.Scopes,
 		"channels": channels,
 		"logs":     st.Logs,
 	}
@@ -84,7 +85,8 @@ func handleManage(input map[string]any) (*toolResult, error) {
 		return &toolResult{OK: true, Data: stateResponse(st)}, nil
 
 	case "save_channel":
-		ch, hasEnabled, err := decodeChannel(input["channel"])
+		fields, _ := input["channel"].(map[string]any)
+		ch, err := decodeChannel(fields)
 		if err != nil {
 			return nil, err
 		}
@@ -100,32 +102,21 @@ func handleManage(input map[string]any) (*toolResult, error) {
 			if err != nil {
 				return err
 			}
-			replaced := false
-			for i := range st.Channels {
-				if st.Channels[i].Type != ch.Type {
-					continue
-				}
-				if !hasEnabled {
-					ch.Enabled = st.Channels[i].Enabled
-				}
-				if ch.Scopes == nil {
-					sc := st.Channels[i].EffectiveScopes(st.Scopes)
-					ch.Scopes = &sc
-				}
-				st.Channels[i] = ch
-				replaced = true
-				break
+			i := slices.IndexFunc(st.Channels, func(c Channel) bool { return c.Type == ch.Type })
+			if i < 0 {
+				st.Channels = slices.Insert(st.Channels, 0, Channel{
+					Enabled: true,
+					Scopes:  ScopeConfig{Alerts: true, Automation: true},
+				})
+				i = 0
 			}
-			if !replaced {
-				if !hasEnabled {
-					ch.Enabled = true
-				}
-				if ch.Scopes == nil {
-					sc := defaultScopes()
-					ch.Scopes = &sc
-				}
-				st.Channels = append([]Channel{ch}, st.Channels...)
+			if _, ok := fields["enabled"]; !ok {
+				ch.Enabled = st.Channels[i].Enabled
 			}
+			if _, ok := fields["scopes"]; !ok {
+				ch.Scopes = st.Channels[i].Scopes
+			}
+			st.Channels[i] = ch
 			if err := saveState(st); err != nil {
 				return err
 			}
@@ -195,7 +186,7 @@ func handleManage(input map[string]any) (*toolResult, error) {
 }
 
 func handleTestChannel(input map[string]any, client *http.Client) (*toolResult, error) {
-	ch, _, err := decodeChannel(input["channel"])
+	ch, err := decodeChannel(input["channel"])
 	if err != nil {
 		return nil, err
 	}
@@ -230,13 +221,14 @@ func handleTestChannel(input map[string]any, client *http.Client) (*toolResult, 
 		OK:      sendErr == nil,
 		MS:      elapsed,
 	}
+	res := &toolResult{OK: entry.OK, Summary: fmt.Sprintf("测试消息已发送到「%s」（%dms）", ch.Name, elapsed)}
 	if sendErr != nil {
 		entry.Error = sendErr.Error()
-		entry.Detail = sendErr.Error()
+		entry.Detail = entry.Error
+		res.Summary = entry.Error
 	}
 
-	var out PluginState
-	_ = withStateLock(func() error {
+	err = withStateLock(func() error {
 		st, err := loadState()
 		if err != nil {
 			return err
@@ -245,17 +237,13 @@ func handleTestChannel(input map[string]any, client *http.Client) (*toolResult, 
 		if err := saveState(st); err != nil {
 			return err
 		}
-		out = st
+		res.Data = stateResponse(st)
 		return nil
 	})
-	if sendErr != nil {
-		return &toolResult{OK: false, Summary: sendErr.Error(), Data: stateResponse(out)}, nil
+	if err != nil {
+		res.Notes = []string{"发送记录保存失败"}
 	}
-	return &toolResult{
-		OK:      true,
-		Summary: fmt.Sprintf("测试消息已发送到「%s」（%dms）", ch.Name, elapsed),
-		Data:    stateResponse(out),
-	}, nil
+	return res, nil
 }
 
 func shouldDeliver(scopes ScopeConfig, msg NotifyMessage) bool {
@@ -293,35 +281,22 @@ func handleDeliver(input map[string]any, client *http.Client) (*toolResult, erro
 		return &toolResult{OK: true, Summary: "空消息已跳过"}, nil
 	}
 
-	key := dedupKey(msg)
-	var targets []Channel
-	var skipped string
-	err = withStateLock(func() error {
-		st, err := loadState()
-		if err != nil {
-			return err
-		}
-		for _, ch := range st.Channels {
-			if ch.Enabled && shouldDeliver(ch.EffectiveScopes(st.Scopes), msg) {
-				targets = append(targets, ch)
-			}
-		}
-		if len(targets) == 0 {
-			skipped = "无匹配推送渠道"
-			return nil
-		}
-		now := time.Now().Unix()
-		if last, ok := st.Dedup[key]; ok && now-last < dedupWindowSecs {
-			skipped = "同内容防刷屏已跳过"
-			return nil
-		}
-		return nil
-	})
+	st, err := loadState()
 	if err != nil {
 		return nil, err
 	}
-	if skipped != "" {
-		return &toolResult{OK: true, Summary: skipped}, nil
+	var targets []Channel
+	for _, ch := range st.Channels {
+		if ch.Enabled && shouldDeliver(ch.Scopes, msg) {
+			targets = append(targets, ch)
+		}
+	}
+	if len(targets) == 0 {
+		return &toolResult{OK: true, Summary: "无匹配推送渠道"}, nil
+	}
+	key := dedupKey(msg)
+	if last, ok := st.Dedup[key]; ok && time.Now().Unix()-last < dedupWindowSecs {
+		return &toolResult{OK: true, Summary: "同内容防刷屏已跳过"}, nil
 	}
 
 	logs := make([]DeliveryLog, len(targets))
@@ -360,7 +335,7 @@ func handleDeliver(input map[string]any, client *http.Client) (*toolResult, erro
 			okCount++
 		}
 	}
-	_ = withStateLock(func() error {
+	err = withStateLock(func() error {
 		st, err := loadState()
 		if err != nil {
 			return err
@@ -371,31 +346,31 @@ func handleDeliver(input map[string]any, client *http.Client) (*toolResult, erro
 		st.Logs = append(logs, st.Logs...)
 		return saveState(st)
 	})
-	return &toolResult{
+	res := &toolResult{
 		OK:      okCount > 0,
 		Summary: fmt.Sprintf("已投递 %d/%d 个渠道", okCount, len(targets)),
-	}, nil
+	}
+	if err != nil {
+		res.Notes = []string{"发送记录保存失败"}
+	}
+	return res, nil
 }
 
-func decodeChannel(raw any) (Channel, bool, error) {
+func decodeChannel(raw any) (Channel, error) {
 	b, err := json.Marshal(raw)
 	if err != nil {
-		return Channel{}, false, errors.New("渠道参数不合法")
+		return Channel{}, errors.New("渠道参数不合法")
 	}
-	var rawMap map[string]any
-	_ = json.Unmarshal(b, &rawMap)
-	_, hasEnabled := rawMap["enabled"]
-
 	var ch Channel
 	if err := json.Unmarshal(b, &ch); err != nil {
-		return Channel{}, false, errors.New("渠道参数不合法")
+		return Channel{}, errors.New("渠道参数不合法")
 	}
 	ch.Type = strings.ToLower(strings.TrimSpace(ch.Type))
 	ch.Name = strings.TrimSpace(ch.Name)
 	if ch.Config == nil {
 		ch.Config = map[string]string{}
 	}
-	return ch, hasEnabled, nil
+	return ch, nil
 }
 
 func strField(m map[string]any, key string) string {

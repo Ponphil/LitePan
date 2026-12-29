@@ -166,8 +166,6 @@ func (s *Service) executeAction(ctx context.Context, action RuleAction, followin
 		return s.runFnosLibraryAction(ctx, parseFnosLibraryActionParams(action.Params), true)
 	case domain.AutomationActionFnosCompleteMediaInfo:
 		return s.runFnosCompleteMediaInfo(ctx, parseFnosLibraryActionParams(action.Params))
-	case domain.AutomationActionNotify:
-		return s.runNotify(ctx, nil, parseNotifyActionParams(action.Params), nil)
 	default:
 		return actionFailure("动作类型不支持")
 	}
@@ -191,17 +189,9 @@ func (s *Service) runNotify(ctx context.Context, rule *domain.AutomationRule, pa
 			}
 		}
 	}
-	ruleName := "自动联动"
-	var ruleID int64
-	if rule != nil {
-		if strings.TrimSpace(rule.Name) != "" {
-			ruleName = rule.Name
-		}
-		ruleID = rule.ID
-	}
 	title := params.title
 	if title == "" {
-		title = fmt.Sprintf("自动联动「%s」%s", ruleName, statusLabel)
+		title = fmt.Sprintf("自动联动「%s」%s", rule.Name, statusLabel)
 	}
 	var lines []string
 	if params.message != "" {
@@ -225,9 +215,9 @@ func (s *Service) runNotify(ctx context.Context, rule *domain.AutomationRule, pa
 	}
 	body := strings.Join(lines, "\n")
 	if body == "" {
-		body = fmt.Sprintf("规则「%s」已触发通知", ruleName)
+		body = fmt.Sprintf("规则「%s」已触发通知", rule.Name)
 	}
-	s.notifier.Notify(ctx, level, domain.NotificationCategoryAutomation, title, body, 0, ruleID)
+	s.notifier.Notify(ctx, level, domain.NotificationCategoryAutomation, title, body, 0, rule.ID)
 	return actionSuccess("已生成通知", map[string]any{"title": title, "level": level})
 }
 

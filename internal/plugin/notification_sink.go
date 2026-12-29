@@ -70,8 +70,8 @@ func (s *Service) DeliverNotification(ctx context.Context, event domain.Notifica
 			}
 			continue
 		}
-		if !res.OK && s.log != nil {
-			s.log.Warn("通知插件返回失败", "plugin_id", target.pluginID, "title", event.Title, "summary", res.Summary)
+		if s.log != nil && (!res.OK || len(res.Notes) > 0) {
+			s.log.Warn("通知插件投递异常", "plugin_id", target.pluginID, "title", event.Title, "summary", res.Summary, "notes", res.Notes)
 		}
 	}
 }

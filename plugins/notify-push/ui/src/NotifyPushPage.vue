@@ -108,7 +108,7 @@ const SCOPE_ITEMS: Array<{ key: keyof ScopeConfig; title: string; desc: string }
   {
     key: "completed",
     title: "媒体整理与离线下载完成",
-    desc: "默认关闭；开启后，整理入库或离线下载完成时也会直接推送一条简报。",
+    desc: "手动整理成功且有变更、离线下载完成时推送。自动联动请添加「发送通知」动作。",
   },
 ];
 
@@ -181,6 +181,7 @@ function applyState(data?: NotifyState) {
 async function callManage(input: Record<string, unknown>) {
   const res = await requestHostTool<NotifyState>("manage", input);
   if (res.data) applyState(res.data);
+  if (res.notes?.length) res.summary = [res.summary, ...res.notes].join("，");
   if (!res.ok) throw new Error(res.summary || "操作失败");
   return res;
 }
@@ -211,11 +212,7 @@ function loadDraftFromChannel(channel: ChannelItem) {
   formName.value = channel.name;
   formEnabled.value = channel.enabled;
   formConfig.value = { ...(channel.config || {}) };
-  formScopes.value = {
-    alerts: Boolean(channel.scopes?.alerts),
-    automation: Boolean(channel.scopes?.automation),
-    completed: Boolean(channel.scopes?.completed),
-  };
+  formScopes.value = { ...channel.scopes };
 }
 
 function resetDraft(type: ProviderType) {
@@ -313,7 +310,7 @@ async function testCurrentDraft() {
         action: "test_channel",
         channel: buildPayloadChannel(),
       });
-      hostToast("success", res.summary || "测试消息已发送");
+      hostToast(res.notes?.length ? "warning" : "success", res.summary || "测试消息已发送");
     } finally {
       testing.value = false;
     }

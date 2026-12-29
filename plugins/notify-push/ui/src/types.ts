@@ -28,7 +28,6 @@ export interface DeliveryLogItem {
 }
 
 export interface NotifyState {
-  scopes: ScopeConfig;
   channels: ChannelItem[];
   logs: DeliveryLogItem[];
 }

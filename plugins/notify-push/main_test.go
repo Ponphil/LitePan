@@ -271,6 +271,83 @@ func TestSaveReplacesSamePlatformAndDoesNotDelete(t *testing.T) {
 	}
 }
 
+func TestChannelScopesKeepExplicitOptOut(t *testing.T) {
+	setupPluginDataDir(t)
+	ch := map[string]any{"type": "webhook", "config": map[string]string{"url": "https://example.com/hook"}}
+	save := func(want ScopeConfig) {
+		t.Helper()
+		res, err := handleManage(map[string]any{"action": "save_channel", "channel": ch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := res.Data["scopes"]; ok {
+			t.Fatal("不应再返回全局推送范围")
+		}
+		st, err := loadState()
+		if err != nil || len(st.Channels) != 1 || st.Channels[0].Scopes != want {
+			t.Fatalf("渠道推送范围应为 %+v，实际 %+v，错误 %v", want, st.Channels, err)
+		}
+	}
+	save(ScopeConfig{Alerts: true, Automation: true})
+	ch["scopes"] = ScopeConfig{}
+	save(ScopeConfig{})
+	delete(ch, "scopes")
+	ch["name"] = "只改名称"
+	save(ScopeConfig{})
+}
+
+func TestLogWriteFailureKeepsDeliveryResult(t *testing.T) {
+	setupPluginDataDir(t)
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.URL.Path == "/fail" {
+			w.WriteHeader(http.StatusBadGateway)
+		}
+	}))
+	defer srv.Close()
+	ch := Channel{Type: "webhook", Enabled: true, Scopes: ScopeConfig{Alerts: true}, Config: map[string]string{"url": srv.URL}}
+	if err := saveState(PluginState{Channels: []Channel{ch}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(statePath()+".lock", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"", "/fail"} {
+		ch.Config["url"] = srv.URL + path
+		res, err := handleTestChannel(map[string]any{"channel": ch}, srv.Client())
+		if err != nil || res.OK != (path == "") || res.Data != nil || len(res.Notes) == 0 {
+			t.Fatalf("测试发送结果或写入提示错误: %+v, err=%v", res, err)
+		}
+	}
+	res, err := handleDeliver(map[string]any{"level": "error", "title": "告警"}, srv.Client())
+	if err != nil || !res.OK || len(res.Notes) == 0 || hits != 3 {
+		t.Fatalf("记录不可写时仍应正常发送且不重试: %+v, err=%v, hits=%d", res, err, hits)
+	}
+}
+
+func TestDeliverPreservesChannelChangesDuringSend(t *testing.T) {
+	setupPluginDataDir(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := handleManage(map[string]any{"action": "toggle_channel", "type": "webhook"}); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	ch := map[string]any{"type": "webhook", "config": map[string]string{"url": srv.URL}}
+	if _, err := handleManage(map[string]any{"action": "save_channel", "channel": ch}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := handleDeliver(map[string]any{"level": "warning", "title": "告警"}, srv.Client())
+	if err != nil || !res.OK || len(res.Notes) != 0 {
+		t.Fatalf("投递失败: %+v, err=%v", res, err)
+	}
+	st, err := loadState()
+	if err != nil || len(st.Channels) != 1 || st.Channels[0].Enabled || len(st.Logs) != 1 {
+		t.Fatalf("写入记录时应保留发送期间的停用操作: %+v, err=%v", st, err)
+	}
+}
+
 func TestTestChannelUsesDraftWithoutCreatingInstance(t *testing.T) {
 	setupPluginDataDir(t)
 	hits := 0

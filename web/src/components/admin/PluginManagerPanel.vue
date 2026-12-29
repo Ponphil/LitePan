@@ -169,6 +169,7 @@ async function uninstallPlugin(plugin: InstalledPlugin) {
     await loadPlugins();
   } catch (e) {
     toast.error(getApiErrorMessage(e, "卸载插件失败"));
+    await loadPlugins(false);
   } finally {
     uninstallingID.value = "";
   }

@@ -28,22 +28,7 @@ type Channel struct {
 	Name    string            `json:"name"`
 	Enabled bool              `json:"enabled"`
 	Config  map[string]string `json:"config"`
-	Scopes  *ScopeConfig      `json:"scopes,omitempty"`
-}
-
-func defaultScopes() ScopeConfig {
-	return ScopeConfig{
-		Alerts:     true,
-		Automation: true,
-		Completed:  false,
-	}
-}
-
-func (c Channel) EffectiveScopes(fallback ScopeConfig) ScopeConfig {
-	if c.Scopes != nil {
-		return *c.Scopes
-	}
-	return fallback
+	Scopes  ScopeConfig       `json:"scopes"`
 }
 
 type DeliveryLog struct {
@@ -59,7 +44,6 @@ type DeliveryLog struct {
 }
 
 type PluginState struct {
-	Scopes   ScopeConfig      `json:"scopes"`
 	Channels []Channel        `json:"channels"`
 	Logs     []DeliveryLog    `json:"logs"`
 	Dedup    map[string]int64 `json:"dedup,omitempty"`
@@ -67,11 +51,6 @@ type PluginState struct {
 
 func defaultState() PluginState {
 	return PluginState{
-		Scopes: ScopeConfig{
-			Alerts:     true,
-			Automation: true,
-			Completed:  false,
-		},
 		Channels: []Channel{},
 		Logs:     []DeliveryLog{},
 		Dedup:    map[string]int64{},

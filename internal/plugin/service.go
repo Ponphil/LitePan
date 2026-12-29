@@ -472,7 +472,9 @@ func (s *Service) InstallStaged(uploadID string) (View, error) {
 		return View{}, domain.Wrap(domain.CodeInternal, err)
 	}
 	if old != nil {
-		_ = os.RemoveAll(filepath.Join(s.root, manifest.ID, old.Manifest.Version))
+		if err := os.RemoveAll(filepath.Join(s.root, manifest.ID, old.Manifest.Version)); err != nil && s.log != nil {
+			s.log.Warn("升级后清理旧版插件失败", "plugin_id", manifest.ID, "version", old.Manifest.Version, "err", err)
+		}
 	}
 	return viewOf(record), nil
 }
