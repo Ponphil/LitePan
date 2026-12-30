@@ -15,6 +15,8 @@ const maximumRangeConcurrency = 8
 // 否则会拖垮整个拉流（如 FFmpeg 等 30 秒才超时）。超时快速失败让调用方可感知并恢复。
 const acquireTimeout = 10 * time.Second
 
+var errRangeLimitTimeout = domain.Errorf(domain.CodeDriverError, "同账号并发拉流名额占满，等待超时")
+
 // accountRangeLimiter 让同一账号的本地代理与 FUSE Range 请求共享驱动声明的并发上限。
 type accountRangeLimiter struct {
 	mu        sync.Mutex
@@ -89,7 +91,7 @@ func (l *accountRangeLimiter) acquireWithTimeout(ctx context.Context, accountID 
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-timeoutCh:
-		return nil, domain.Errorf(domain.CodeDriverError, "同账号并发拉流名额占满，等待超时")
+		return nil, errRangeLimitTimeout
 	}
 }
 

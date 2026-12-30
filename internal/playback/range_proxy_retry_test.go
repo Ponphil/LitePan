@@ -3,15 +3,42 @@ package playback
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"litepan/internal/core/driverexec"
 	"litepan/internal/domain"
 )
+
+func TestPipeUpstreamRangeDoesNotRefreshOnLocalTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		drv := &transferRefreshDriver{}
+		svc := NewService(driverexec.New(transferProvider{drv}, nil), nil)
+		release, err := svc.rangeLimits.acquire(t.Context(), 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+
+		lh := newLinkHolder(svc, domain.DownloadInfo{Concurrency: 1}, 1, "file", "test")
+		before := lh.refreshLeft
+		start := time.Now()
+		err = svc.pipeUpstreamRange(t.Context(), io.Discard, lh, 0, 5)
+		if drv.calls.Load() != 0 || lh.refreshLeft != before {
+			t.Fatalf("本机等待超时不应换链，刷新次数 = %d，剩余额度 = %d", drv.calls.Load(), lh.refreshLeft)
+		}
+		if !errors.Is(err, errRangeLimitTimeout) || time.Since(start) != acquireTimeout {
+			t.Fatalf("应只等待一次并返回原超时错误，耗时 = %v，错误 = %v", time.Since(start), err)
+		}
+	})
+}
 
 func TestPipeUpstreamRangeDoesNotRefreshAfterFinalStatusFailure(t *testing.T) {
 	var requests atomic.Int32

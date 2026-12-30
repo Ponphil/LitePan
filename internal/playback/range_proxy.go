@@ -236,7 +236,7 @@ func (s *Service) pipeUpstreamRange(ctx context.Context, w io.Writer, lh *linkHo
 	for try := 0; try < 2; try++ {
 		resp, err := s.doRangeRequest(ctx, lh.accountID, link, start, end, lh.skipRangeLimit)
 		if err != nil {
-			if try == 0 && ctx.Err() == nil {
+			if try == 0 && ctx.Err() == nil && !errors.Is(err, errRangeLimitTimeout) {
 				newLink, refreshed, rerr := lh.refreshAfterFailure(ctx, link, 0)
 				if rerr != nil {
 					return rerr
