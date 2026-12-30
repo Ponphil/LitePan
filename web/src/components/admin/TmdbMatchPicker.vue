@@ -26,6 +26,7 @@ const searching = ref(false);
 const candidates = ref<MediaOrganizeTmdbSearchHit[]>([]);
 
 async function search() {
+  if (searching.value) return;
   const q = query.value.trim();
   if (!q) {
     toast.error("请输入片名或 TMDB ID");

@@ -30,7 +30,7 @@ let working = false;
 let proxyState: HostPluginProxy | null = null;
 let proxyUpdating = false;
 let currentTab: Tab = "subscriptions";
-let currentList: ListData = { subscriptions: [], manual_channels: [] };
+let currentList: ListData | null = null;
 
 const SUBSCRIPTION_GLYPH = `<svg viewBox="0 0 16 16" fill="none"><rect x="2.3" y="3.4" width="11.4" height="8.4" rx="1.3" stroke="currentColor" stroke-width="1.35"/><path d="m6.7 5.9 2.9 1.9-2.9 1.9z" fill="currentColor"/><path d="M5.8 13.3h4.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>`;
 
@@ -136,19 +136,20 @@ function emptyState(text: string) {
   p.textContent = text;
   return p;
 }
-function subscriptionChannels() {
-  return currentList.subscriptions.reduce((total, item) => total + item.count, 0);
+function subscriptionChannels(list: Summary[]) {
+  return list.reduce((total, item) => total + item.count, 0);
 }
 function updateHead() {
   const subscriptions = currentTab === "subscriptions";
-  const present = subscriptions ? currentList.subscriptions.length > 0 : currentList.manual_channels.length > 0;
   setText("head-eyebrow", subscriptions ? "SUBSCRIPTIONS" : "MANUAL CHANNELS");
   setText("head-title", subscriptions ? "我的订阅" : "手动频道");
   setText("head-copy", subscriptions
     ? "订阅随源刷新，只更新流地址，原虚拟路径仍可播放。"
     : "手动频道固定放在「手动频道」目录下，不依赖订阅刷新。");
+  if (!currentList) return;
+  const present = subscriptions ? currentList.subscriptions.length > 0 : currentList.manual_channels.length > 0;
   setText("head-status-text", subscriptions
-    ? `${currentList.subscriptions.length} 个订阅 · ${subscriptionChannels()} 个频道`
+    ? `${currentList.subscriptions.length} 个订阅 · ${subscriptionChannels(currentList.subscriptions)} 个频道`
     : `${currentList.manual_channels.length} 个频道`);
   const statusEl = document.getElementById("head-status")!;
   statusEl.classList.toggle("is-ok", present);
@@ -246,9 +247,9 @@ function render(data: ListData) {
   }
   setText("subscription-count", `${list.length} 个`);
   setText("manual-count", `${data.manual_channels.length} 个`);
-  setText("subscription-summary", `${list.length} 个订阅 · ${subscriptionChannels()} 个频道`);
+  setText("subscription-summary", `${list.length} 个订阅 · ${subscriptionChannels(list)} 个频道`);
   setText("manual-summary", `${data.manual_channels.length} 个频道`);
-  setText("rail-channels", String(subscriptionChannels() + data.manual_channels.length));
+  setText("rail-channels", String(subscriptionChannels(list) + data.manual_channels.length));
   setText("rail-subscriptions", `${list.length} 个`);
   updateHead();
 }
@@ -326,6 +327,10 @@ void (async () => {
       }
     }).catch(() => {}),
   ]);
+  if (!currentList) {
+    for (const id of ["head-status-text", "subscription-summary", "manual-summary"]) setText(id, "读取失败");
+    for (const id of ["sources", "manual"]) field(id).replaceChildren(emptyState("读取失败，请重新打开插件。"));
+  }
   requestAnimationFrame(() => {
     readySent = true;
     const h = height();

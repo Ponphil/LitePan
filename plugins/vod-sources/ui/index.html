@@ -8,8 +8,8 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="console" id="console" data-watermark="VOD">
-    <aside class="rail" aria-label="点播源概况">
+  <div class="console" id="console">
+    <aside class="rail" aria-label="点播源概况" data-watermark="VOD">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 16 16" fill="none">
@@ -138,7 +138,6 @@
       let virtualAccountState = 'unknown';
       let proxyState = null;
       let proxyUpdating = false;
-      let contextLoadSeq = 0;
       let busyDepth = 0;
       let search = { keyword: '', results: [], groups: [], failures: [], searched: 0, truncated: false, done: false, loading: false };
       let checks = {};
@@ -321,21 +320,26 @@
           detail: (result.data && result.data.detail) || current.detail || null,
           latency_ms: checkData && typeof checkData.latency_ms === 'number' ? checkData.latency_ms : null,
         };
-        render();
+        paintCheck(job.key);
       }
 
       function paintCheck(key) {
-        for (const node of viewEl.querySelectorAll('[data-check]')) {
-          if (node.dataset.check === key) node.innerHTML = checkStatusHTML(key, node.dataset.allowRetry === '1');
-        }
-      }
-
-      function refreshGroupProgress() {
-        for (const group of search.groups) {
-          for (const node of viewEl.querySelectorAll('[data-group-probe]')) {
-            if (node.dataset.groupProbe === group.id) node.textContent = groupProgressText(group);
+        if (settingsOpen || moveItemId) return;
+        if (tab === 'search') {
+          // 只重排受影响的合集，保留搜索框与其他表单的输入。
+          for (const group of search.groups) {
+            if (!group.items.some((hit) => hitCheckKey(hit) === key)) continue;
+            const node = viewEl.querySelector(`[data-result-group="${group.id}"]`);
+            if (node) node.outerHTML = groupHTML(group);
+          }
+        } else {
+          for (const node of viewEl.querySelectorAll('[data-check]')) {
+            if (node.dataset.check !== key) continue;
+            node.hidden = false;
+            node.innerHTML = checkStatusHTML(key, false);
           }
         }
+        scheduleHeight();
       }
 
       function setButtonPending(button, text) {
@@ -360,11 +364,14 @@
           checks[key] = { state: result.ok ? 'ok' : 'bad', text: resultSummary(result, result.ok ? '可访问' : '源不可用') };
         } catch (error) {
           checks[key] = { state: 'bad', text: error.message || '测活失败' };
-        } finally { setBusy(-1); render(); }
+        } finally {
+          setBusy(-1);
+          if (settingsOpen && settingsPanel === 'list') render();
+        }
       }
 
       function checkVodUI(sourceID, vodID) {
-        if (queueCheck(sourceID, vodID)) render();
+        if (queueCheck(sourceID, vodID)) paintCheck(vodCheckKey(sourceID, vodID));
       }
 
       function groupSearchResults(results) {
@@ -433,7 +440,7 @@
           : `<button type="button" class="btn secondary small" data-action="add-vod" data-source="${esc(hit.source_id)}" data-vod="${esc(hit.vod_id)}" data-title="${esc(hit.title)}" data-year="${esc(hit.year)}" data-type="${esc(hit.type_name)}">加入片库</button>`;
         return `<div class="result-source">
           <div class="result-source-main"><span class="result-source-name">${esc(hit.source_name || '未知源')}</span>${sub}</div>
-          <div class="result-source-check" data-check="${esc(key)}" data-allow-retry="1">${checkStatusHTML(key, true)}</div>
+          <div class="result-source-check">${checkStatusHTML(key, true)}</div>
           <div class="source-action">${action}</div>
         </div>`;
       }
@@ -449,14 +456,14 @@
         const invalidRows = bad.map((hit) => sourceRowHTML(hit, group)).join('');
         const invalidToggle = bad.length ? `<button type="button" class="invalid-toggle" data-action="toggle-invalid" data-group="${group.id}" aria-expanded="${reveal}">${reveal ? '收起无效源' : '更多无效源'}<span>${bad.length}</span><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : '';
         // 展开时，无效源集中排在所有正常来源之后；不回到它们原来的位置。
-        return `<section class="result-group${open ? ' is-open' : ''}">
+        return `<section class="result-group${open ? ' is-open' : ''}" data-result-group="${group.id}">
           <button type="button" class="group-head" data-action="toggle-group" data-group="${group.id}" aria-expanded="${open}">
             ${posterHTML(group)}
             <span class="group-copy">
               <span class="group-title-row"><span class="group-title">${esc(group.name)}</span>${group.year ? `<span class="group-year">${esc(group.year)}</span>` : ''}</span>
               <span class="group-meta">${esc(meta)}</span>
             </span>
-            <span class="group-probe" data-group-probe="${group.id}">${esc(groupProgressText(group))}</span>
+            <span class="group-probe">${esc(groupProgressText(group))}</span>
             <svg class="group-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
           <div class="group-sources"${open ? '' : ' hidden'}>${rows}${invalidToggle}${reveal ? `<div class="invalid-list">${invalidRows}</div>` : ''}</div>
@@ -477,18 +484,14 @@
       }
 
       async function loadHostContext() {
-        const mine = ++contextLoadSeq;
         try {
-          const context = await Promise.race([
-            requestHostContext(),
-            new Promise((resolve) => setTimeout(() => resolve(null), 700)),
-          ]);
-          if (mine !== contextLoadSeq || !context) return;
+          const context = await requestHostContext();
           const info = context.virtual_media || {};
           const active = Number(info.active_accounts) || 0;
           const total = Number(info.total_accounts) || 0;
           virtualAccountState = active > 0 ? 'available' : total > 0 ? 'inactive' : 'missing';
           if (context.plugin_proxy && context.plugin_proxy.supported) proxyState = context.plugin_proxy;
+          renderContext();
         } catch (error) { /* 旧宿主没有 context 或独立打开：保持普通提示 */ }
       }
 
@@ -607,7 +610,7 @@
         const ckey = item.kind === 'vod' ? vodCheckKey(item.source_id, item.vod_id) : '';
         const source = item.kind === 'manual' ? '手动 HLS 链接' : (item.source_name || '点播源');
         const numeric = item.kind === 'manual' ? '' : `<button type="button" class="text-btn" data-action="check-vod" data-source="${esc(item.source_id)}" data-vod="${esc(item.vod_id)}">检测</button>`;
-        const status = ckey && checks[ckey] ? `<div class="media-status" data-check="${esc(ckey)}">${checkStatusHTML(ckey, false)}</div>` : '';
+        const status = ckey ? `<div class="media-status" data-check="${esc(ckey)}"${checks[ckey] ? '' : ' hidden'}>${checkStatusHTML(ckey, false)}</div>` : '';
         const cover = esc(Array.from(String(item.folder || '片').trim()).slice(0, 2).join('') || '片');
         return `<article class="media-card">
           <span class="cover" style="--hue:${posterHue(item.folder)}" aria-hidden="true"><span class="cover-text">${cover}</span></span>
@@ -807,18 +810,21 @@
         el.hidden = false;
       }
 
-      function render() {
+      function renderContext() {
         renderChrome();
         renderMenu();
         renderVirtualWarning();
-        const content = settingsOpen ? settingsView() : moveItemId ? moveViewHTML() : (tab === 'library' ? libraryView() : searchView());
-        viewEl.innerHTML = content;
         const foot = document.getElementById('footnote');
         if (foot && host !== window) {
           const missing = virtualAccountState === 'missing' || virtualAccountState === 'inactive';
           foot.hidden = missing;
           foot.textContent = footnoteText();
         }
+      }
+
+      function render() {
+        renderContext();
+        viewEl.innerHTML = settingsOpen ? settingsView() : moveItemId ? moveViewHTML() : (tab === 'library' ? libraryView() : searchView());
         scheduleHeight();
       }
 
@@ -1056,13 +1062,11 @@
           await refreshState();
           tab = 'search';
           settingsOpen = !state.sources.length;
-          // 首帧先确定虚拟账号状态，避免提示条出现前后高度跳变。
-          await loadHostContext();
           render();
+          // 首屏最多等 700ms，晚到的宿主回复仍可更新状态和菜单。
+          await Promise.race([loadHostContext(), new Promise((resolve) => setTimeout(resolve, 700))]);
         } catch (error) {
-          renderChrome();
-          renderMenu();
-          renderVirtualWarning();
+          renderContext();
           viewEl.innerHTML = `<div class="empty-state">${esc(error.message || '加载失败')}</div>`;
         }
         notifyHostReady(docHeight());
