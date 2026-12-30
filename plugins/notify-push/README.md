@@ -15,7 +15,7 @@ LitePan 官方多渠道消息推送插件，通过宿主 `NotificationSink` 扩�
 - **Telegram**：填写 Bot Token 与 Chat ID，可选自定义反代域名
 - **企业微信**：填写群机器人 Webhook URL
 - **飞书**：填写机器人 Webhook URL，可选签名校验 Secret
-- **Webhook**：填写任意 HTTP POST 地址，可选自定义鉴权 Header
+- **Webhook**：填写 HTTP POST 地址，可选自定义鉴权 Header。只跟随协议、主机和端口相同的 307/308 跳转，其他情况请直接填写最终地址。
 
 ## 推送范围
 

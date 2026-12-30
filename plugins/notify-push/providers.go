@@ -335,10 +335,12 @@ func sendWebhook(ctx context.Context, client *http.Client, cfg map[string]string
 		}
 		headers = map[string]string{k: v}
 	}
-	// 只跟随保留 POST 正文的跳转，并沿用 net/http 默认的十次上限。
+	// 自定义鉴权头和通知正文只允许转发到同源地址。
 	hookClient := *client
 	hookClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if req.Method != http.MethodPost || len(via) >= 10 {
+		origin := via[0].URL
+		if req.Method != http.MethodPost || len(via) >= 10 ||
+			req.URL.Scheme != origin.Scheme || !strings.EqualFold(req.URL.Host, origin.Host) {
 			return http.ErrUseLastResponse
 		}
 		return nil
@@ -355,8 +357,8 @@ func sendWebhook(ctx context.Context, client *http.Client, cfg map[string]string
 
 func compactBody(raw []byte) string {
 	text := strings.TrimSpace(string(raw))
-	if len(text) > 120 {
-		return text[:120] + "..."
+	if chars := []rune(text); len(chars) > 120 {
+		return string(chars[:120]) + "..."
 	}
 	return text
 }

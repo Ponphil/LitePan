@@ -411,6 +411,7 @@ onBeforeUnmount(() => {
           class="np-tab"
           :class="{ 'is-active': activeTab === 'platforms' }"
           :aria-selected="activeTab === 'platforms'"
+          :disabled="working"
           @click="switchTab('platforms')"
         >
           推送渠道
@@ -421,6 +422,7 @@ onBeforeUnmount(() => {
           class="np-tab"
           :class="{ 'is-active': activeTab === 'logs' }"
           :aria-selected="activeTab === 'logs'"
+          :disabled="working"
           @click="switchTab('logs')"
         >
           发送记录

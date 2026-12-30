@@ -553,12 +553,14 @@ func (s *Service) Uninstall(id string, deleteData bool) error {
 	if !ok {
 		return domain.Errorf(domain.CodeNotFound, "插件不存在")
 	}
+	if len(s.active[id]) != 0 {
+		return domain.Errorf(domain.CodeValidation, "插件正在执行任务，请在任务结束后再卸载")
+	}
 	delete(s.installs, id)
 	if err := s.saveStateLocked(); err != nil {
 		s.installs[id] = record
 		return domain.Wrap(domain.CodeInternal, err)
 	}
-	s.cancelActiveLocked(id)
 	root := filepath.Join(s.root, record.Manifest.ID)
 	target := filepath.Join(root, record.Manifest.Version)
 	if deleteData {

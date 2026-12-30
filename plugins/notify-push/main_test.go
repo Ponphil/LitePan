@@ -483,9 +483,24 @@ func TestStrictJSONResponseValidation(t *testing.T) {
 	}
 }
 
+func TestCompactBodyPreservesChinese(t *testing.T) {
+	text := "!" + strings.Repeat("中", 119)
+	if compactBody([]byte(text)) != text || compactBody([]byte(text+"文")) != text+"..." {
+		t.Fatal("推送响应应按字符截断")
+	}
+}
+
 func TestWebhookRedirectRequiresPost(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("跨源重定向不应转发通知及凭据")
+	}))
+	defer other.Close()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/cross":
+			http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+		case "/permanent":
+			http.Redirect(w, r, other.URL, http.StatusPermanentRedirect)
 		case "/login":
 			http.Redirect(w, r, "/page", http.StatusFound)
 		case "/page":
@@ -502,6 +517,12 @@ func TestWebhookRedirectRequiresPost(t *testing.T) {
 	}))
 	defer srv.Close()
 	msg := NotifyMessage{Title: "样例"}
+	for _, path := range []string{"/cross", "/permanent"} {
+		cfg := map[string]string{"url": srv.URL + path, "header": "X-API-Key: test"}
+		if err := sendWebhook(t.Context(), srv.Client(), cfg, msg); err == nil {
+			t.Fatal("跨源跳转不应算发送成功")
+		}
+	}
 	if err := sendWebhook(t.Context(), srv.Client(), map[string]string{"url": srv.URL + "/login"}, msg); err == nil {
 		t.Fatal("302 跳转到登录页不应算发送成功")
 	}

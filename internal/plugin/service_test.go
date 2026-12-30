@@ -174,11 +174,16 @@ func TestPluginUpgradeAndDataLifetime(t *testing.T) {
 		t.Fatalf("升级预览不正确: %+v", upgrade)
 	}
 	// 用户确认期间有任务启动，安装时仍需拦截。
-	_, cancel := context.WithCancel(t.Context())
+	running, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	svc.registerActiveLocked(m.ID, &cancel)
 	if _, err := svc.InstallStaged(upgrade.UploadID); err == nil || stageTestPlugin(t, svc, m).BlockedReason == "" {
 		t.Fatal("任务执行期间不应升级")
+	}
+	for _, deleteData := range []bool{false, true} {
+		if err := svc.Uninstall(m.ID, deleteData); err == nil || running.Err() != nil {
+			t.Fatal("任务执行期间应拒绝卸载并保留运行中任务")
+		}
 	}
 	svc.unregisterActiveLocked(m.ID, &cancel)
 	if _, err := svc.Toggle(m.ID); err != nil {
