@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,33 @@ import (
 	"litepan/internal/plugin"
 	"litepan/internal/settings"
 )
+
+func TestGlobalProxyProbeRejectsCredentialReuse(t *testing.T) {
+	var calls atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer other.Close()
+	svc, err := settings.New(t.Context(), &announcementConfigRepo{values: map[string]string{
+		settings.KeyGlobalProxyURL:      "http://old.example:7890",
+		settings.KeyGlobalProxyPassword: "saved",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{settings: svc}
+	for _, address := range []string{other.URL, strings.Replace(other.URL, "://", "://demo:private@", 1)} {
+		body := `{"url":"` + address + `","username":"demo","password":"******"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/settings/proxy/test", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.testGlobalProxy(w, req)
+		if w.Code != http.StatusBadRequest || calls.Load() != 0 || strings.Contains(w.Body.String(), "private") {
+			t.Fatalf("不应请求新代理或回显密码，状态=%d 请求数=%d", w.Code, calls.Load())
+		}
+	}
+}
 
 func TestPluginGlobalProxyRoutes(t *testing.T) {
 	root := t.TempDir()

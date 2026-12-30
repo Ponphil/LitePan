@@ -100,15 +100,20 @@ func (h *Handler) testGlobalProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Errorf(domain.CodeValidation, "%v", err))
 		return
 	}
-	password := req.Password
-	if strings.TrimSpace(password) == "******" {
-		password = h.settings.String(settings.KeyGlobalProxyPassword)
+	password := strings.TrimSpace(req.Password)
+	if password == "******" {
+		var err error
+		password, err = h.settings.SavedProxyPassword(proxyURL)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
 	}
 	result := outboundproxy.Probe(r.Context(), outboundproxy.Config{
 		Enabled:  true,
 		URL:      proxyURL,
 		Username: strings.TrimSpace(req.Username),
-		Password: strings.TrimSpace(password),
+		Password: password,
 	}, outboundproxy.DefaultProbeTarget)
 	writeOK(w, result)
 }

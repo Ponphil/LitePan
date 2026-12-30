@@ -46,19 +46,27 @@ type Config struct {
 
 // ValidateURL 校验显式代理地址。空地址由调用方决定是否允许。
 func ValidateURL(raw string) error {
+	_, err := parseURL(raw)
+	return err
+}
+
+func parseURL(raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return nil
+		return nil, nil
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Host == "" || parsed.Hostname() == "" {
-		return errors.New("代理地址格式不正确")
+		return nil, errors.New("代理地址格式不正确")
+	}
+	if parsed.User != nil {
+		return nil, errors.New("请将代理用户名和密码填入各自的输入框，代理地址中不要包含认证信息")
 	}
 	switch strings.ToLower(parsed.Scheme) {
 	case "http", "https", "socks5", "socks5h":
-		return nil
+		return parsed, nil
 	default:
-		return errors.New("代理地址只支持 http://、https://、socks5:// 或 socks5h://")
+		return nil, errors.New("代理地址只支持 http://、https://、socks5:// 或 socks5h://")
 	}
 }
 
@@ -88,12 +96,8 @@ func (c Config) ProxyURL() string {
 	if !c.Enabled {
 		return ""
 	}
-	raw := strings.TrimSpace(c.URL)
-	if raw == "" {
-		return ""
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil {
+	parsed, err := parseURL(c.URL)
+	if err != nil || parsed == nil {
 		return ""
 	}
 	username := strings.TrimSpace(c.Username)
@@ -106,21 +110,12 @@ func (c Config) ProxyURL() string {
 
 // Ready 表示代理已启用且地址可用。
 func (c Config) Ready() bool {
-	if err := ValidateURL(c.URL); err != nil {
-		return false
-	}
 	return c.ProxyURL() != ""
 }
 
 // ProxyFunc 返回仅供显式接入的调用方使用的传输层代理函数。
 // 未启用、未填写地址或地址无效时返回 nil，避免无意把流量导向代理。
 func (c Config) ProxyFunc() func(*http.Request) (*url.URL, error) {
-	if !c.Enabled {
-		return nil
-	}
-	if err := ValidateURL(c.URL); err != nil {
-		return nil
-	}
 	proxyURL := c.ProxyURL()
 	if proxyURL == "" {
 		return nil

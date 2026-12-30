@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"litepan/internal/outboundproxy"
 	"litepan/internal/settings"
 )
 
@@ -53,18 +52,10 @@ func PlannerTMDBImageHost(plannerSettings map[string]any) string {
 	return strings.TrimSpace(stringFromAny(plannerSettings["mo_tmdb_image_host"]))
 }
 
-// TMDBProxyConfig 返回 TMDB 当前使用的全局代理配置；目录整理和 STRM 刮削共用
-// 全局代理配置与同一个 TMDB 开关，两个功能不再各自维护代理。
-func TMDBProxyConfig(svc *settings.Service) outboundproxy.Config {
-	if svc == nil {
-		return outboundproxy.Config{}
-	}
-	cfg := svc.OutboundProxy()
-	cfg.Enabled = cfg.Enabled && svc.Bool(settings.KeyMOUseGlobalProxy)
-	return cfg
-}
-
-// TMDBProxyFunc 为 TMDB 客户端构造代理函数；未开启或被绕过时返回 nil。
+// TMDBProxyFunc 供目录整理和 STRM 刮削共用。关闭时沿用宿主的网络环境。
 func TMDBProxyFunc(svc *settings.Service) func(*http.Request) (*url.URL, error) {
-	return TMDBProxyConfig(svc).ProxyFunc()
+	if svc == nil || !svc.Bool(settings.KeyMOUseGlobalProxy) {
+		return nil
+	}
+	return svc.OutboundProxy().ProxyFunc()
 }

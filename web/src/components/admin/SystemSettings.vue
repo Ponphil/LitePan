@@ -272,7 +272,7 @@ function proxyPlaceholder(key: string): string {
     case PROXY_KEYS.password:
       return "可选";
     case PROXY_KEYS.bypass:
-      return "例如：example.com, 10.0.0.0/8";
+      return "每行一个域名、IP 或网段，也可用逗号分隔";
     default:
       return "";
   }
@@ -296,8 +296,9 @@ function applyPayload(payload: { categories: SettingCategory[]; items: SettingIt
   items.value = filtered.items;
   settingsLoaded.value = true;
   for (const it of items.value) {
-    form[it.key] = it.value;
-    original[it.key] = it.value;
+    const value = it.key === PROXY_KEYS.bypass ? it.value.replaceAll(",", "\n") : it.value;
+    form[it.key] = value;
+    original[it.key] = value;
   }
 }
 
@@ -886,6 +887,15 @@ async function submit() {
                     :label="displayLabel(it)"
                     @update:model-value="form[it.key] = $event ? 'true' : 'false'"
                   />
+                  <textarea
+                    v-else-if="it.key === PROXY_KEYS.bypass"
+                    v-model="form[it.key]"
+                    class="proxy-bypass"
+                    rows="3"
+                    :aria-label="it.label"
+                    :placeholder="proxyPlaceholder(it.key)"
+                    spellcheck="false"
+                  />
                   <div v-else-if="it.key === PROXY_KEYS.password" class="field-text">
                     <AppInput
                       v-model="form[it.key]"
@@ -996,6 +1006,20 @@ async function submit() {
 .field-num,
 .field-select {
   width: 100%;
+}
+
+.proxy-bypass {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  line-height: 1.5;
+  resize: vertical;
+}
+.proxy-bypass:focus {
+  outline: none;
+  border-color: var(--brand);
 }
 
 @media (max-width: 640px) {

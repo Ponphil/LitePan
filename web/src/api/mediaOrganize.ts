@@ -214,7 +214,6 @@ export function testMediaOrganizeTmdb(payload?: Partial<MediaOrganizeSettings>) 
     image_ok?: boolean;
     image_status?: number;
     language?: string;
-    proxy_used?: boolean;
   }>("/admin/media-organize/test-tmdb", payload ?? {});
 }
 

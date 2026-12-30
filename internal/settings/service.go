@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"log/slog"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,6 +46,12 @@ func (s *Service) Reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if split := splitProxyCredentials(all); split != nil {
+		if err := s.persist(ctx, split); err != nil {
+			return err
+		}
+		maps.Copy(all, split)
+	}
 	s.vals = all
 	return nil
 }
@@ -57,11 +64,9 @@ func New(ctx context.Context, repo domain.ConfigRepository) (*Service, error) {
 		byKey[specs[i].Key] = &specs[i]
 	}
 	s := &Service{specs: specs, byKey: byKey, cats: categories(), repo: repo}
-	all, err := repo.All(ctx)
-	if err != nil {
+	if err := s.Reload(ctx); err != nil {
 		return nil, err
 	}
-	s.vals = all
 	return s, nil
 }
 
@@ -236,10 +241,14 @@ func (s *Service) update(ctx context.Context, in map[string]string, writeLog boo
 		}
 		normalized[k] = val
 	}
-	writes := make(map[string]string, len(normalized)+1)
-	for k, v := range normalized {
-		writes[k] = v
+	if address, changed := normalized[KeyGlobalProxyURL]; changed {
+		if _, supplied := normalized[KeyGlobalProxyPassword]; !supplied {
+			if _, err := s.SavedProxyPassword(address); err != nil {
+				return err
+			}
+		}
 	}
+	writes := maps.Clone(normalized)
 	if next, ok := normalized[KeyStrmToken]; ok {
 		s.strmTokenMu.Lock()
 		defer s.strmTokenMu.Unlock()
@@ -247,23 +256,11 @@ func (s *Service) update(ctx context.Context, in map[string]string, writeLog boo
 			s.addRetiredStrmToken(writes, old)
 		}
 	}
-	if len(writes) > 0 {
-		if writer, ok := s.repo.(configBatchWriter); ok {
-			if err := writer.SetMany(ctx, writes); err != nil {
-				return err
-			}
-		} else {
-			for k, v := range writes {
-				if err := s.repo.Set(ctx, k, v); err != nil {
-					return err
-				}
-			}
-		}
+	if err := s.persist(ctx, writes); err != nil {
+		return err
 	}
 	s.mu.Lock()
-	for k, v := range writes {
-		s.vals[k] = v
-	}
+	maps.Copy(s.vals, writes)
 	s.mu.Unlock()
 	// 全部为 SilentLog 键（例如信息条开合这类界面偏好）时不写日志，避免噪音。
 	if writeLog && len(normalized) > 0 {
@@ -285,6 +282,21 @@ func (s *Service) update(ctx context.Context, in map[string]string, writeLog boo
 		}
 		sort.Strings(keys)
 		s.log.Info("系统设置已更新", "keys", strings.Join(keys, ", "), "count", len(keys))
+	}
+	return nil
+}
+
+func (s *Service) persist(ctx context.Context, values map[string]string) error {
+	if len(values) == 0 {
+		return nil
+	}
+	if writer, ok := s.repo.(configBatchWriter); ok {
+		return writer.SetMany(ctx, values)
+	}
+	for k, v := range values {
+		if err := s.repo.Set(ctx, k, v); err != nil {
+			return err
+		}
 	}
 	return nil
 }

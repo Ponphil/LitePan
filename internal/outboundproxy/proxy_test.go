@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 )
@@ -97,7 +96,7 @@ func TestValidateURL(t *testing.T) {
 		"http://127.0.0.1:7890",
 		"https://proxy.example.com",
 		"socks5://127.0.0.1:1080",
-		"socks5h://user:pass@proxy.example.com:1080",
+		"socks5h://proxy.example.com:1080",
 		"",
 	} {
 		if err := ValidateURL(raw); err != nil {
@@ -109,6 +108,8 @@ func TestValidateURL(t *testing.T) {
 		"ftp://127.0.0.1:21",
 		"http://",
 		"http:///missing-host",
+		"http://user@proxy.example.com",
+		"socks5h://user:pass@proxy.example.com:1080",
 	} {
 		if err := ValidateURL(raw); err == nil {
 			t.Errorf("ValidateURL(%q) 应失败", raw)
@@ -149,14 +150,9 @@ func TestProbeThroughHTTPProxy(t *testing.T) {
 	}
 }
 
-func TestProxyURLKeepsEmbeddedCredentials(t *testing.T) {
-	const raw = "http://user:pass@127.0.0.1:7890"
-	cfg := Config{Enabled: true, URL: raw}
-	parsed, err := url.Parse(cfg.ProxyURL())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parsed.User == nil || parsed.User.Username() != "user" {
-		t.Fatalf("ProxyURL() 丢失已嵌入的认证信息：%q", cfg.ProxyURL())
+func TestProxyURLRejectsEmbeddedCredentials(t *testing.T) {
+	cfg := Config{Enabled: true, URL: "http://user:pass@127.0.0.1:7890"}
+	if cfg.Ready() || cfg.ProxyFunc() != nil || len(cfg.Environment("")) != 0 {
+		t.Fatal("含认证信息的地址不能直接交给 TMDB 或插件")
 	}
 }

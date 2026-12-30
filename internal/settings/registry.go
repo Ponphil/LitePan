@@ -245,14 +245,9 @@ func defaultSpecs() []Spec {
 			Type:        TypeString,
 			Category:    "network",
 			Label:       "代理地址",
-			Description: "支持 http://、https://、socks5://，例如 http://127.0.0.1:7890。",
+			Description: "支持 http://、https://、socks5:// 和 socks5h://。用户名和密码请分开填写。",
 			Default:     "",
-			check: func(v string) error {
-				if v == "" {
-					return nil
-				}
-				return outboundproxy.ValidateURL(v)
-			},
+			check:       outboundproxy.ValidateURL,
 		},
 		stringSpec(KeyGlobalProxyUsername, "network", "代理用户名", "代理认证用户名，无认证可留空。", ""),
 		{
@@ -260,7 +255,7 @@ func defaultSpecs() []Spec {
 			Type:        TypeString,
 			Category:    "network",
 			Label:       "代理密码",
-			Description: "已保存的密码只显示为 ******；输入新密码可替换，清空可移除。",
+			Description: "已保存的密码显示为 ******。更换代理协议、主机或端口后请重新输入，无需认证时清空。",
 			Default:     "",
 			Sensitive:   true,
 		},

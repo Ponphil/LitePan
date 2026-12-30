@@ -698,7 +698,6 @@ func (s *Service) ValidateTMDB(ctx context.Context, overrides map[string]any) (m
 		"image_ok":     image.OK,
 		"image_status": image.StatusCode,
 		"language":     language,
-		"proxy_used":   TMDBProxyConfig(s.settings).Ready(),
 	}, nil
 }
 
