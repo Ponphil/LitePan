@@ -186,9 +186,12 @@ func (s *Service) StartBind(ctx context.Context, accountID int64) (token, qrImag
 		return "", "", 0, err
 	}
 
-	var existing *domain.QuarkTVBinding
-	if s.bindings != nil {
-		existing, _ = s.bindings.Get(ctx, accountID)
+	if s.bindings == nil {
+		return "", "", 0, domain.Errf(domain.CodeNotImplement)
+	}
+	existing, err := s.bindings.Get(ctx, accountID)
+	if err != nil {
+		return "", "", 0, err
 	}
 	deviceID := ""
 	if existing != nil && existing.DeviceID != "" {
@@ -204,7 +207,7 @@ func (s *Service) StartBind(ctx context.Context, accountID int64) (token, qrImag
 	}
 
 	// 首次绑定时先把 device_id 落库，后续重试复用同一设备，避免每次扫码都新增授权设备导致“设备数量超限”。
-	if s.bindings != nil && existing == nil {
+	if existing == nil {
 		did, _, _, _ := client.Snapshot()
 		if e := s.bindings.Upsert(ctx, &domain.QuarkTVBinding{AccountID: accountID, DeviceID: did, BoundAt: time.Now()}); e != nil {
 			s.log.Warn("持久化夸克 TV 设备标识失败", "account_id", accountID, "err", e)
@@ -213,15 +216,23 @@ func (s *Service) StartBind(ctx context.Context, accountID int64) (token, qrImag
 
 	token = randomToken()
 	s.mu.Lock()
-	s.sessions[token] = &qrSession{accountID: accountID, client: client, createdAt: time.Now()}
+	now := time.Now()
+	for key, sess := range s.sessions {
+		if now.Sub(sess.createdAt) > codeTimeout*time.Second {
+			sess.client.Close()
+			delete(s.sessions, key)
+		}
+	}
+	s.sessions[token] = &qrSession{accountID: accountID, client: client, createdAt: now}
 	s.mu.Unlock()
 	return token, qr, codeTimeout, nil
 }
 
 // PollResult 是一次扫码轮询的结构化结果。
 type PollResult struct {
-	Status  driver.QRStatus `json:"status"`
-	Message string          `json:"message"`
+	Status    driver.QRStatus `json:"status"`
+	Message   string          `json:"message"`
+	AccountID int64           `json:"-"`
 }
 
 // PollBind 轮询扫码，成功后校验账号一致并落库绑定。
@@ -242,7 +253,7 @@ func (s *Service) PollBind(ctx context.Context, token string) (PollResult, error
 
 	code, err := sess.client.pollCode(ctx)
 	if err != nil {
-		return PollResult{Status: driver.QRFailed, Message: err.Error()}, nil
+		return s.failBind(token, err), nil
 	}
 	if code == "" {
 		return PollResult{Status: driver.QRWaiting}, nil
@@ -251,48 +262,39 @@ func (s *Service) PollBind(ctx context.Context, token string) (PollResult, error
 	if err := sess.client.bind(ctx, code); err != nil {
 		return s.failBind(token, err), nil
 	}
-	tvUID, tvNickname, tvRaw, err := sess.client.userInfo(ctx)
+	tvUID, tvNickname, err := sess.client.userInfo(ctx)
 	if err != nil {
 		return s.failBind(token, err), nil
 	}
 
-	webUID, webNickname, webErr := s.webAccountIdentity(ctx, sess.accountID)
-	if webErr != nil {
-		return s.failBind(token, webErr), nil
+	webNickname, err := s.webNickname(ctx, sess.accountID)
+	if err != nil {
+		return s.failBind(token, err), nil
 	}
-	s.log.Info("夸克 TV 绑定账号比对",
-		"account_id", sess.accountID,
-		"tv_uid", tvUID,
-		"tv_nickname", tvNickname,
-		"web_uid", webUID,
-		"web_nickname", webNickname,
-		"tv_user_info", string(tvRaw),
-	)
-	if strings.TrimSpace(tvNickname) == "" || strings.TrimSpace(webNickname) == "" {
+	tvNickname = strings.TrimSpace(tvNickname)
+	if tvNickname == "" || webNickname == "" {
 		return s.failBind(token, errors.New("无法获取账号昵称用于校验，请重试")), nil
 	}
-	if strings.TrimSpace(tvNickname) != strings.TrimSpace(webNickname) {
+	if tvNickname != webNickname {
 		return s.failBind(token, errors.New("TV 账号与所选夸克账号不一致（昵称不同），请确认扫码的是同一账号")), nil
 	}
 
-	deviceID, refreshToken, accessToken, expiresAt := sess.client.Snapshot()
-	binding := &domain.QuarkTVBinding{
-		AccountID:           sess.accountID,
-		DeviceID:            deviceID,
-		RefreshToken:        refreshToken,
-		AccessToken:         accessToken,
-		TokenExpiresAt:      expiresAt,
-		TVUID:               tvUID,
-		TVNickname:          tvNickname,
-		PreferredResolution: domain.QuarkTVResolutionAuto,
-		BoundAt:             time.Now(),
+	binding, err := s.bindings.Get(ctx, sess.accountID)
+	if err != nil {
+		return s.failBind(token, err), nil
 	}
+	if binding == nil {
+		binding = &domain.QuarkTVBinding{AccountID: sess.accountID, PreferredResolution: domain.QuarkTVResolutionAuto}
+	}
+	binding.DeviceID, binding.RefreshToken, binding.AccessToken, binding.TokenExpiresAt = sess.client.Snapshot()
+	binding.TVUID, binding.TVNickname = tvUID, tvNickname
+	binding.BoundAt = time.Now()
 	if err := s.bindings.Upsert(ctx, binding); err != nil {
 		return s.failBind(token, fmt.Errorf("保存绑定失败：%w", err)), nil
 	}
 	s.clearBindingInvalid(sess.accountID)
 	s.dropSession(token)
-	return PollResult{Status: driver.QRSuccess}, nil
+	return PollResult{Status: driver.QRSuccess, AccountID: sess.accountID}, nil
 }
 
 // failBind 统一登记绑定失败：清理二维码会话并返回失败结果。
@@ -452,25 +454,23 @@ func (s *Service) ResolveHook(ctx context.Context, accountID int64, driverType, 
 		PreferredResolution: b.PreferredResolution,
 		AllowDolby:          b.AllowDolby,
 	})
+	// 已轮换的凭证独立于本次影片是否有可播放档位。
+	_, refreshToken, accessToken, expiresAt := client.Snapshot()
+	if refreshToken != b.RefreshToken || accessToken != b.AccessToken || !expiresAt.Equal(b.TokenExpiresAt) {
+		updated := *b
+		updated.RefreshToken, updated.AccessToken, updated.TokenExpiresAt = refreshToken, accessToken, expiresAt
+		if saveErr := s.bindings.UpdateTokens(context.WithoutCancel(ctx), &updated, b.RefreshToken); saveErr != nil {
+			s.log.Warn("持久化夸克 TV 凭证失败", "account_id", accountID, "err", saveErr)
+		}
+	}
 	if err != nil {
-		s.log.Warn("夸克 TV 解析失败，回退夸克驱动本机代理", "account_id", accountID, "file_id", fileID, "err", err)
+		s.log.Warn("夸克 TV 解析失败，回退夸克驱动本机代理", "account_id", accountID, "file_id", fileID)
 		if domain.IsAuthExpiredError(err) {
 			s.notifyBindingInvalid(ctx, accountID, b)
 		}
 		return nil, false, nil
 	}
 	s.clearBindingInvalid(accountID)
-	deviceID, refreshToken, accessToken, expiresAt := client.Snapshot()
-	if deviceID != b.DeviceID || refreshToken != b.RefreshToken || accessToken != b.AccessToken {
-		updated := *b
-		updated.DeviceID = deviceID
-		updated.RefreshToken = refreshToken
-		updated.AccessToken = accessToken
-		updated.TokenExpiresAt = expiresAt
-		if err := s.bindings.Upsert(ctx, &updated); err != nil {
-			s.log.Warn("持久化夸克 TV 凭证失败", "account_id", accountID, "err", err)
-		}
-	}
 	if shouldFallbackSelectedFormat(mode, result.Format) {
 		s.log.Debug("夸克 TV 智能变轨命中 HLS，回落本机代理", "account_id", accountID, "file_id", fileID, "format", result.Format)
 		return nil, false, nil
@@ -501,10 +501,7 @@ func (s *Service) notifyBindingInvalid(ctx context.Context, accountID int64, b *
 		name = fmt.Sprintf("账号 #%d", accountID)
 	}
 
-	s.log.Warn("夸克 TV 凭证已失效，播放已回退网页代理",
-		"account_id", accountID,
-		"tv_nickname", b.TVNickname,
-	)
+	s.log.Warn("夸克 TV 凭证已失效，播放已回退网页代理", "account_id", accountID)
 	if s.bus == nil {
 		return
 	}
@@ -512,7 +509,7 @@ func (s *Service) notifyBindingInvalid(ctx context.Context, accountID int64, b *
 		Level:     "warning",
 		Category:  domain.NotificationCategoryQuarkTVWarn,
 		Title:     "夸克 TV 凭证已失效",
-		Message:   fmt.Sprintf("夸克网盘账号「%s」的 TV 凭证已失效，播放已回退到网页代理，请重新扫码绑定。", name),
+		Message:   fmt.Sprintf("夸克网盘账号「%s」的 TV 凭证已失效，播放已回退到网页代理，请在账号绑定中重新授权。", name),
 		AccountID: accountID,
 		RefID:     0,
 	})
@@ -525,15 +522,15 @@ func (s *Service) clearBindingInvalid(accountID int64) {
 	s.mu.Unlock()
 }
 
-func (s *Service) webAccountIdentity(ctx context.Context, accountID int64) (uid, nickname string, err error) {
+func (s *Service) webNickname(ctx context.Context, accountID int64) (string, error) {
 	if s.accountProfile == nil {
-		return "", "", domain.Errorf(domain.CodeInternal, "账号资料服务未初始化")
+		return "", domain.Errorf(domain.CodeInternal, "账号资料服务未初始化")
 	}
 	profile, err := s.accountProfile.Refresh(ctx, accountID)
 	if err != nil {
-		return "", "", domain.Errorf(domain.CodeDriverError, "获取夸克账号资料失败：%s", err.Error())
+		return "", domain.Errorf(domain.CodeDriverError, "获取夸克账号资料失败：%s", err.Error())
 	}
-	return strings.TrimSpace(profile.UserID), strings.TrimSpace(profile.Nickname), nil
+	return strings.TrimSpace(profile.Nickname), nil
 }
 
 func (s *Service) bindingMembership(ctx context.Context, accountID int64) string {

@@ -48,6 +48,8 @@ func TestDownloadFileOriginalAndPreview(t *testing.T) {
 	}{
 		{"download=1", "Chrome", "original.mkv", true},
 		{"download=1", "aria2-next/2.8.6", "original.mkv", true},
+		{"inline=1&original=1", "Chrome", "original.mkv", false},
+		{"inline=1", "Chrome", "preview.m3u8", false},
 		{"download=1&inline=1", "Chrome", "preview.m3u8", false},
 		{"", "aria2/1.37", "preview.m3u8", false},
 	} {
@@ -58,6 +60,24 @@ func TestDownloadFileOriginalAndPreview(t *testing.T) {
 		if w.Code != http.StatusFound || w.Header().Get("Location") != "https://example.com/"+tc.name || (w.Body.Len() == 0) != tc.emptyBody {
 			t.Errorf("%s %s 跳转异常：%d %s 正文 %d 字节", tc.query, tc.ua, w.Code, w.Header().Get("Location"), w.Body.Len())
 		}
+	}
+}
+
+func TestRawPreviewBypassesPlayback(t *testing.T) {
+	drv := &hlsPreviewDriver{url: "https://example.com/a.srt"}
+	svc := playback.NewService(driverexec.New(hlsPreviewProvider{drv}, nil), nil)
+	svc.SetDownloadResolverHook(func(_ context.Context, _ int64, _, _, _ string, media bool) (*domain.DownloadInfo, bool, error) {
+		if media {
+			t.Error("字幕预览不应允许替换播放流")
+		}
+		return nil, false, nil
+	})
+	h := Handler{playback: svc}
+	r := httptest.NewRequest(http.MethodHead, "/api/files/download?account_id=1&file_id=f1&force_proxy=1&original=1&file_name=a.srt", nil)
+	w := httptest.NewRecorder()
+	h.downloadFile(w, r)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Length") != "100" {
+		t.Fatalf("原文件预览失败：%d %v", w.Code, w.Header())
 	}
 }
 

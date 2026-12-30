@@ -36,7 +36,7 @@ function downloadURL(
 }
 
 function proxyPreviewURL(accountId: number, fileId: string, fileName?: string) {
-  return downloadURL(accountId, fileId, fileName, { force_proxy: "1" });
+  return downloadURL(accountId, fileId, fileName, { force_proxy: "1", original: "1" });
 }
 
 async function fetchPreview(
@@ -199,6 +199,9 @@ export const filesApi = {
   downloadURL,
 
   previewURL: (accountId: number, fileId: string, fileName?: string) =>
+    downloadURL(accountId, fileId, fileName, { inline: "1", original: "1" }),
+
+  videoPreviewURL: (accountId: number, fileId: string, fileName?: string) =>
     downloadURL(accountId, fileId, fileName, { inline: "1" }),
 
   pdfPreviewURL: proxyPreviewURL,

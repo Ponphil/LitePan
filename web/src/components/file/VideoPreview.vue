@@ -64,7 +64,7 @@ const { notice, showNotice } = usePreviewNotice();
 const mediaURL = computed(() => {
   const file = currentFile.value;
   if (!file) return "";
-  const url = filesApi.previewURL(props.accountId, file.id, file.name);
+  const url = filesApi.videoPreviewURL(props.accountId, file.id, file.name);
   return fileExtension(file.name) === "m3u8" ? `${url}&hls=1` : url;
 });
 const selectedSubtitleId = ref("");

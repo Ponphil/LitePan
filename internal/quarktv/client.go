@@ -25,7 +25,7 @@ const (
 	signKey  = "kw2dvtd7p4t3pjl2d9ed9yc8yej8kw2d"
 	appVer   = "1.8.2.2"
 	channel  = "GENERAL"
-	codeAPI  = "http://api.extscreen.com/quarkdrive"
+	codeAPI  = "https://api.extscreen.com/quarkdrive"
 
 	userAgent    = "Mozilla/5.0 (Linux; U; Android 13; zh-cn; M2004J7AC Build/UKQ1.231108.001) AppleWebKit/533.1 (KHTML, like Gecko) Mobile Safari/533.1"
 	deviceBrand  = "Xiaomi"
@@ -74,7 +74,7 @@ func NewClient(deviceID, refreshToken, accessToken string, tokenExpiresAt time.T
 	}
 }
 
-// SetLogger 注入日志器，失败时记录接口与返回体，便于排障。
+// SetLogger 注入日志器，响应体可能包含凭证和个人资料，不写入日志。
 func (c *Client) SetLogger(log *slog.Logger) {
 	if c != nil && log != nil {
 		c.log = log
@@ -198,7 +198,7 @@ func (c *Client) doOnce(ctx context.Context, method, pathname string, extra url.
 	}
 
 	if resp.StatusCode >= http.StatusBadRequest {
-		c.logError("夸克 TV 接口请求失败", method, pathname, resp.StatusCode, body)
+		c.logError("夸克 TV 接口请求失败", method, pathname, resp.StatusCode)
 		msg := parseQuarkTVHTTPErrorMessage(body)
 		if msg != "" {
 			return nil, domain.Errorf(domain.CodeDriverError, "%s", msg)
@@ -212,7 +212,7 @@ func (c *Client) doOnce(ctx context.Context, method, pathname string, extra url.
 			msg = "夸克 TV 接口返回错误"
 		}
 		msg = normalizeQuarkTVBindErrorMessage(msg)
-		c.logError("夸克 TV 接口返回错误", method, pathname, env.Status, body)
+		c.logError("夸克 TV 接口返回错误", method, pathname, env.Errno)
 		return nil, domain.Errorf(domain.CodeDriverError, "%s", msg)
 	}
 	if out != nil {
@@ -223,7 +223,7 @@ func (c *Client) doOnce(ctx context.Context, method, pathname string, extra url.
 	return body, nil
 }
 
-func (c *Client) logError(kind, method, pathname string, status int, body []byte) {
+func (c *Client) logError(kind, method, pathname string, status int) {
 	if c == nil || c.log == nil {
 		return
 	}
@@ -231,7 +231,6 @@ func (c *Client) logError(kind, method, pathname string, status int, body []byte
 		"method", method,
 		"path", pathname,
 		"status", status,
-		"body", httpx.Truncate(body, 500),
 	)
 }
 
@@ -393,7 +392,7 @@ func (c *Client) exchangeToken(ctx context.Context, deviceID, secret string, isR
 		return nil, domain.Wrap(domain.CodeDriverError, err)
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
-		c.logError("夸克 TV 换取凭证失败", http.MethodPost, "/token", resp.StatusCode, data)
+		c.logError("夸克 TV 换取凭证失败", http.MethodPost, "/token", resp.StatusCode)
 		msg := parseQuarkTVHTTPErrorMessage(data)
 		if msg != "" {
 			return nil, domain.Errorf(domain.CodeDriverError, "%s", msg)
@@ -410,7 +409,7 @@ func (c *Client) exchangeToken(ctx context.Context, deviceID, secret string, isR
 			msg = fmt.Sprintf("code %d", out.Code)
 		}
 		msg = normalizeQuarkTVBindErrorMessage(msg)
-		c.logError("夸克 TV 换取凭证失败", http.MethodPost, "/token", out.Code, data)
+		c.logError("夸克 TV 换取凭证失败", http.MethodPost, "/token", out.Code)
 		return nil, domain.Errorf(domain.CodeDriverError, "%s", msg)
 	}
 	if out.Data.RefreshToken == "" {
@@ -536,13 +535,13 @@ func (c *Client) bind(ctx context.Context, code string) error {
 	return nil
 }
 
-func (c *Client) userInfo(ctx context.Context) (uid, nickname string, raw []byte, err error) {
+func (c *Client) userInfo(ctx context.Context) (uid, nickname string, err error) {
 	body, err := c.doOnce(ctx, http.MethodGet, "/user", url.Values{"method": {"user_info"}}, nil, false)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", err
 	}
 	uid, nickname = parseUserInfo(body)
-	return uid, nickname, body, nil
+	return uid, nickname, nil
 }
 
 // parseUserInfo 从 TV 接口原始响应里尽量提取账号标识与昵称，避免字段名差异导致误判。

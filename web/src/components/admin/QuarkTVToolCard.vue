@@ -24,7 +24,13 @@ const qtvBindOpen = ref(false);
 const qtvWorkspaceOpen = ref(false);
 const qtvSavingSettings = ref(false);
 const qtvSelectedID = ref("");
+const selectedBinding = computed<QuarkTVBinding | null>(
+  () => qtvStatus.value.bindings.find((b) => String(b.account_id) === qtvSelectedID.value) || null,
+);
 const qtvForm = reactive({
+  get name() {
+    return selectedBinding.value?.account_name ?? "";
+  },
   preferred_resolution: "4k",
   allow_dolby: "false",
   play_mode: "adaptive",
@@ -62,10 +68,6 @@ const settingsResolutionOptions = computed(() => {
   ];
 });
 
-const selectedBinding = computed<QuarkTVBinding | null>(
-  () => qtvStatus.value.bindings.find((b) => String(b.account_id) === qtvSelectedID.value) || null,
-);
-
 const workspaceItems = computed<ProxyWorkspaceItem[]>(() =>
   qtvStatus.value.bindings.map((b) => ({
     id: String(b.account_id),
@@ -89,13 +91,13 @@ const workspaceFields = computed<ProxyField[]>(() => {
       type: "switch",
       switchLabel: "杜比视界",
       switchTag: "SVIP 限额",
-      switchHint: "开启后优先尝试杜比视界；不可用时会自动降级到上面的清晰度偏好。",
+      switchHint: "开启后优先播放杜比视界，不可用时自动选择最高可用清晰度。",
       disabled: dolbyControlDisabled.value,
     },
   ];
   fields.push({
     key: "play_mode",
-    label: "接管模式",
+    label: "接管模式（所有绑定账号共用）",
     type: "select",
     helpTitle: "接管模式",
     helpBody: "<p><strong>策略分流：</strong>可选择「直连名单」或「代理名单」，再按播放器名称分别走夸克 TV 或本机代理。</p><p><strong>智能变轨：</strong>普通视频走夸克 TV，遇到 HLS 视频自动改走本机代理。</p><p><strong>强制直连：</strong>所有视频都走夸克 TV，不兼容时可能无法播放。</p>",
@@ -107,7 +109,7 @@ const workspaceFields = computed<ProxyField[]>(() => {
   });
   fields.push({
     key: "proxy_clients",
-    label: "客户端分流",
+    label: "客户端分流（所有绑定账号共用）",
     type: "segmented-text",
     segmentKey: "client_list_mode",
     options: [
@@ -229,18 +231,26 @@ async function openBind() {
   }
 }
 
-function closeBind() {
-  qtvBindOpen.value = false;
+function reauthorize() {
+  const binding = selectedBinding.value;
+  if (!binding) return;
+  qtvAccounts.value = [{ id: binding.account_id, name: binding.account_name }];
+  qtvBindOpen.value = true;
 }
 
-async function onBound() {
+async function onBound(accountId: number) {
   qtvBindOpen.value = false;
-  const st = await quarkTVApi.status().catch(() => ({ enabled: false, available: false, play_mode: "adaptive" as const, client_list_mode: "proxy_list" as const, proxy_clients: "vidhub", bindings: [] }));
-  qtvStatus.value = st;
-  if (st.bindings.length) {
-    selectBinding(String(st.bindings[st.bindings.length - 1].account_id));
+  const renewed = qtvStatus.value.bindings.some((b) => b.account_id === accountId);
+  try {
+    qtvStatus.value = await quarkTVApi.status();
+  } catch {
+    toast.error("授权成功，请刷新查看绑定状态");
+    return;
   }
-  if (!st.enabled) {
+  selectBinding(String(accountId));
+  if (renewed) {
+    toast.success("重新授权成功");
+  } else if (!qtvStatus.value.enabled) {
     qtvSaving.value = true;
     try {
       await quarkTVApi.setEnabled(true);
@@ -352,7 +362,7 @@ async function saveSettings() {
     </ToolCard>
 
     <ProxyWorkspace
-      v-model="qtvForm"
+      :model-value="qtvForm"
       :open="qtvWorkspaceOpen"
       title="夸克 STRM 接管 · 账号绑定"
       caption=""
@@ -376,12 +386,16 @@ async function saveSettings() {
       @remove="unbind"
       @save="saveSettings"
       @cancel="qtvWorkspaceOpen = false"
-    />
+    >
+      <template #footer-actions>
+        <AppButton v-if="selectedBinding" variant="secondary" :disabled="qtvSavingSettings" @click="reauthorize">重新授权</AppButton>
+      </template>
+    </ProxyWorkspace>
 
     <QuarkTVBindModal
       :open="qtvBindOpen"
       :accounts="qtvAccounts"
-      @close="closeBind"
+      @close="qtvBindOpen = false"
       @bound="onBound"
     />
   </div>

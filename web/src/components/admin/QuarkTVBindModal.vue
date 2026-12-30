@@ -13,23 +13,22 @@ const props = defineProps<{
   open: boolean;
   accounts: QuarkTVAccount[];
 }>();
-const emit = defineEmits<{ close: []; bound: [] }>();
+const emit = defineEmits<{ close: []; bound: [accountId: number] }>();
 
 type Phase = "loading" | "waiting" | "success" | "failed" | "expired" | "error";
 
 const phase = ref<Phase>("loading");
 const qrImage = ref("");
 const message = ref("");
-const token = ref("");
 const expiresIn = ref(0);
 const accountId = ref<number | null>(null);
-const binding = ref(false);
 
+let generation = 0;
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
 let errorStreak = 0;
 
-const canStart = computed(() => accountId.value !== null && !binding.value);
+const busy = computed(() => phase.value === "loading" || phase.value === "success");
 const accountOptions = computed(() => props.accounts.map((a) => ({ value: a.id, label: a.name })));
 const displayMessage = computed(() => message.value.replace(/^DRIVER_ERROR:\s*/i, "").trim());
 const showDeviceLimitNotice = computed(() => displayMessage.value.includes("设备数超限"));
@@ -39,7 +38,7 @@ const failedTitle = computed(() => {
   return `${base}：${displayMessage.value}`;
 });
 const primaryButtonText = computed(() => {
-  if (binding.value) return "绑定中…";
+  if (phase.value === "success") return "绑定中…";
   if (phase.value === "failed" || phase.value === "expired" || phase.value === "error") {
     return "重新获取二维码";
   }
@@ -52,7 +51,8 @@ const expireText = computed(() => {
   return `二维码剩余有效时间：${expiresIn.value} 秒`;
 });
 
-function clearTimers() {
+function stop() {
+  generation++;
   if (pollTimer) {
     clearTimeout(pollTimer);
     pollTimer = null;
@@ -72,115 +72,93 @@ function startCountdown(seconds: number) {
     if (expiresIn.value <= 0 && phase.value === "waiting") {
       phase.value = "expired";
       message.value = "二维码已过期，请重新获取";
-      clearTimers();
+      stop();
     }
   }, 1000);
 }
 
-function schedulePoll(delay = 2000) {
-  if (pollTimer) clearTimeout(pollTimer);
-  pollTimer = setTimeout(() => void poll(), delay);
-}
-
-function reset() {
-  clearTimers();
-  phase.value = "loading";
-  qrImage.value = "";
-  message.value = "";
-  token.value = "";
-  expiresIn.value = 0;
-  binding.value = false;
-  errorStreak = 0;
-  accountId.value = props.accounts[0]?.id ?? null;
-}
-
 async function start() {
-  if (accountId.value === null) {
+  const id = accountId.value;
+  if (id === null) {
     toast.error("请先选择夸克账号");
     return;
   }
-  clearTimers();
+  stop();
+  const current = generation;
   phase.value = "loading";
   qrImage.value = "";
   message.value = "";
-  token.value = "";
   expiresIn.value = 0;
   errorStreak = 0;
   try {
-    const res = await quarkTVApi.bindStart(accountId.value);
+    const res = await quarkTVApi.bindStart(id);
+    if (current !== generation) return;
     if (!res.token || !res.qr_image) throw new Error("获取二维码失败");
-    token.value = res.token;
     qrImage.value = res.qr_image.startsWith("data:")
       ? res.qr_image
       : `data:image/jpeg;base64,${res.qr_image}`;
     phase.value = "waiting";
     startCountdown(res.expires_in || 300);
-    schedulePoll(2000);
+    pollTimer = setTimeout(() => void poll(id, res.token, current), 2000);
   } catch (e) {
+    if (current !== generation) return;
     phase.value = "error";
     message.value = getApiErrorMessage(e, "获取二维码失败");
   }
 }
 
-async function poll() {
-  if (!token.value) return;
+async function poll(id: number, token: string, current: number) {
   try {
-    const res = await quarkTVApi.bindPoll(token.value);
+    const res = await quarkTVApi.bindPoll(token);
+    if (current !== generation) return;
     errorStreak = 0;
     if (res.status === "success") {
-      binding.value = true;
       phase.value = "success";
-      clearTimers();
-      toast.success("绑定成功，STRM 播放请求将改走夸克 TV 直链");
-      emit("bound");
+      stop();
+      emit("bound", id);
       return;
     }
     if (res.status === "failed" || res.status === "expired") {
       phase.value = res.status === "expired" ? "expired" : "failed";
       message.value = res.message || (res.status === "expired" ? "二维码已过期" : "绑定失败");
-      clearTimers();
+      stop();
       return;
     }
-    schedulePoll(2000);
   } catch {
+    if (current !== generation) return;
     errorStreak += 1;
     if (errorStreak >= 5) {
       phase.value = "error";
       message.value = "网络异常，请重试";
-      clearTimers();
+      stop();
       return;
     }
-    schedulePoll(3000);
   }
-}
-
-function handleClose() {
-  clearTimers();
-  emit("close");
+  pollTimer = setTimeout(() => void poll(id, token, current), errorStreak ? 3000 : 2000);
 }
 
 watch(
   () => props.open,
   (open) => {
     if (open) {
-      reset();
+      accountId.value = props.accounts[0]?.id ?? null;
       void start();
     } else {
-      clearTimers();
+      stop();
     }
   },
 );
 
-onUnmounted(clearTimers);
+onUnmounted(stop);
 </script>
 
 <template>
-  <AppPlainModal :open="open" title="选择绑定的账号" size="sm" @close="handleClose">
+  <AppPlainModal :open="open" title="夸克 TV 扫码授权" size="sm" @close="emit('close')">
     <AppSelect
       v-model="accountId"
       :options="accountOptions"
-      :disabled="binding"
-      @update:modelValue="phase === 'waiting' ? start() : undefined"
+      :disabled="busy || accounts.length === 1"
+      @update:modelValue="start"
     />
 
     <div class="qtv-body" :class="{ 'qtv-body--failed': phase === 'failed' || phase === 'expired' || phase === 'error' }">
@@ -223,7 +201,7 @@ onUnmounted(clearTimers);
     </div>
 
       <div class="qtv-action">
-        <AppButton variant="primary" :disabled="!canStart" @click="start">
+        <AppButton variant="primary" :disabled="busy || accountId === null" @click="start">
           {{ primaryButtonText }}
         </AppButton>
       </div>

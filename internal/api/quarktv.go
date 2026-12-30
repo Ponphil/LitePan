@@ -108,6 +108,9 @@ func (h *Handler) pollQuarkTVBind(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if res.AccountID > 0 && h.playback != nil {
+		h.playback.InvalidateAccount(res.AccountID)
+	}
 	writeOK(w, res)
 }
 
@@ -129,7 +132,7 @@ func (h *Handler) unbindQuarkTV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.playback != nil {
-		h.playback.InvalidateAll()
+		h.playback.InvalidateAccount(in.AccountID)
 	}
 	writeOK(w, map[string]any{"removed": true})
 }

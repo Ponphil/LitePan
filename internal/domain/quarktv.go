@@ -56,5 +56,6 @@ func NormalizeQuarkTVResolution(v string) string {
 type QuarkTVBindingRepository interface {
 	Get(ctx context.Context, accountID int64) (*QuarkTVBinding, error)
 	Upsert(ctx context.Context, b *QuarkTVBinding) error
+	UpdateTokens(ctx context.Context, b *QuarkTVBinding, previousRefreshToken string) error
 	Delete(ctx context.Context, accountID int64) error
 }

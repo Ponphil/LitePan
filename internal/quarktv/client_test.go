@@ -58,6 +58,16 @@ func TestPickStreamingCandidateRespectsResolutionCap(t *testing.T) {
 	}
 }
 
+func TestDolbyFallsBackToHighestAvailable(t *testing.T) {
+	got, ok := pickStreamingCandidate("fid", []streamingVideoInfo{
+		{Resolution: "high", Accessable: 1, Format: "mp4", URL: "https://example/high"},
+		{Resolution: "4k", Accessable: 1, Format: "mp4", URL: "https://example/4k"},
+	}, StreamingPreference{PreferredResolution: domain.QuarkTVResolutionHigh, AllowDolby: true})
+	if !ok || got.Resolution != "4k" {
+		t.Fatalf("无杜比时应选最高可用画质，实际 %q", got.Resolution)
+	}
+}
+
 func TestPickStreamingCandidateTreats2KAsSuperBucket(t *testing.T) {
 	infos := []streamingVideoInfo{
 		{Resolution: "4k", Accessable: 1, Format: "mp4", URL: "https://example/4k"},
@@ -109,7 +119,7 @@ func TestExchangeTokenReturnsBodyMessageOnHTTP400(t *testing.T) {
 	client := NewClient("device-id", "", "", tokenExpiresAt(3600))
 	client.http = &http.Client{
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			if req.URL.String() != codeAPI+"/token" {
+			if req.URL.String() != "https://api.extscreen.com/quarkdrive/token" {
 				t.Fatalf("unexpected url: %s", req.URL.String())
 			}
 			return &http.Response{

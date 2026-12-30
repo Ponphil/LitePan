@@ -53,6 +53,15 @@ func (r *quarktvBindingRepo) Upsert(ctx context.Context, b *domain.QuarkTVBindin
 	return wrapDB(err)
 }
 
+// 旧播放请求不能覆盖重新授权的凭证，也不能恢复已解绑的账号。
+func (r *quarktvBindingRepo) UpdateTokens(ctx context.Context, b *domain.QuarkTVBinding, previousRefreshToken string) error {
+	_, err := r.db.write.ExecContext(ctx,
+		`UPDATE quarktv_bindings SET refresh_token=?, access_token=?, token_expires_at=?
+		 WHERE account_id=? AND refresh_token=?`,
+		b.RefreshToken, b.AccessToken, b.TokenExpiresAt.Unix(), b.AccountID, previousRefreshToken)
+	return wrapDB(err)
+}
+
 func (r *quarktvBindingRepo) Delete(ctx context.Context, accountID int64) error {
 	_, err := r.db.write.ExecContext(ctx, `DELETE FROM quarktv_bindings WHERE account_id=?`, accountID)
 	return wrapDB(err)

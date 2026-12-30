@@ -95,13 +95,14 @@ func (h *Handler) downloadFile(w http.ResponseWriter, r *http.Request) {
 	}
 	req := playback.Request{AccountID: accID, FileID: fileID}
 	intent := playback.Intent{
-		ForceProxy: query.Get("force_proxy") == "1",
-		FileName:   query.Get("file_name"),
-		Inline:     query.Get("inline") == "1",
+		ForceProxy:   query.Get("force_proxy") == "1",
+		FileName:     query.Get("file_name"),
+		Inline:       query.Get("inline") == "1",
+		OriginalFile: query.Get("original") == "1",
 	}
 	isHLS := query.Get("hls") == "1" && h.hlsProxy != nil
 	if isHLS || query.Get("redirect") == "0" {
-		res, err := h.playback.Resolve(r.Context(), accID, fileID, r.UserAgent(), false, true)
+		res, err := h.playback.Resolve(r.Context(), accID, fileID, r.UserAgent(), false, !intent.OriginalFile)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -119,7 +120,7 @@ func (h *Handler) downloadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	intent.FullDownload = isFileDownload(query, r.UserAgent())
-	// 旧链接的下载器 UA 只影响代理分片，显式下载才跳过播放解析。
+	// 旧链接的下载器 UA 只影响代理分片。
 	if intent.FullDownload && query.Get("download") == "1" {
 		intent.OriginalFile = true
 		intent.OmitRedirectBody = true
@@ -136,7 +137,7 @@ func isFileDownload(query url.Values, ua string) bool {
 	if query.Get("download") == "1" {
 		return true
 	}
-	// 文本、字幕等预览只带 force_proxy。仅对意图不明的旧链接识别专用下载器。
+	// 仅对意图不明的旧链接识别专用下载器。
 	if query.Get("force_proxy") == "1" {
 		return false
 	}
