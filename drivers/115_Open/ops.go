@@ -82,8 +82,10 @@ func (d *Driver) ResolveDownload(ctx context.Context, req driver.DownloadRequest
 		Headers:     headers,
 		ChunkSize:   downloadPartSize,
 		Concurrency: downloadConcurrency,
-		// 跨盘传输使用大分片，降低长时下载的请求频率和换链压力。
+		// 完整下载和跨盘使用大分片，减少长时下载的请求次数。
 		TransferChunkSize: 128 << 20,
+		// 多个下载区间并发读取同一文件时，CDN 可能返回 403。
+		SerialProxyDownload: true,
 		// redirect 与 proxy 共用临时直链有效期。
 		Expiration: downloadLinkTTL,
 	}
@@ -103,7 +105,6 @@ func buildDownloadHeaders(ua string) http.Header {
 	h.Set("Accept", "*/*")
 	h.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 	h.Set("Accept-Encoding", "identity")
-	h.Set("Referer", "https://115.com/")
 	h.Set("Connection", "keep-alive")
 	h.Set("Cache-Control", "no-cache")
 	h.Set("Pragma", "no-cache")

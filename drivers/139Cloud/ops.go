@@ -56,7 +56,6 @@ func (d *Driver) ResolveDownload(ctx context.Context, req driver.DownloadRequest
 	size, _ := data.Size.Int64()
 	headers := http.Header{}
 	headers.Set("User-Agent", strutil.FirstNonEmpty(req.UA, userAgent))
-	headers.Set("Referer", webOrigin+"/")
 	headers.Set("Origin", webOrigin)
 	mode := domain.DownloadRedirect
 	forceProxy := false

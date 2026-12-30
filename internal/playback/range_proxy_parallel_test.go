@@ -3,6 +3,7 @@ package playback
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -30,6 +31,58 @@ func (w *firstWriteBuffer) Write(p []byte) (int, error) {
 }
 
 func (w *firstWriteBuffer) Bytes() []byte { return w.b }
+
+func TestFullDownloadProxy(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	data := []byte("0123456789")
+	reads := make(chan string, 16)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads <- r.Header.Get("Range")
+		http.ServeContent(w, r, "file", time.Time{}, bytes.NewReader(data))
+	}))
+	defer server.Close()
+	svc := &Service{clientHTTP1: server.Client()}
+	link := domain.DownloadInfo{
+		URL: server.URL, Size: int64(len(data)), ChunkSize: 2, Concurrency: 2,
+		TransferChunkSize: 6, SerialProxyDownload: true,
+	}
+	read := func(ctx context.Context, account int64, intent Intent) (string, error) {
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+		r.Header.Set("Range", "bytes=1-8")
+		w := httptest.NewRecorder()
+		err := svc.serveStream(w, r, Request{AccountID: account}, Resolved{Link: link}, "file", "aria2/1", intent)
+		return w.Body.String(), err
+	}
+	download := Intent{FullDownload: true}
+	release, err := svc.downloadLimits.acquireBlocking(ctx, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := read(wait, 1, download); !errors.Is(err, context.DeadlineExceeded) || len(reads) != 0 {
+		t.Fatalf("同账号下载等待时应能取消，err=%v", err)
+	}
+	// 同账号的播放、WebDAV 和原文件取帧不等待下载名额，仍按原分片读取。
+	for _, intent := range []Intent{{Inline: true}, {WebDAV: true}, {OriginalFile: true, SkipRangeLimit: true}} {
+		if got, err := read(ctx, 1, intent); err != nil || got != "12345678" || len(reads) != 4 {
+			t.Fatalf("非下载请求 %+v 返回 %q，分片数=%d err=%v", intent, got, len(reads), err)
+		}
+		for len(reads) > 0 {
+			<-reads
+		}
+	}
+	for _, account := range []int64{2, 1} {
+		if account == 1 {
+			release()
+		}
+		if got, err := read(ctx, account, download); err != nil || got != "12345678" ||
+			len(reads) != 2 || <-reads != "bytes=1-6" || <-reads != "bytes=7-8" {
+			t.Fatalf("账号 %d 大分片读取错误，内容=%q err=%v", account, got, err)
+		}
+	}
+}
 
 func TestProxyStreamUsesDriverConcurrencyAndPreservesOrder(t *testing.T) {
 	const partSize = 64 * 1024

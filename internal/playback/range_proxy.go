@@ -34,6 +34,7 @@ type linkHolder struct {
 	ua             string
 	playback       bool
 	skipRangeLimit bool
+	fullDownload   bool
 	refreshLeft    int
 	generation     int64
 }
@@ -82,7 +83,12 @@ func (s *Service) streamUpstreamBody(ctx context.Context, w io.Writer, lh *linkH
 	if partSize <= 0 {
 		partSize = defaultPartSize
 	}
-	concurrency := lh.snapshot().Concurrency
+	link := lh.snapshot()
+	if lh.fullDownload && link.TransferChunkSize > 0 {
+		// 大分片直接流式写入，避免并行预取时整片驻留内存。
+		return s.streamUpstreamSpan(ctx, w, lh, start, end, link.TransferChunkSize)
+	}
+	concurrency := link.Concurrency
 	if concurrency <= 1 {
 		return s.streamUpstreamSpan(ctx, w, lh, start, end, partSize)
 	}
@@ -220,6 +226,13 @@ func writeAll(w io.Writer, data []byte) error {
 
 func (s *Service) pipeUpstreamRange(ctx context.Context, w io.Writer, lh *linkHolder, start, end int64) error {
 	link := lh.snapshot()
+	if lh.fullDownload && link.SerialProxyDownload {
+		release, err := s.downloadLimits.acquireBlocking(ctx, lh.accountID, 1)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	for try := 0; try < 2; try++ {
 		resp, err := s.doRangeRequest(ctx, lh.accountID, link, start, end, lh.skipRangeLimit)
 		if err != nil {

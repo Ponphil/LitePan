@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 
 	"litepan/internal/domain"
 	"litepan/internal/playback"
@@ -85,12 +87,12 @@ func (h *Handler) downloadFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	fileID := r.URL.Query().Get("file_id")
+	query := r.URL.Query()
+	fileID := query.Get("file_id")
 	if fileID == "" {
 		writeErr(w, domain.Errorf(domain.CodeValidation, "缺少 file_id"))
 		return
 	}
-	query := r.URL.Query()
 	req := playback.Request{AccountID: accID, FileID: fileID}
 	intent := playback.Intent{
 		ForceProxy: query.Get("force_proxy") == "1",
@@ -116,7 +118,28 @@ func (h *Handler) downloadFile(w http.ResponseWriter, r *http.Request) {
 		writeOK(w, map[string]any{"url": res.Link.URL})
 		return
 	}
+	intent.FullDownload = isFileDownload(query, r.UserAgent())
 	if err := h.playback.ServeHTTP(w, r, req, intent); err != nil {
 		writeErr(w, err)
 	}
+}
+
+func isFileDownload(query url.Values, ua string) bool {
+	if query.Get("inline") == "1" || query.Get("hls") == "1" {
+		return false
+	}
+	if query.Get("download") == "1" {
+		return true
+	}
+	// 文本、字幕等预览只带 force_proxy。仅对意图不明的旧链接识别专用下载器。
+	if query.Get("force_proxy") == "1" {
+		return false
+	}
+	ua = strings.ToLower(ua)
+	for _, marker := range []string{"aria2/", "aria2-next/", "neatdownloadmanager", "neat download manager", "internet download manager", "idm/"} {
+		if strings.Contains(ua, marker) {
+			return true
+		}
+	}
+	return false
 }

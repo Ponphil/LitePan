@@ -19,6 +19,7 @@ type Service struct {
 	clientHTTP1    *http.Client
 	clientH2       *http.Client
 	rangeLimits    accountRangeLimiter
+	downloadLimits accountRangeLimiter
 	transferLimits accountRangeLimiter
 	resolveHook    DownloadResolverHook
 	log            *slog.Logger

@@ -25,6 +25,7 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, req Reques
 	lh := newLinkHolder(s, res.Link, req.AccountID, req.FileID, ua)
 	lh.playback = intent.allowsPlaybackResolve()
 	lh.skipRangeLimit = intent.SkipRangeLimit
+	lh.fullDownload = intent.FullDownload
 	partSize := res.Link.ChunkSize
 	if partSize <= 0 {
 		partSize = defaultPartSize

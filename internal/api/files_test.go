@@ -1,10 +1,37 @@
 package api
 
 import (
+	"net/url"
 	"testing"
 
 	"litepan/internal/domain"
 )
+
+func TestFileDownloadIntent(t *testing.T) {
+	for _, tc := range []struct {
+		query, ua string
+		want      bool
+	}{
+		{"download=1", "Chrome", true},
+		{"download=1&force_proxy=1", "Chrome", true},
+		{"inline=1&download=1", "aria2/1.37", false},
+		{"hls=1", "aria2/1.37", false},
+		{"force_proxy=1", "IDM/6", false},
+		{"", "aria2/1.37", true},
+		{"", "Aria2-Next/2.8.6", true},
+		{"", "NeatDownloadManager V 1.3", true},
+		{"", "Internet Download Manager", true},
+		{"", "IDM/6", true},
+		{"", "Mozilla/5.0 Chrome Quark Thunder 115Browser", false},
+		{"", "curl/8", false},
+		{"", "", false},
+	} {
+		query, _ := url.ParseQuery(tc.query)
+		if got := isFileDownload(query, tc.ua); got != tc.want {
+			t.Errorf("query=%q UA=%q 完整下载=%t", tc.query, tc.ua, got)
+		}
+	}
+}
 
 func TestFavoriteItemsFromDTOPreservesIDs(t *testing.T) {
 	items := favoriteItemsFromDTO([]favoriteItemDTO{

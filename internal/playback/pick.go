@@ -18,6 +18,7 @@ type Intent struct {
 	WebDAV       bool
 	ETag         string // 协议出口已解析的资源版本标识。
 	OriginalFile bool
+	FullDownload bool // 只影响代理读取方式，原文件取帧等请求不属于完整下载。
 	// OmitRedirectBody：302 不附带 HTML 跳转页，供把响应体长度当作资源长度的下载器使用。
 	OmitRedirectBody bool
 	// SkipRangeLimit：绕过同账号 Range 并发限流（视频海报取帧用）。

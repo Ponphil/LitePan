@@ -86,7 +86,7 @@ func (h *Handler) downloadSignedFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := playback.Request{AccountID: ticket.AccountID, FileID: ticket.FileID}
-	if err := h.playback.ServeHTTP(w, r, req, playback.Intent{OriginalFile: true, OmitRedirectBody: true}); err != nil {
+	if err := h.playback.ServeHTTP(w, r, req, playback.Intent{OriginalFile: true, FullDownload: true, OmitRedirectBody: true}); err != nil {
 		writeOpenReadError(w, err)
 	}
 }

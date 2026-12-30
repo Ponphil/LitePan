@@ -213,7 +213,9 @@ func TestOpenV1FilesUploadAndContent(t *testing.T) {
 				t.Fatalf("无效链接返回 %d", w.Code)
 			}
 		}
+		var upstreamReads atomic.Int32
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upstreamReads.Add(1)
 			if r.Header.Get("Cookie") != "driver=secret" {
 				t.Error("代理未携带驱动凭据")
 			}
@@ -233,6 +235,7 @@ func TestOpenV1FilesUploadAndContent(t *testing.T) {
 				link.NoCache = true
 			} else {
 				link.Headers = http.Header{"Cookie": {"driver=secret"}}
+				link.ChunkSize, link.TransferChunkSize = 1, 4
 			}
 			return link, true, nil
 		})
@@ -264,6 +267,9 @@ func TestOpenV1FilesUploadAndContent(t *testing.T) {
 		}
 		if got := calls.Load() - 2; got != 1 {
 			t.Errorf("并发代理分段及重试应共用一次取链，实际 %d 次", got)
+		}
+		if got := upstreamReads.Load(); got != 9 {
+			t.Errorf("签名下载的 9 个区间应各读取一次，实际 %d 次", got)
 		}
 		if dirCache.Epoch() != epoch {
 			t.Error("签名下载不应主动失效共享缓存")

@@ -64,7 +64,6 @@ func (d *Driver) ResolveDownload(ctx context.Context, req driver.DownloadRequest
 	}
 	headers := http.Header{}
 	headers.Set("User-Agent", resolveUA(req.UA))
-	headers.Set("Referer", webURL)
 	mode := domain.DownloadRedirect
 	forceProxy := false
 	if strings.EqualFold(strings.TrimSpace(d.add.DownloadMode), "proxy") {

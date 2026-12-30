@@ -24,7 +24,7 @@ function downloadURL(
   accountId: number,
   fileId: string,
   fileName?: string,
-  options: Record<string, string> = {},
+  options: Record<string, string> = { download: "1" },
 ) {
   const params = new URLSearchParams({
     account_id: String(accountId),
