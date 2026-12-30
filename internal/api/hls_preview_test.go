@@ -32,6 +32,35 @@ func (d *hlsPreviewDriver) ResolveDownload(context.Context, driver.DownloadReque
 	return &domain.DownloadInfo{URL: d.url, FileName: "index.m3u8", Size: 100}, nil
 }
 
+func TestDownloadFileOriginalAndPreview(t *testing.T) {
+	svc := playback.NewService(driverexec.New(hlsPreviewProvider{&hlsPreviewDriver{}}, nil), nil)
+	svc.SetDownloadResolverHook(func(_ context.Context, _ int64, _, _, _ string, media bool) (*domain.DownloadInfo, bool, error) {
+		name := "original.mkv"
+		if media {
+			name = "preview.m3u8"
+		}
+		return &domain.DownloadInfo{URL: "https://example.com/" + name, Mode: domain.DownloadRedirect, FileName: name, Size: 100}, true, nil
+	})
+	h := Handler{playback: svc}
+	for _, tc := range []struct {
+		query, ua, name string
+		emptyBody       bool
+	}{
+		{"download=1", "Chrome", "original.mkv", true},
+		{"download=1", "aria2-next/2.8.6", "original.mkv", true},
+		{"download=1&inline=1", "Chrome", "preview.m3u8", false},
+		{"", "aria2/1.37", "preview.m3u8", false},
+	} {
+		r := httptest.NewRequest("GET", "/api/files/download?account_id=1&file_id=f1&"+tc.query, nil)
+		r.Header.Set("User-Agent", tc.ua)
+		w := httptest.NewRecorder()
+		h.downloadFile(w, r)
+		if w.Code != http.StatusFound || w.Header().Get("Location") != "https://example.com/"+tc.name || (w.Body.Len() == 0) != tc.emptyBody {
+			t.Errorf("%s %s 跳转异常：%d %s 正文 %d 字节", tc.query, tc.ua, w.Code, w.Header().Get("Location"), w.Body.Len())
+		}
+	}
+}
+
 func TestDownloadFileHLSRedirectsToSignedGateway(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")

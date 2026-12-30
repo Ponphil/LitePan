@@ -203,6 +203,10 @@ func migrateLegacyAI(values map[string]string) error {
 
 // 仅设置恢复晚于数据库迁移，旧包里的代理散键不会经过 0028，这里补做同样迁移。
 func migrateLegacyProxy(values map[string]string) {
+	// 新备份可能同时含有为回滚保留的旧键，不能从中补回旧密码。
+	if _, ok := values[settings.KeyGlobalProxyURL]; ok {
+		return
+	}
 	for oldKey, newKey := range map[string]string{
 		"mo_proxy_url":      settings.KeyGlobalProxyURL,
 		"mo_proxy_username": settings.KeyGlobalProxyUsername,
@@ -250,7 +254,20 @@ func applyStagedRestore(ctx context.Context, dataDir, dbPath, stageDir string, p
 				delete(values, key)
 			}
 		}
-		return prepareRestoreDatabase(ctx, dbPath, values, adminTwoFactorKeys)
+		// 仅设置备份不保存未修改的默认值，代理地址与凭据必须整组替换。
+		remove := adminTwoFactorKeys
+		proxyKeys := []string{
+			settings.KeyGlobalProxyEnabled, settings.KeyGlobalProxyURL,
+			settings.KeyGlobalProxyUsername, settings.KeyGlobalProxyPassword,
+			settings.KeyGlobalProxyBypass, settings.KeyMOUseGlobalProxy,
+		}
+		for _, key := range proxyKeys {
+			if _, ok := values[key]; ok {
+				remove = append(proxyKeys, adminTwoFactorKeys...)
+				break
+			}
+		}
+		return prepareRestoreDatabase(ctx, dbPath, values, remove)
 	}
 	if err := atomicReplaceFile(filepath.Join(stageDir, "database", "litepan.db"), dbPath, 0o600); err != nil {
 		return fmt.Errorf("replace database: %w", err)

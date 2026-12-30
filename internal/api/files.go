@@ -119,6 +119,11 @@ func (h *Handler) downloadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	intent.FullDownload = isFileDownload(query, r.UserAgent())
+	// 旧链接的下载器 UA 只影响代理分片，显式下载才跳过播放解析。
+	if intent.FullDownload && query.Get("download") == "1" {
+		intent.OriginalFile = true
+		intent.OmitRedirectBody = true
+	}
 	if err := h.playback.ServeHTTP(w, r, req, intent); err != nil {
 		writeErr(w, err)
 	}

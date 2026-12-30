@@ -210,6 +210,7 @@ func Probe(ctx context.Context, cfg Config, target string) ProbeResult {
 		return ProbeResult{Message: "缺少测试目标"}
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	defer transport.CloseIdleConnections()
 	transport.Proxy = http.ProxyURL(parsed)
 	transport.TLSHandshakeTimeout = 6 * time.Second
 	client := &http.Client{Transport: transport, Timeout: 8 * time.Second}
