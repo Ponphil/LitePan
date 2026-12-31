@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -233,13 +234,6 @@ func (p *Planner) planGroupDirectory(
 ) (promotedMovieParent, targetWorkRef string) {
 	tmdbID := tmdbInfo.tmdbID
 	groupUID := groupUIDOf(key)
-	parentOfDir := p.parentID
-	if dirs := groupAncestors(key.dirID, items); len(dirs) > 1 {
-		parentOfDir = dirs[len(dirs)-2].ID
-	}
-	if key.dirID == p.parentID && p.cfg.SourceParentID != "" {
-		parentOfDir = p.cfg.SourceParentID
-	}
 
 	promotedMoveTarget := ""
 	if key.mediaKind == "movie" && len(items) > 0 {
@@ -269,10 +263,8 @@ func (p *Planner) planGroupDirectory(
 	}
 
 	if p.actionType == "rename" && key.dirID != "" && newFolderName != "" && key.dirName != "" {
-		targetParentForDir := parentOfDir
-		if promotedMovieParent != "" {
-			targetParentForDir = promotedMovieParent
-		}
+		parentOfDir := cmp.Or(p.scannedDirParents[key.dirID], p.parentID)
+		targetParentForDir := cmp.Or(promotedMovieParent, parentOfDir)
 		needsRename := !rules.IsSameGeneratedName(key.dirName, newFolderName)
 		needsPromote := promotedMovieParent != "" && parentOfDir != promotedMovieParent
 		if needsRename || needsPromote {

@@ -100,6 +100,11 @@ func (p *Planner) collectEntriesUnderDir(dirID, dirName string, ancestors []rule
 	if len(ancestors) == 0 || ancestors[len(ancestors)-1].ID != dirID {
 		ancestors = []rules.Ancestor{{ID: dirID, Name: dirName}}
 	}
+	if ancestors[0].ID == p.parentID && p.cfg.SourceParentID == "" && p.cfg.TargetDirectory != "" {
+		if _, err := p.resolveSelectedDirectory(); err != nil {
+			return nil, err
+		}
+	}
 	for i := range ancestors {
 		p.recordDirMeta(ancestors[:i+1])
 	}

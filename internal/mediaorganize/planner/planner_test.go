@@ -2360,19 +2360,21 @@ func TestQuickRenameIncludesSelectedTVWork(t *testing.T) {
 	}
 }
 
-func TestQuickOrganizeRecognizesShowWithNumberedEpisodes(t *testing.T) {
+func TestOrganizeRecognizesShowWithNumberedEpisodes(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, parent, action, target string
 	}{
 		{name: "上级目录任务", source: "inbox", action: "rename"},
-		{name: "右键整理上级目录", source: "inbox", parent: "root", action: "rename"},
+		{name: "后台原地整理作品", source: "show", action: "rename"},
+		{name: "后台移动整理作品", source: "show", action: "move", target: "library"},
+		{name: "右键整理上级目录", source: "inbox", parent: "0", action: "rename"},
 		{name: "右键原地整理作品", source: "show", parent: "inbox", action: "rename"},
 		{name: "右键移动整理作品", source: "show", parent: "inbox", action: "move", target: "library"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := &stalePlanFS{
 				mockFS: mockFS{dirs: map[string][]domain.FileItem{
-					"root":  {{ID: "inbox", Name: "转存待整理", IsDir: true}},
+					"0":     {{ID: "inbox", Name: "转存待整理", IsDir: true}},
 					"inbox": {{ID: "show", Name: "后会友期", IsDir: true}, {ID: "sibling", Name: "其他作品", IsDir: true}},
 					"show":  {{ID: "ep1", Name: "第01期.mkv"}, {ID: "ep2", Name: "第02期.mkv"}, {ID: "ep3", Name: "第03期.mkv"}},
 				}},
@@ -2389,6 +2391,9 @@ func TestQuickOrganizeRecognizesShowWithNumberedEpisodes(t *testing.T) {
 				"target_directory": "/" + tc.source, "target_directory_id": tc.source,
 				"target_root": "/library", "target_root_id": tc.target,
 				"action_type": tc.action, "media_type": "auto", "rename_marker": "off", "use_tmdb": true, "recursive": true,
+			}
+			if tc.source == "show" {
+				cfg["target_directory"] = "/转存待整理/后会友期"
 			}
 			if tc.parent != "" {
 				data, err := json.Marshal(cfg)
@@ -2412,7 +2417,7 @@ func TestQuickOrganizeRecognizesShowWithNumberedEpisodes(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.source == "show" && fs.refreshes["sibling"] != 0 {
-				t.Fatalf("右键整理作品时不应扫描同级作品：%v", fs.refreshes)
+				t.Fatalf("整理作品时不应扫描同级作品：%v", fs.refreshes)
 			}
 			for episode := 1; episode <= 3; episode++ {
 				id := fmt.Sprintf("ep%d", episode)
@@ -2432,6 +2437,49 @@ func TestQuickOrganizeRecognizesShowWithNumberedEpisodes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSelectedShowPromotesMovieToSibling(t *testing.T) {
+	fs := &mockFS{dirs: map[string][]domain.FileItem{
+		"0":       {{ID: "library", Name: "测试专用", IsDir: true}},
+		"library": {{ID: "show", Name: "一人之下", IsDir: true}},
+		"show": {
+			{ID: "collection", Name: "前五季+番外+剧场版", IsDir: true},
+			{ID: "a", Name: "01 4K.mp4"}, {ID: "b", Name: "02 4K.mp4"}, {ID: "c", Name: "03 4K.mp4"},
+		},
+		"collection": {
+			{ID: "s1", Name: "第1季（2016）4K", IsDir: true},
+			{ID: "s2", Name: "第2季（2017）4K", IsDir: true},
+			{ID: "movie", Name: "锈铁重现（2024）4K", IsDir: true},
+		},
+		"s1":    {{ID: "ep1", Name: "01.mp4"}},
+		"s2":    {{ID: "ep2", Name: "01.mp4"}},
+		"movie": {{ID: "film", Name: "4K.mp4"}},
+	}}
+	for _, parent := range []string{"", "library"} {
+		cfg := planner.TaskConfig{TargetDirectory: "/测试专用/一人之下/", TargetDirectoryID: "show",
+			SourceParentID: parent, ActionType: "rename", RenameMarker: "off"}
+		plan, err := planner.New(t.Context(), fs, 1, cfg, nil, "series", nil, nil, nil, nil).Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var movieRef, filmTarget string
+		for _, a := range plan.Actions {
+			switch a.SourceID {
+			case "movie":
+				if a.Kind == moplan.ActionKindEnsureDir && a.TargetParentID == "library" {
+					movieRef = "ref:" + a.ID
+				}
+			case "film":
+				filmTarget = a.TargetParentID
+			case "a", "b", "c", "library":
+				t.Fatalf("不应处理散集或上级目录：%+v", a)
+			}
+		}
+		if movieRef == "" || filmTarget != movieRef || len(plan.Skipped) != 3 {
+			t.Fatalf("上级 ID=%q，电影目标=%q，文件落点=%q，跳过=%v", parent, movieRef, filmTarget, plan.Skipped)
+		}
 	}
 }
 

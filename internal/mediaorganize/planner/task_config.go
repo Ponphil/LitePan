@@ -13,6 +13,7 @@ func TaskConfigFromMap(cfg map[string]any) TaskConfig {
 	}
 	return TaskConfig{
 		SourceParentID:       strMap(cfg, "source_parent_id"),
+		TargetDirectory:      strMap(cfg, "target_directory"),
 		TargetDirectoryID:    strMap(cfg, "target_directory_id"),
 		TargetRootID:         strMap(cfg, "target_root_id"),
 		DirectToTarget:       rules.SettingBool(cfg["direct_to_target"], false),

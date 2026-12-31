@@ -42,6 +42,7 @@ type Progress struct {
 
 type TaskConfig struct {
 	SourceParentID       string
+	TargetDirectory      string
 	TargetDirectoryID    string
 	TargetRootID         string
 	DirectToTarget       bool

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -426,8 +427,9 @@ func (p *Planner) scanAndPlan(rootID string) error {
 		// 根目录读不到时直接报错，不产出空计划。
 		return domain.Errorf(domain.CodeDriverError, "扫描整理目录失败，请确认账号状态正常、目录仍然存在：%v", err)
 	}
-	if p.cfg.SourceParentID != "" {
-		name, err := p.selectedDirectoryName(rootID)
+	source := strings.Trim(p.cfg.TargetDirectory, "/")
+	if p.cfg.SourceParentID != "" || (source != "" && p.isSelectedWork(path.Base(source), items)) {
+		name, err := p.resolveSelectedDirectory()
 		if err != nil {
 			return err
 		}
@@ -465,13 +467,36 @@ func (p *Planner) scanAndPlan(rootID string) error {
 	return nil
 }
 
-func (p *Planner) selectedDirectoryName(dirID string) (string, error) {
-	items, err := p.listDir(p.cfg.SourceParentID)
+func (p *Planner) resolveSelectedDirectory() (string, error) {
+	parentID := p.cfg.SourceParentID
+	if parentID == "" {
+		// 后台任务只保存所选目录的路径和 ID。按路径找上级，最终用 ID 确认作品目录。
+		parts := strings.Split(strings.Trim(p.cfg.TargetDirectory, "/"), "/")
+		parentID = "0"
+		for _, name := range parts[:len(parts)-1] {
+			items, err := p.listDir(parentID)
+			if err != nil {
+				return "", err
+			}
+			parentID = ""
+			for _, item := range items {
+				if item.IsDir && item.Name == name {
+					parentID = item.ID
+					break
+				}
+			}
+			if parentID == "" {
+				return "", domain.Errorf(domain.CodeNotFound, "找不到整理目录的上级目录，请重新选择")
+			}
+		}
+	}
+	items, err := p.listDir(parentID)
 	if err != nil {
 		return "", fmt.Errorf("读取整理目录的上级目录失败: %w", err)
 	}
 	for _, item := range items {
-		if item.IsDir && item.ID == dirID {
+		if item.IsDir && item.ID == p.parentID {
+			p.cfg.SourceParentID = parentID
 			return item.Name, nil
 		}
 	}
@@ -618,6 +643,8 @@ func (p *Planner) recordDirMeta(ancestors []rules.Ancestor) {
 		p.scannedDirParents[cur.ID] = ancestors[len(ancestors)-2].ID
 	} else if cur.ID != p.parentID {
 		p.scannedDirParents[cur.ID] = p.parentID
+	} else if p.actionType == "rename" {
+		p.scannedDirParents[cur.ID] = p.cfg.SourceParentID
 	}
 }
 
