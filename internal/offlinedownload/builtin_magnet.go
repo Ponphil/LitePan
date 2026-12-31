@@ -676,8 +676,8 @@ func (s *Service) executeBuiltinMagnetDownload(ctx context.Context, taskID strin
 
 	tor.DownloadAll()
 	speed := speedsmoother.NewDefault()
-	lastBytes := tor.BytesCompleted()
 	lastCompletionSync := time.Now()
+	speed.Sample(tor.BytesCompleted(), lastCompletionSync, "magnet")
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 
@@ -689,10 +689,6 @@ func (s *Service) executeBuiltinMagnetDownload(ctx context.Context, taskID strin
 			s.downloadLimiter.configure(builtinSpeedLimitBytes(s.settings))
 			now := time.Now()
 			done := tor.BytesCompleted()
-			delta := done - lastBytes
-			if delta < 0 {
-				delta = 0
-			}
 			displayTotal := totalBytes
 			if displayTotal <= 0 {
 				displayTotal = done
@@ -700,7 +696,7 @@ func (s *Service) executeBuiltinMagnetDownload(ctx context.Context, taskID strin
 			progress := clampProgress(calcBuiltinProgress(done, displayTotal))
 			phase := PhaseDownloading
 			message := "正在下载"
-			speedDisplay := speed.Sample(delta, now, "magnet").Display
+			speedDisplay := speed.Sample(done, now, "magnet").Display
 			if displayTotal > 0 && done >= displayTotal {
 				progress = 99
 				phase = PhaseVerifying
@@ -731,7 +727,6 @@ func (s *Service) executeBuiltinMagnetDownload(ctx context.Context, taskID strin
 				}
 				lastCompletionSync = now
 			}
-			lastBytes = done
 		}
 	}
 	completedBytes = tor.BytesCompleted()

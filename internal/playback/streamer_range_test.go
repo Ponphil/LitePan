@@ -335,6 +335,19 @@ func TestLocalFileRespectsIfRange(t *testing.T) {
 	}
 }
 
+func TestLocalFileUnsatisfiableRange(t *testing.T) {
+	for _, header := range []string{"bytes=10-", "bytes=20-25", "bytes=5-3"} {
+		r := httptest.NewRequest(http.MethodGet, "/movie.bin", nil)
+		r.Header.Set("Range", header)
+		w := httptest.NewRecorder()
+		serveContent(w, r, strings.NewReader("0123456789"), "", "movie.bin", 10, time.Time{})
+		if w.Code != http.StatusRequestedRangeNotSatisfiable || w.Header().Get("Content-Range") != "bytes */10" ||
+			w.Header().Get("Content-Length") == "10" || w.Body.Len() != 0 {
+			t.Fatalf("本地文件 %s 返回 %d %v，响应体长度 %d", header, w.Code, w.Header(), w.Body.Len())
+		}
+	}
+}
+
 func TestLocalFileUsesLiveModTimeForIfRange(t *testing.T) {
 	localPath := filepath.Join(t.TempDir(), "movie.bin")
 	oldMod := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)

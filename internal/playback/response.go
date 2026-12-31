@@ -46,14 +46,21 @@ func serveContent(w http.ResponseWriter, r *http.Request, content io.ReadSeeker,
 	}
 
 	if rangeHdr != "" && size > 0 && ifRangeMatches(r, etag, modTime) {
-		start, end, err := parseSingleRange(rangeHdr, size)
-		if err == nil {
-			if _, err := content.Seek(start, io.SeekStart); err != nil {
+		ranges, err := parseRanges(rangeHdr, size)
+		if err != nil {
+			w.Header().Set("Content-Range", "bytes */"+strconv.FormatInt(size, 10))
+			w.Header().Del("Content-Length")
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		if len(ranges) == 1 {
+			ra := ranges[0]
+			if _, err := content.Seek(ra.start, io.SeekStart); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			sendLen := end - start + 1
-			w.Header().Set("Content-Range", byteRange{start: start, end: end}.contentRange(size))
+			sendLen := ra.length()
+			w.Header().Set("Content-Range", ra.contentRange(size))
 			w.Header().Set("Content-Length", strconv.FormatInt(sendLen, 10))
 			w.WriteHeader(http.StatusPartialContent)
 			copyN(w, content, sendLen)

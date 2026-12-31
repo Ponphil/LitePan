@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -11,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -115,6 +113,10 @@ func (h *Handler) createUploadTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	// 重复的 client_task_id 返回原任务，本次上传的临时文件未被接管。
+	if task.CleanupLocalPath != tempPath {
+		_ = os.Remove(tempPath)
+	}
 	writeJSON(w, http.StatusOK, Resp{Success: true, Message: "上传任务已创建", Data: task})
 }
 
@@ -133,9 +135,7 @@ func saveUploadTemp(dir string, src io.Reader, name string) (string, int64, erro
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", 0, domain.Wrap(domain.CodeInternal, err)
 	}
-	ext := filepath.Ext(name)
-	path := filepath.Join(dir, fmt.Sprintf("%d%s", time.Now().UnixNano(), ext))
-	out, err := os.Create(path)
+	out, err := os.CreateTemp(dir, "*"+filepath.Ext(name))
 	if err != nil {
 		if errors.Is(err, syscall.ENOSPC) || strings.Contains(strings.ToLower(err.Error()), "no space left on device") {
 			return "", 0, domain.Errorf(domain.CodeInternal, "服务器上传缓存目录空间不足，请清理磁盘后重试")
@@ -143,6 +143,7 @@ func saveUploadTemp(dir string, src io.Reader, name string) (string, int64, erro
 		return "", 0, domain.Wrap(domain.CodeInternal, err)
 	}
 	defer out.Close()
+	path := out.Name()
 	n, err := io.Copy(out, src)
 	if err != nil {
 		_ = os.Remove(path)
