@@ -55,9 +55,20 @@ func (m *liveManager) Mount(ctx context.Context, mount *domain.FuseMount) error 
 		b:    b,
 		item: domain.FileItem{ID: mount.RootItemID, Name: "", IsDir: true},
 	}
+	server, err := fs.Mount(mount.MountPoint, root, mountOptions(mount))
+	if err != nil {
+		return domain.Errorf(domain.CodeInternal, "FUSE 挂载失败 (%s): %v", mount.MountPoint, err)
+	}
+	go server.Wait()
+	m.runs[mount.ID] = &runningMount{server: server}
+	return nil
+}
+
+func mountOptions(mount *domain.FuseMount) *fs.Options {
 	opts := &fs.Options{
-		UID: mount.UID,
-		GID: mount.GID,
+		UID:            mount.UID,
+		GID:            mount.GID,
+		RootStableAttr: &fs.StableAttr{Ino: fuse.FUSE_ROOT_ID},
 		MountOptions: fuse.MountOptions{
 			Name:              fmt.Sprintf("litepan-%d", mount.ID),
 			FsName:            "litepan:" + mount.Name,
@@ -73,13 +84,7 @@ func (m *liveManager) Mount(ctx context.Context, mount *domain.FuseMount) error 
 	attrTO := defaultAttrTimeout
 	opts.EntryTimeout = &entryTO
 	opts.AttrTimeout = &attrTO
-	server, err := fs.Mount(mount.MountPoint, root, opts)
-	if err != nil {
-		return domain.Errorf(domain.CodeInternal, "FUSE 挂载失败 (%s): %v", mount.MountPoint, err)
-	}
-	go server.Wait()
-	m.runs[mount.ID] = &runningMount{server: server}
-	return nil
+	return opts
 }
 
 func (m *liveManager) Unmount(_ context.Context, id int64) error {

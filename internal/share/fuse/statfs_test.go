@@ -7,8 +7,25 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
+
+	"litepan/internal/domain"
 )
+
+func TestMountRootInode(t *testing.T) {
+	mount := &domain.FuseMount{ID: 7, AccountID: 3}
+	root := &cloudDir{b: &backend{mount: mount}}
+	raw := fs.NewNodeFS(root, mountOptions(mount))
+	in := fuse.GetAttrIn{InHeader: fuse.InHeader{NodeId: fuse.FUSE_ROOT_ID}}
+	var out fuse.AttrOut
+	if status := raw.GetAttr(nil, &in, &out); status != fuse.OK {
+		t.Fatalf("读取挂载根目录属性失败，返回 %v", status)
+	}
+	if out.Ino != fuse.FUSE_ROOT_ID {
+		t.Fatalf("根目录 inode 为 %d，期望 %d", out.Ino, fuse.FUSE_ROOT_ID)
+	}
+}
 
 func TestVirtualStatfsReportsWritableCapacity(t *testing.T) {
 	var out fuse.StatfsOut
