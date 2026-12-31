@@ -115,9 +115,6 @@ func (t *Tracker) Sample(totalBytes int64, now time.Time, phaseKey string) Sampl
 		t.phaseKey = phaseKey
 		t.anchorAt = now
 		t.anchorBytes = totalBytes
-		if totalBytes > 0 {
-			t.activeAt = now
-		}
 		t.appendWindow(now, totalBytes)
 		return Sample{}
 	}
@@ -227,26 +224,13 @@ func (t *Tracker) decayDisplay(now time.Time, force bool) Sample {
 	if t.display <= 0 {
 		return Sample{Display: t.display}
 	}
-	activeAt := t.activeAt
-	if activeAt.IsZero() {
-		activeAt = t.anchorAt
-	}
-	idleFor := now.Sub(activeAt)
-	if !force && idleFor < t.cfg.IdleGrace {
-		return Sample{Display: t.display}
-	}
-	factor := 1.0
-	if force {
-		factor = 0.25
-	} else {
-		decayFor := idleFor - t.cfg.IdleGrace
+	factor := 0.25
+	if !force {
+		decayFor := now.Sub(t.activeAt) - t.cfg.IdleGrace
 		if decayFor <= 0 {
 			return Sample{Display: t.display}
 		}
-		factor = 1 - decayFor.Seconds()/t.cfg.IdleDecay.Seconds()
-		if factor < 0 {
-			factor = 0
-		}
+		factor = max(0, 1-decayFor.Seconds()/t.cfg.IdleDecay.Seconds())
 	}
 	t.display *= factor
 	if t.display < 32*1024 {

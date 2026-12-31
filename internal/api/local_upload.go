@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -294,7 +293,7 @@ func (h *Handler) createLocalUploadTasks(w http.ResponseWriter, r *http.Request)
 			writeErr(w, domain.Errorf(domain.CodeValidation, "路径超出映射目录范围：%s", item.RelPath))
 			return
 		}
-		collected, err := buildLocalUploadSources(abs, rel, item.IsDir)
+		collected, err := buildLocalUploadSources(abs, item.IsDir)
 		if err != nil {
 			writeErr(w, domain.Errorf(domain.CodeDriverError, "遍历目录失败：%v", err))
 			return
@@ -471,17 +470,14 @@ type localUploadSource struct {
 	relPath string
 }
 
-func buildLocalUploadSources(abs, rel string, isDir bool) ([]localUploadSource, error) {
+func buildLocalUploadSources(abs string, isDir bool) ([]localUploadSource, error) {
 	if !isDir {
 		if isSystemJunkFile(filepath.Base(abs)) {
 			return nil, nil
 		}
 		return []localUploadSource{{abs: abs, relPath: filepath.Base(abs)}}, nil
 	}
-	rootName := strings.Trim(path.Base(strings.Trim(rel, "/")), "/")
-	if rootName == "" || rootName == "." {
-		rootName = strings.Trim(filepath.Base(abs), string(filepath.Separator))
-	}
+	rootName := filepath.Base(abs)
 	sources := make([]localUploadSource, 0)
 	if err := filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -624,13 +620,9 @@ func (h *Handler) ensureLocalUploadTargetDir(
 }
 
 func cleanRelativePath(p string) string {
-	p = strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")
-	p = strings.Trim(p, "/")
-	if p == "" {
-		return ""
-	}
+	p = strings.Trim(strings.ReplaceAll(p, "\\", "/"), "/")
 	cleaned := filepath.Clean(filepath.FromSlash(p))
-	if cleaned == "." || strings.HasPrefix(cleaned, "..") {
+	if cleaned == "." || !filepath.IsLocal(cleaned) {
 		return ""
 	}
 	return filepath.ToSlash(cleaned)

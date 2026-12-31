@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -1885,5 +1886,33 @@ func TestCrossTransferDownloadUsesConcurrentRanges(t *testing.T) {
 	task, ok := m.Get(context.Background(), taskID)
 	if !ok || task.Status != StatusPending || task.Phase != PhaseUploading || task.DownloadedBytes != totalSize {
 		t.Fatalf("task=%+v ok=%v", task, ok)
+	}
+}
+
+func TestUploadCleanupPreservesPathSpaces(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 普通路径不能区分尾空格")
+	}
+	for _, mode := range []string{CleanupLocalPathOnSuccess, CleanupLocalTreeOnSuccess} {
+		t.Run(mode, func(t *testing.T) {
+			prefix := filepath.Join(t.TempDir(), "任务")
+			root := prefix + " "
+			for _, dir := range []string{prefix, root} {
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			file := filepath.Join(root, "电影.mkv ")
+			if err := os.WriteFile(file, []byte("test"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			new(Manager).cleanupLocalSource(file, root, mode)
+			if _, err := os.Stat(prefix); err != nil {
+				t.Errorf("不应清理相邻的同名目录，错误 %v", err)
+			}
+			if _, err := os.Stat(root); !os.IsNotExist(err) {
+				t.Errorf("应清理名称以空格结尾的任务目录，错误 %v", err)
+			}
+		})
 	}
 }

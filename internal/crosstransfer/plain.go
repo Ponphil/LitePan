@@ -3,7 +3,6 @@ package crosstransfer
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -108,7 +107,7 @@ func (s *Service) enqueuePlain(ctx context.Context, in EnqueuePlainInput, emit f
 				continue
 			}
 		}
-		if _, createErr := s.enqueueRelay(ctx, upload.CreateParams{
+		if createErr := s.enqueueRelay(ctx, upload.CreateParams{
 			BatchID:           batchID,
 			BatchName:         "跨盘普传",
 			AccountID:         in.TargetAccountID,
@@ -119,7 +118,7 @@ func (s *Service) enqueuePlain(ctx context.Context, in EnqueuePlainInput, emit f
 			SourceAccountName: in.SourceAccountName,
 			SourceDriverType:  in.SourceDriverType,
 			SourceFileID:      f.id,
-			RelPath:           joinPlainRelPath(f.relDir, f.name),
+			RelPath:           f.relPath,
 			RelDir:            f.relDir,
 			TargetPath:        in.TargetParentID,
 			TargetDisplayPath: in.TargetDisplayPath,
@@ -230,7 +229,7 @@ func (s *Service) enumeratePlainSourcesProgress(ctx context.Context, sourceAccou
 	for _, source := range roots {
 		queue = append(queue, plainScanNode{
 			id:     source.ParentID,
-			relDir: strings.TrimSuffix(sourceRootPrefix(source.DisplayPath), "/"),
+			relDir: sourceRootName(source.DisplayPath),
 			depth:  0,
 		})
 	}
@@ -269,7 +268,7 @@ func (s *Service) enumeratePlainSourcesProgress(ctx context.Context, sourceAccou
 				if item.IsDir {
 					child := plainScanNode{
 						id:     item.ID,
-						relDir: joinPlainRelDir(outcome.node.relDir, item.Name),
+						relDir: joinPlainRelPath(outcome.node.relDir, item.Name),
 						depth:  outcome.node.depth + 1,
 					}
 					childDirs = append(childDirs, child)
@@ -310,11 +309,4 @@ func (s *Service) enumeratePlainSourcesProgress(ctx context.Context, sourceAccou
 		}
 	}
 	return acc, nil
-}
-
-func joinPlainRelDir(prefix, name string) string {
-	if prefix == "" {
-		return name
-	}
-	return prefix + "/" + name
 }

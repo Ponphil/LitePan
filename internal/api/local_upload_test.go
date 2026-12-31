@@ -1,13 +1,31 @@
 package api
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
+	"testing/iotest"
+
+	"litepan/internal/adminauth"
+	"litepan/internal/settings"
+	"litepan/pkg/security"
 )
 
 func TestCleanRelativePath(t *testing.T) {
 	cases := map[string]string{
+		" 片库/电影.mkv ":      " 片库/电影.mkv ",
+		"电影 ":              "电影 ",
+		"..预告/片花.mp4":      "..预告/片花.mp4",
+		"子目录/../../越界":     "",
+		"..":               "",
 		"媒体库/电影.mkv":       "媒体库/电影.mkv",
 		"/媒体库/电影.mkv":      "媒体库/电影.mkv",
 		"媒体库\\电影.mkv":      "媒体库/电影.mkv",
@@ -97,7 +115,7 @@ func TestBuildLocalUploadSourcesForSelectedFolderKeepsOnlySelectedFolderAsRoot(t
 		t.Fatal(err)
 	}
 
-	sources, err := buildLocalUploadSources(selectedDir, "资料/个人资料/工作/A项目", true)
+	sources, err := buildLocalUploadSources(selectedDir, true)
 	if err != nil {
 		t.Fatalf("buildLocalUploadSources error = %v", err)
 	}
@@ -124,7 +142,7 @@ func TestBuildLocalUploadSourcesForSingleFileKeepsRootTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sources, err := buildLocalUploadSources(filePath, "资料/个人资料/工作/单文件.txt", false)
+	sources, err := buildLocalUploadSources(filePath, false)
 	if err != nil {
 		t.Fatalf("buildLocalUploadSources error = %v", err)
 	}
@@ -247,5 +265,83 @@ func TestResolveLocalUploadBrowseDirRejectsEscapingSymlink(t *testing.T) {
 	}
 	if _, err := resolveLocalUploadBrowseDir(root, filepath.Join(root, "outside-link")); err == nil {
 		t.Fatal("指向映射目录外的目录链接未被拒绝")
+	}
+}
+
+func TestSaveUploadTemp(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		fail error
+	}{
+		{"写入中止", io.ErrUnexpectedEOF},
+		{"空间不足", &os.PathError{Op: "write", Path: "tmp", Err: syscall.ENOSPC}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(tc.fail))
+			if _, _, err := saveUploadTemp(dir, src, "video.mp4"); err == nil {
+				t.Fatal("错误地接受了未写完的上传文件")
+			} else if errors.Is(tc.fail, syscall.ENOSPC) && !strings.Contains(err.Error(), "空间不足") {
+				t.Fatalf("未提示空间不足，得到 %v", err)
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatalf("写入失败应移除临时文件，得到 %v，错误 %v", files, err)
+			}
+		})
+	}
+	for _, data := range [][]byte{nil, []byte("video")} {
+		path, n, err := saveUploadTemp(dir, bytes.NewReader(data), "movie.mp4")
+		if err != nil || n != int64(len(data)) || filepath.Ext(path) != ".mp4" {
+			t.Fatalf("保存临时文件失败，路径 %q，大小 %d，错误 %v", path, n, err)
+		}
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("临时文件内容 %q，错误 %v", got, err)
+		}
+	}
+}
+
+type uploadConcurrencyRepo struct {
+	announcementConfigRepo
+	writes int
+}
+
+func (r *uploadConcurrencyRepo) SetMany(ctx context.Context, values map[string]string) error {
+	if _, ok := values[settings.KeyUploadTaskConcurrency]; ok {
+		r.writes++
+	}
+	for k, v := range values {
+		if err := r.Set(ctx, k, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestUploadConcurrencySavedOnce(t *testing.T) {
+	repo := &uploadConcurrencyRepo{}
+	repo.values = map[string]string{
+		adminauth.KeyAdminUsername: "tester",
+		adminauth.KeyAdminPassword: security.HashPassword("test-only"),
+	}
+	cfg, err := settings.New(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := adminauth.New(repo, []byte("test-key"), nil)
+	h := &Handler{adminAuth: auth, settings: cfg}
+	for _, tc := range []struct {
+		save http.HandlerFunc
+		body string
+		want int
+	}{
+		{h.adminUpdateCredentials, `{"upload_task_concurrency":2}`, 2},
+		{h.updateUploadRuntime, `{"concurrency":4}`, 4},
+	} {
+		repo.writes = 0
+		w := httptest.NewRecorder()
+		tc.save(w, httptest.NewRequest(http.MethodPut, "/", strings.NewReader(tc.body)))
+		if w.Code != http.StatusOK || repo.writes != 1 || cfg.Int(settings.KeyUploadTaskConcurrency) != tc.want {
+			t.Fatalf("并发数目标 %d，写入 %d 次，运行值 %d，HTTP %d", tc.want, repo.writes, cfg.Int(settings.KeyUploadTaskConcurrency), w.Code)
+		}
 	}
 }

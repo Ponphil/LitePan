@@ -66,7 +66,7 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 
 	resume := normalize189ResumeState(req.ResumeState, space, parentID, requestedName, fileSize, partSize, uploadHashInfo{})
 	hadResumeCandidate := resume != nil
-	targetName := requestedName
+	var targetName string
 	if resume != nil {
 		targetName = resume.targetName
 	} else {
@@ -105,11 +105,8 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 	emptyFile := fileSize == 0
 	singlePart := len(hashInfo.partInfos) == 1
 	var uploadFileID string
-	rapid := false
 	if resume != nil {
-		targetName = resume.targetName
 		uploadFileID = resume.uploadFileID
-		rapid = resume.rapid
 		uploaded := uploadutil.UploadedBytesByParts(fileSize, partSize, resume.completedParts)
 		uploadutil.NotifyProgress(req.OnProgress, uploaded, fileSize, "正在继续上传到天翼云盘")
 	} else {
@@ -138,7 +135,7 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 		if uploadFileID == "" {
 			return nil, domain.Errorf(domain.CodeDriverError, "天翼云盘未返回上传会话信息")
 		}
-		rapid = anyInt(initData["fileDataExists"]) == 1 || anyInt(initResp["fileDataExists"]) == 1
+		rapid := anyInt(initData["fileDataExists"]) == 1 || anyInt(initResp["fileDataExists"]) == 1
 		resume = &cloud189ResumeCtx{
 			space:          space,
 			parentID:       parentID,
@@ -154,7 +151,7 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 		}
 		persist189ResumeState(req.OnResumeState, resume)
 	}
-	if !rapid && !emptyFile {
+	if !resume.rapid && !emptyFile {
 		totalParts := len(hashInfo.partInfos)
 		uploaded := uploadutil.UploadedBytesByParts(fileSize, partSize, resume.completedParts)
 		for index, partInfo := range hashInfo.partInfos {

@@ -814,34 +814,28 @@ async function confirmLargeBatch(scan: ScanResult): Promise<boolean> {
   }
 }
 
-function createFileRunContext(fileList: ProbeFile[]) {
-  const nodeMap: Record<string, CrossTransferTreeNode> = {}
-  const walk = (nodes: CrossTransferTreeNode[] | null | undefined) => {
-    for (const n of nodes || []) {
-      if (n.type === 'dir') walk(n.children)
-      else if (n.rel_path) nodeMap[n.rel_path] = n
+function createFileRunContext() {
+  // 扫描清单与树中的文件同序，试探和执行按请求顺序逐项返回。同路径也可能对应不同文件。
+  const nodes: CrossTransferTreeNode[] = []
+  const walk = (list: CrossTransferTreeNode[] | null | undefined) => {
+    for (const node of list || []) {
+      if (node.type === 'dir') walk(node.children)
+      else nodes.push(node)
     }
   }
   walk(srcTree.value)
-  const orderedPaths = fileList.map(f => f.rel_path)
-  const setNodeRun = (relPath: string, run: boolean) => {
-    const node = nodeMap[relPath]
-    if (!node) return
-    if (run) node.state = 'run'
-    else delete node.state
-  }
-  const clearAllRun = () => {
-    for (const p of orderedPaths) setNodeRun(p, false)
-  }
-  const scrollToFile = (relPath: string) => {
+  let active: CrossTransferTreeNode | undefined
+  const setRunning = (index?: number) => {
+    if (active) delete active.state
+    active = index === undefined ? undefined : nodes[index]
+    if (!active) return
+    active.state = 'run'
     nextTick(() => {
-      const root = srcTreeRef.value
-      if (!root || !relPath) return
-      const el = root.querySelector(`[data-rel-path="${CSS.escape(relPath)}"]`)
-      if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      srcTreeRef.value?.querySelector('.tnode.file.probing')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
     })
   }
-  return { nodeMap, orderedPaths, setNodeRun, clearAllRun, scrollToFile }
+  setRunning(0)
+  return { nodes, setRunning }
 }
 
 const matrixOpen = ref(false)
@@ -1028,12 +1022,7 @@ async function probe() {
   }
 
   const orderedProbeFiles = probeFiles.value
-  const { nodeMap, orderedPaths, setNodeRun, clearAllRun, scrollToFile } = createFileRunContext(orderedProbeFiles)
-  if (orderedPaths.length) {
-    setNodeRun(orderedPaths[0], true)
-    scrollToFile(orderedPaths[0])
-  }
-
+  const { nodes, setRunning } = createFileRunContext()
   let processed = 0
   const probeErrors = new Set<string>()
   let streamError = ''
@@ -1051,36 +1040,19 @@ async function probe() {
         hash: f.hash,
       })),
     }, abortCtrl.value?.signal) as AsyncGenerator<ProbeStreamEvent>) {
-      if (msg.event === "hashing") {
-        const relPath = String(msg.rel_path || "");
-        if (relPath) {
-          setNodeRun(relPath, true);
-          scrollToFile(relPath);
-        }
-      } else if (msg.event === "item") {
-        const relPath = String(msg.rel_path || "");
-        const node = nodeMap[relPath];
+      if (msg.event === "item") {
+        const node = nodes[processed]
         if (msg.hash) {
-          // ProbeStream 按请求顺序逐项返回，同路径的文件不能共用一条哈希记录。
-          const file = orderedProbeFiles[processed];
-          if (file?.rel_path === relPath) file.hash = String(msg.hash);
-          if (node) node.hash = String(msg.hash);
+          orderedProbeFiles[processed].hash = msg.hash
+          node.hash = msg.hash
         }
-        setNodeRun(relPath, false);
-        if (node) {
-          node.reuse = msg.reuse;
-          delete node.state;
-        }
-        if (msg.error) probeErrors.add(String(msg.error));
-        if (msg.reuse) metrics.ok++;
-        else metrics.no++;
-        processed++;
-        barWidth.value = metrics.total ? Math.round((processed / metrics.total) * 100) : 0;
-        const nextPath = orderedPaths[processed];
-        if (nextPath) {
-          setNodeRun(nextPath, true);
-          scrollToFile(nextPath);
-        }
+        node.reuse = msg.reuse
+        if (msg.error) probeErrors.add(msg.error)
+        if (msg.reuse) metrics.ok++
+        else metrics.no++
+        processed++
+        barWidth.value = metrics.total ? Math.round((processed / metrics.total) * 100) : 0
+        setRunning(processed)
       } else if (msg.event === "end") {
         metrics.ok = Number(msg.ok || 0);
         metrics.no = Number(msg.no || 0);
@@ -1102,7 +1074,7 @@ async function probe() {
     else notify('error', '试探失败: ' + errorMessage(e))
   } finally {
     abortCtrl.value = null
-    clearAllRun()
+    setRunning()
     phaseStatus.value = ''
     running.value = ''
     setTimeout(() => { barWidth.value = 0 }, 500)
@@ -1143,13 +1115,9 @@ async function start() {
     return
   }
 
-  const { nodeMap, orderedPaths, setNodeRun, clearAllRun, scrollToFile } = createFileRunContext(files)
-  if (orderedPaths.length) {
-    setNodeRun(orderedPaths[0], true)
-    scrollToFile(orderedPaths[0])
-  }
-
-  const allResults: TransferResult[] = []
+  const { nodes, setRunning } = createFileRunContext()
+  const rapidFiles: ProbeFile[] = []
+  let skipped = 0
   let processed = 0
   barWidth.value = 20
   try {
@@ -1177,65 +1145,25 @@ async function start() {
       if (msg.event === 'start') {
         metrics.done = 0
       } else if (msg.event === 'item') {
-        const relPath = msg.rel_path
-        allResults.push({
-          rel_path: msg.rel_path,
-          name: msg.name,
-          success: msg.success,
-          mode: msg.mode,
-          file_id: msg.file_id,
-          error: msg.error,
-        })
-        setNodeRun(relPath, false)
-        const node = nodeMap[relPath]
-        if (node) {
-          if (msg.mode === 'rapid' && msg.success) {
-            node.reuse = true
-            node.transferred = true
-            delete node.relay
-            delete node.skipped
-            delete node.transferError
-          } else if (msg.mode === 'rapid') {
-            node.reuse = false
-            delete node.transferred
-            delete node.relay
-            delete node.skipped
-            delete node.transferError
-          } else if (msg.mode === 'relay') {
-            node.relay = true
-            delete node.skipped
-            delete node.transferError
-          } else if (msg.mode === 'skip' && msg.success) {
-            node.skipped = true
-            delete node.relay
-            delete node.transferError
-          } else if (msg.mode === 'error') {
-            node.transferError = String(msg.error || '传输失败')
-            delete node.transferred
-            delete node.relay
-            delete node.skipped
-          }
-          delete node.state
-        }
-        if (msg.mode === 'rapid' && msg.success) {
+        const node = nodes[processed]
+        node.transferred = msg.mode === 'rapid' && msg.success
+        node.relay = msg.mode === 'relay'
+        node.skipped = msg.mode === 'skip' && msg.success
+        node.transferError = msg.mode === 'error' ? msg.error || '传输失败' : undefined
+        if (msg.mode === 'rapid' || node.relay) node.reuse = node.transferred
+        if (node.transferred) {
           metrics.done++
-          applyTransferResults([msg])
+          rapidFiles.push(files[processed])
         }
+        if (node.skipped) skipped++
         processed++
-        barWidth.value = files.length ? Math.round(20 + processed / files.length * 75) : 100
-        const nextPath = orderedPaths[processed]
-        if (nextPath) {
-          setNodeRun(nextPath, true)
-          scrollToFile(nextPath)
-        }
+        barWidth.value = Math.round(20 + processed / files.length * 75)
+        setRunning(processed)
       } else if (msg.event === 'end') {
         metrics.done = msg.rapid_done ?? msg.done ?? metrics.done
         metrics.ok = metrics.done
-        const skipped = allResults.filter(r => r.mode === 'skip' && r.success).length
         metrics.no = Math.max(0, files.length - metrics.done - (msg.relay_queued || 0) - skipped)
-        const rapidResults = allResults.filter(r => r.mode === 'rapid' && r.success)
-        buildDstTree(rapidResults, files)
-        markRelayQueued(allResults)
+        buildDstTree(rapidFiles)
         barWidth.value = 100
         const relayQueued = msg.relay_queued || 0
         const skipText = skipped > 0 ? `，跳过 ${skipped}` : ''
@@ -1256,7 +1184,7 @@ async function start() {
     else notify('error', '传输失败: ' + errorMessage(e))
   } finally {
     abortCtrl.value = null
-    clearAllRun()
+    setRunning()
     phaseStatus.value = ''
     running.value = ''
     setTimeout(() => { barWidth.value = 0 }, 600)
@@ -1278,32 +1206,8 @@ function decorateTree(nodes: CrossTransferTreeNode[] | null | undefined) {
     }
   }
 }
-function markRelayQueued(results: TransferResult[]) {
-  const relayPaths = new Set(results.filter(r => r.mode === 'relay').map(r => r.rel_path))
-  const walk = (nodes: CrossTransferTreeNode[] | null | undefined) => {
-    for (const n of nodes || []) {
-      if (n.type === 'dir') walk(n.children)
-      else if (n.rel_path && relayPaths.has(n.rel_path)) {
-        n.reuse = false
-        n.relay = true
-      }
-    }
-  }
-  walk(srcTree.value)
-}
 
-function applyTransferResults(results: TransferResult[]) {
-  const okPaths = new Set(results.filter(r => r.success).map(r => r.rel_path))
-  const walk = (nodes: CrossTransferTreeNode[] | null | undefined) => {
-    for (const n of nodes || []) {
-      if (n.type === 'dir') walk(n.children)
-      else if (n.rel_path && okPaths.has(n.rel_path)) n.transferred = true
-    }
-  }
-  walk(srcTree.value)
-}
-function buildDstTree(results: TransferResult[], files: ProbeFile[]) {
-  const fileByPath = Object.fromEntries(files.map(f => [f.rel_path, f]))
+function buildDstTree(files: ProbeFile[]) {
   const tree: CrossTransferTreeNode[] = []
   const ensureDir = (segments: string[]): CrossTransferTreeNode[] => {
     let list = tree
@@ -1316,11 +1220,9 @@ function buildDstTree(results: TransferResult[], files: ProbeFile[]) {
     }
     return parent ? parent.children! : tree
   }
-  results.filter(r => r.success).forEach((r, idx) => {
-    const f = fileByPath[r.rel_path] || {}
-    const segments = (f.rel_dir || '').split('/').filter(Boolean)
-    const bucket = ensureDir(segments)
-    bucket.push({ id: 'f_' + idx, type: 'file', name: r.name, size: f.size || 0 })
+  files.forEach((file, idx) => {
+    const bucket = ensureDir(file.rel_dir.split('/').filter(Boolean))
+    bucket.push({ id: 'f_' + idx, type: 'file', name: file.name, size: file.size })
   })
   dstTree.value = tree.length ? tree : null
 }

@@ -102,18 +102,8 @@ type ExecuteInput struct {
 	Fallback          bool
 }
 
-func sourceRootPrefix(displayPath string) string {
-	parts := strings.Split(strings.Trim(strings.TrimSpace(displayPath), "/"), "/")
-	var cleaned []string
-	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
-			cleaned = append(cleaned, p)
-		}
-	}
-	if len(cleaned) == 0 {
-		return ""
-	}
-	return cleaned[len(cleaned)-1] + "/"
+func sourceRootName(displayPath string) string {
+	return displayPath[strings.LastIndexByte(displayPath, '/')+1:]
 }
 
 func (s *Service) ScanSourcesStream(
@@ -158,7 +148,7 @@ type scanDirNode struct {
 	relPrefix string
 	depth     int
 	dirs      []*scanDirNode
-	files     []scanFileRec
+	files     []ScanFile
 }
 
 type scanDirResult struct {
@@ -179,11 +169,7 @@ func normalizeScanRoots(roots []ScanRoot) ([]ScanRoot, error) {
 	seenIDs := make(map[string]struct{}, len(roots))
 	seenPaths := make(map[string]struct{}, len(roots))
 	for _, root := range roots {
-		root.ParentID = strings.TrimSpace(root.ParentID)
-		root.DisplayPath = "/" + strings.Trim(strings.TrimSpace(root.DisplayPath), "/")
-		for i, ancestorID := range root.AncestorIDs {
-			root.AncestorIDs[i] = strings.TrimSpace(ancestorID)
-		}
+		root.DisplayPath = "/" + strings.Trim(root.DisplayPath, "/")
 		pathKey := strings.ToLower(root.DisplayPath)
 		if _, ok := seenPaths[pathKey]; ok {
 			continue
@@ -229,7 +215,7 @@ func normalizeScanRoots(roots []ScanRoot) ([]ScanRoot, error) {
 
 	names := make(map[string]struct{}, len(out))
 	for _, root := range out {
-		name := strings.TrimSuffix(sourceRootPrefix(root.DisplayPath), "/")
+		name := sourceRootName(root.DisplayPath)
 		if len(out) > 1 && name == "" {
 			return nil, domain.Errorf(domain.CodeValidation, "根目录不能与其他目录同时选择")
 		}
@@ -256,28 +242,28 @@ func (s *Service) scanSources(
 	if err != nil {
 		return nil, err
 	}
-	acc := &scanAccumulator{files: make([]scanFileRec, 0, 256)}
+	result := &ScanResult{}
 	rootNodes := make([]*scanDirNode, 0, len(roots))
 	for _, source := range roots {
-		rootNodes = append(rootNodes, &scanDirNode{
-			id:        source.ParentID,
-			name:      strings.TrimSuffix(sourceRootPrefix(source.DisplayPath), "/"),
-			relPrefix: sourceRootPrefix(source.DisplayPath),
-		})
+		root := &scanDirNode{id: source.ParentID, name: sourceRootName(source.DisplayPath)}
+		if root.name != "" {
+			root.relPrefix = root.name + "/"
+		}
+		rootNodes = append(rootNodes, root)
 	}
 	queue := append([]*scanDirNode(nil), rootNodes...)
 
-	for len(queue) > 0 && acc.truncatedReason == "" {
+	for len(queue) > 0 && result.TruncatedReason == "" {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		remainingDirs := maxScanDirs - acc.directories
+		remainingDirs := maxScanDirs - result.Directories
 		if remainingDirs <= 0 {
-			acc.truncatedReason = fmt.Sprintf("目录数量超过 %d 个", maxScanDirs)
+			result.TruncatedReason = fmt.Sprintf("目录数量超过 %d 个", maxScanDirs)
 			break
 		}
 		batchSize := min(len(queue), scanDirConcurrency, remainingDirs)
-		batch := append([]*scanDirNode(nil), queue[:batchSize]...)
+		batch := queue[:batchSize]
 		queue = queue[batchSize:]
 		results := s.listScanBatch(ctx, sourceAccountID, batch)
 
@@ -285,7 +271,7 @@ func (s *Service) scanSources(
 			if listed.err != nil {
 				return nil, fmt.Errorf("扫描目录 %s 失败: %w", scanDirPath(listed.node), listed.err)
 			}
-			acc.directories++
+			result.Directories++
 			var dirs []domain.FileItem
 			var files []domain.FileItem
 			for _, item := range listed.items {
@@ -305,83 +291,53 @@ func (s *Service) scanSources(
 				}
 				listed.node.dirs = append(listed.node.dirs, child)
 				if child.depth > maxScanDepth {
-					acc.truncatedReason = fmt.Sprintf("目录层级超过 %d 层", maxScanDepth)
+					result.TruncatedReason = fmt.Sprintf("目录层级超过 %d 层", maxScanDepth)
 					break
 				}
 				queue = append(queue, child)
 			}
-			if acc.truncatedReason != "" {
+			if result.TruncatedReason != "" {
 				break
 			}
 
 			for _, item := range files {
-				if acc.count >= maxScanFiles {
-					acc.truncatedReason = fmt.Sprintf("文件数量超过 %d 个", maxScanFiles)
+				if result.Total >= maxScanFiles {
+					result.TruncatedReason = fmt.Sprintf("文件数量超过 %d 个", maxScanFiles)
 					break
 				}
-				rec := scanFileRec{
-					id:      item.ID,
-					name:    item.Name,
-					size:    item.Size,
-					hash:    driver.HashFromItem(&item, methodID),
-					relPath: listed.node.relPrefix + item.Name,
-					relDir:  strings.TrimSuffix(listed.node.relPrefix, "/"),
-				}
-				listed.node.files = append(listed.node.files, rec)
-				acc.files = append(acc.files, rec)
-				acc.count++
+				hash := driver.HashFromItem(&item, methodID)
+				listed.node.files = append(listed.node.files, ScanFile{
+					SourceFileID: item.ID,
+					Name:         item.Name,
+					Size:         item.Size,
+					Hash:         hash,
+					Eligible:     hash != "",
+					RelPath:      listed.node.relPrefix + item.Name,
+					RelDir:       strings.TrimSuffix(listed.node.relPrefix, "/"),
+				})
+				result.Total++
 			}
-			if acc.truncatedReason != "" {
+			if result.TruncatedReason != "" {
 				break
 			}
 		}
 
-		if acc.truncatedReason == "" && acc.count >= maxScanFiles && len(queue) > 0 {
-			acc.truncatedReason = fmt.Sprintf("文件数量达到 %d 个且仍有目录未扫描", maxScanFiles)
+		if result.TruncatedReason == "" && result.Total >= maxScanFiles && len(queue) > 0 {
+			result.TruncatedReason = fmt.Sprintf("文件数量达到 %d 个且仍有目录未扫描", maxScanFiles)
 		}
 		if progress != nil {
 			current := scanDirPath(batch[len(batch)-1])
-			if err := progress(scanProgress{directories: acc.directories, files: acc.count, current: current}); err != nil {
+			if err := progress(scanProgress{directories: result.Directories, files: result.Total, current: current}); err != nil {
 				return nil, err
 			}
 		}
 	}
 
-	tree := buildScanRootsTree(rootNodes)
-	outFiles := make([]ScanFile, 0, len(acc.files))
-	for _, f := range acc.files {
-		outFiles = append(outFiles, ScanFile{
-			SourceFileID: f.id,
-			RelPath:      f.relPath,
-			RelDir:       f.relDir,
-			Name:         f.name,
-			Size:         f.size,
-			Hash:         f.hash,
-			Eligible:     f.hash != "",
-		})
-	}
-	outFiles = orderScanFilesByTree(tree, outFiles)
-	return &ScanResult{
-		Tree:            tree,
-		Total:           len(outFiles),
-		Directories:     acc.directories,
-		ShallowDirs:     countShallowDirs(tree),
-		Truncated:       acc.truncatedReason != "",
-		TruncatedReason: acc.truncatedReason,
-		Files:           outFiles,
-	}, nil
-}
-
-type scanFileRec struct {
-	id, relPath, relDir, name, hash string
-	size                            int64
-}
-
-type scanAccumulator struct {
-	count           int
-	directories     int
-	truncatedReason string
-	files           []scanFileRec
+	result.Files = make([]ScanFile, 0, result.Total)
+	result.Tree = buildScanRootsTree(rootNodes, &result.Files)
+	result.ShallowDirs = countShallowDirs(result.Tree)
+	result.Truncated = result.TruncatedReason != ""
+	return result, nil
 }
 
 func (s *Service) listScanBatch(ctx context.Context, accountID int64, nodes []*scanDirNode) []scanDirResult {
@@ -398,44 +354,39 @@ func (s *Service) listScanBatch(ctx context.Context, accountID int64, nodes []*s
 }
 
 func scanDirPath(node *scanDirNode) string {
-	if node == nil {
-		return "/"
-	}
-	path := strings.Trim(strings.TrimSpace(node.relPrefix), "/")
-	if path == "" {
-		return "/"
-	}
-	return "/" + path
+	return "/" + strings.Trim(node.relPrefix, "/")
 }
 
-func buildScanTree(node *scanDirNode) []ScanTreeNode {
+func buildScanTree(node *scanDirNode, files *[]ScanFile) []ScanTreeNode {
 	out := make([]ScanTreeNode, 0, len(node.dirs)+len(node.files))
 	for _, dir := range node.dirs {
 		out = append(out, ScanTreeNode{
 			Type:     "dir",
 			ID:       dir.id,
 			Name:     dir.name,
-			Children: buildScanTree(dir),
+			Children: buildScanTree(dir, files),
 		})
 	}
+	// 按树的展示顺序收集文件，避免相同路径下的不同文件 ID 互相覆盖。
+	*files = append(*files, node.files...)
 	for _, rec := range node.files {
 		out = append(out, ScanTreeNode{
 			Type:     "file",
-			ID:       rec.id,
-			Name:     rec.name,
-			RelPath:  rec.relPath,
-			RelDir:   rec.relDir,
-			Size:     rec.size,
-			Hash:     rec.hash,
-			Eligible: rec.hash != "",
+			ID:       rec.SourceFileID,
+			Name:     rec.Name,
+			RelPath:  rec.RelPath,
+			RelDir:   rec.RelDir,
+			Size:     rec.Size,
+			Hash:     rec.Hash,
+			Eligible: rec.Eligible,
 		})
 	}
 	return out
 }
 
-func buildScanRootsTree(roots []*scanDirNode) []ScanTreeNode {
+func buildScanRootsTree(roots []*scanDirNode, files *[]ScanFile) []ScanTreeNode {
 	if len(roots) == 1 {
-		return buildScanTree(roots[0])
+		return buildScanTree(roots[0], files)
 	}
 	out := make([]ScanTreeNode, 0, len(roots))
 	for _, root := range roots {
@@ -443,55 +394,10 @@ func buildScanRootsTree(roots []*scanDirNode) []ScanTreeNode {
 			Type:     "dir",
 			ID:       root.id,
 			Name:     root.name,
-			Children: buildScanTree(root),
+			Children: buildScanTree(root, files),
 		})
 	}
 	return out
-}
-
-func flattenTreeFilePaths(nodes []ScanTreeNode) []string {
-	out := make([]string, 0, 64)
-	var walk func([]ScanTreeNode)
-	walk = func(list []ScanTreeNode) {
-		for _, n := range list {
-			if n.Type == "dir" {
-				walk(n.Children)
-				continue
-			}
-			if n.RelPath != "" {
-				out = append(out, n.RelPath)
-			}
-		}
-	}
-	walk(nodes)
-	return out
-}
-
-func orderScanFilesByTree(tree []ScanTreeNode, files []ScanFile) []ScanFile {
-	if len(files) == 0 || len(tree) == 0 {
-		return files
-	}
-	byPath := make(map[string]ScanFile, len(files))
-	for _, f := range files {
-		byPath[f.RelPath] = f
-	}
-	ordered := make([]ScanFile, 0, len(files))
-	seen := make(map[string]struct{}, len(files))
-	for _, relPath := range flattenTreeFilePaths(tree) {
-		f, ok := byPath[relPath]
-		if !ok {
-			continue
-		}
-		ordered = append(ordered, f)
-		seen[relPath] = struct{}{}
-	}
-	for _, f := range files {
-		if _, ok := seen[f.RelPath]; ok {
-			continue
-		}
-		ordered = append(ordered, f)
-	}
-	return ordered
 }
 
 func countShallowDirs(tree []ScanTreeNode) int {
@@ -543,11 +449,10 @@ func (s *Service) ensureFileHash(ctx context.Context, sourceAccountID int64, f *
 	if h := strings.TrimSpace(f.Hash); h != "" {
 		return strings.ToLower(h), nil
 	}
-	sourceFileID := strings.TrimSpace(f.SourceFileID)
-	if sourceFileID == "" {
+	if strings.TrimSpace(f.SourceFileID) == "" {
 		return "", nil
 	}
-	item, err := s.files.Info(ctx, sourceAccountID, sourceFileID)
+	item, err := s.files.Info(ctx, sourceAccountID, f.SourceFileID)
 	if err != nil {
 		return "", err
 	}
@@ -842,7 +747,7 @@ func (s *Service) enqueueRelayTask(ctx context.Context, in executeFileInput) err
 		return err
 	}
 	f := in.file
-	_, err := s.enqueueRelay(ctx, upload.CreateParams{
+	return s.enqueueRelay(ctx, upload.CreateParams{
 		AccountID:         in.targetAccountID,
 		AccountName:       in.targetAccountName,
 		DriverType:        in.targetDriverType,
@@ -858,25 +763,25 @@ func (s *Service) enqueueRelayTask(ctx context.Context, in executeFileInput) err
 		TotalBytes:        f.Size,
 		ConflictPolicy:    in.conflict,
 	})
-	return err
 }
 
-func (s *Service) enqueueRelay(ctx context.Context, params upload.CreateParams) (*upload.Task, error) {
+func (s *Service) enqueueRelay(ctx context.Context, params upload.CreateParams) error {
 	if s.uploads == nil {
-		return nil, domain.Errorf(domain.CodeInternal, "上传服务未就绪")
+		return domain.Errorf(domain.CodeInternal, "上传服务未就绪")
 	}
 	if strings.TrimSpace(params.SourceFileID) == "" {
-		return nil, domain.Errorf(domain.CodeValidation, "源文件缺少 file_id，无法执行兜底传输")
+		return domain.Errorf(domain.CodeValidation, "源文件缺少 file_id，无法执行兜底传输")
 	}
 	params.SourceType = upload.SourceTypeCrossTransfer
 	params.Phase = upload.PhaseDownloading
-	return s.uploads.Create(ctx, params)
+	_, err := s.uploads.Create(ctx, params)
+	return err
 }
 
 func normalizeConflictPolicy(policy string) string {
-	switch strings.ToLower(strings.TrimSpace(policy)) {
-	case "skip", "rename", "overwrite":
-		return strings.ToLower(strings.TrimSpace(policy))
+	switch p := strings.ToLower(strings.TrimSpace(policy)); p {
+	case "rename", "overwrite":
+		return p
 	default:
 		return "skip"
 	}

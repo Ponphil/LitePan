@@ -52,9 +52,10 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 	parentID := d.normalizeParent(req.ParentID)
 	policy := uploadutil.NormalizeConflictPolicy(req.ConflictPolicy)
 	resume := normalizeOneDriveResumeState(req.ResumeState, parentID, requestedName, local.Size)
-	fileName := requestedName
+	var fileName string
 	if resume != nil {
 		fileName = resume.targetName
+		uploadutil.NotifyProgress(req.OnProgress, resume.uploadedBytes, local.Size, "正在继续上传到 OneDrive")
 	} else {
 		var skipped bool
 		var existingID string
@@ -68,11 +69,6 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 				Message: fmt.Sprintf("文件 '%s' 已存在，已跳过", fileName),
 			}, nil
 		}
-	}
-
-	if resume != nil {
-		uploadutil.NotifyProgress(req.OnProgress, resume.uploadedBytes, local.Size, "正在继续上传到 OneDrive")
-	} else {
 		uploadutil.NotifyProgress(req.OnProgress, 0, local.Size, "正在准备上传到 OneDrive")
 	}
 	var item graphItem

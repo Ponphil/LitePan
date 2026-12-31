@@ -89,13 +89,11 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 	var pre *uploadPreData
 	var meta *uploadPreMeta
 	var partSize int64
-	fileID := ""
 
 	if resume != nil {
 		targetName = resume.targetName
 		pre = resume.pre
 		partSize = resume.partSize
-		fileID = pre.FID
 		if resume.uploadedBytes > 0 {
 			uploadutil.NotifyProgress(req.OnProgress, resume.uploadedBytes, fileSize, "正在继续上传到夸克网盘")
 		}
@@ -125,7 +123,6 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 			return nil, domain.Errorf(domain.CodeDriverError, "夸克上传预处理未返回 task_id")
 		}
 
-		fileID = pre.FID
 		var hashOut updateHashData
 		if _, err := d.apiRequest(ctx, http.MethodPost, pathUpdateHash, nil, map[string]any{
 			"md5": fileMD5, "sha1": fileSHA1, "task_id": pre.TaskID,
@@ -133,6 +130,7 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 			return nil, err
 		}
 		if hashOut.Finish {
+			fileID := pre.FID
 			if hashOut.FID != "" {
 				fileID = hashOut.FID
 			}
@@ -168,13 +166,6 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 		persistQuarkResumeState(req.OnResumeState, resume)
 	}
 
-	if pre.Bucket == "" || pre.ObjKey == "" || pre.UploadID == "" || pre.UploadURL == "" {
-		return nil, domain.Errorf(domain.CodeDriverError, "夸克上传预处理缺少 bucket/obj_key/upload_id/upload_url")
-	}
-	if partSize <= 0 {
-		partSize = defaultPartSize
-	}
-
 	etags, err := d.uploadParts(ctx, localPath, fileSize, mimeType, pre, partSize, req.OnProgress, resume, req.OnResumeState)
 	if err != nil {
 		return nil, err
@@ -189,7 +180,7 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 	}
 
 	d.converge(ctx)
-	resolvedID, finalName := d.resolveUploadedFile(ctx, parentID, targetName, fileSize, fileID)
+	resolvedID, finalName := d.resolveUploadedFile(ctx, parentID, targetName, fileSize, pre.FID)
 	uploadutil.NotifyProgress(req.OnProgress, fileSize, fileSize, "上传成功")
 	return &driver.LocalUploadResult{
 		FileID:   resolvedID,

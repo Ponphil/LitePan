@@ -411,10 +411,12 @@ func TestExecuteFallbackQueuesFileWhenTargetPreparationFails(t *testing.T) {
 type countingHashDriver struct {
 	*cleanupDriver
 	infos, hashes int
+	lastInfoID    string
 }
 
 func (d *countingHashDriver) GetFileInfo(_ context.Context, id string) (*domain.FileItem, error) {
 	d.infos++
+	d.lastInfoID = id
 	return &domain.FileItem{ID: id}, nil
 }
 
@@ -425,7 +427,7 @@ func (d *countingHashDriver) ResolveTransferHash(context.Context, *domain.FileIt
 
 func TestScanDefersMissingHash(t *testing.T) {
 	drv := &countingHashDriver{cleanupDriver: newCleanupDriver()}
-	drv.children[""] = []domain.FileItem{{ID: "file", Name: "movie.mkv", Size: 1}}
+	drv.children[""] = []domain.FileItem{{ID: "movie.mkv ", Name: "movie.mkv ", Size: 1}}
 	s := newCleanupService(t, drv)
 	scan, err := scanSourcesForTest(s, t.Context(), 1, []ScanRoot{{ParentID: "root", DisplayPath: "/"}}, "md5")
 	if err != nil || scan == nil || len(scan.Files) != 1 || scan.Files[0].Hash != "" || drv.infos != 0 || drv.hashes != 0 {
@@ -437,6 +439,34 @@ func TestScanDefersMissingHash(t *testing.T) {
 		if err != nil || hash != "11111111111111111111111111111111" || drv.infos != 1 || drv.hashes != 1 {
 			t.Fatalf("缺指纹应只补取一次：%q，%v，info=%d hash=%d", hash, err, drv.infos, drv.hashes)
 		}
+	}
+	if drv.lastInfoID != "movie.mkv " {
+		t.Fatalf("补查指纹时改写了源文件 ID %q", drv.lastInfoID)
+	}
+}
+
+func TestScanPreservesRootSpacesAndFileIdentity(t *testing.T) {
+	drv := newCleanupDriver()
+	drv.children["/电影 "] = []domain.FileItem{
+		{ID: "a", Name: "同名.mkv"},
+		{ID: "b", Name: "同名.mkv"},
+		{ID: "dir", Name: "子目录", IsDir: true},
+	}
+	drv.children["dir"] = []domain.FileItem{{ID: "c", Name: "单集.mkv"}}
+	s := newCleanupService(t, drv)
+	roots := []ScanRoot{{ParentID: "/电影 ", DisplayPath: "/电影 "}}
+	scan, err := scanSourcesForTest(s, t.Context(), 1, roots, "md5")
+	if err != nil || scan == nil || len(scan.Files) != 3 {
+		t.Fatalf("扫描源目录失败：%+v, %v", scan, err)
+	}
+	for i, id := range []string{"c", "a", "b"} {
+		if f := scan.Files[i]; f.SourceFileID != id || !strings.HasPrefix(f.RelPath, "电影 /") {
+			t.Fatalf("文件顺序、源 ID 或目标目录不符：%+v", scan.Files)
+		}
+	}
+	plain, err := s.enumeratePlainSourcesProgress(t.Context(), 1, roots, nil)
+	if err != nil || len(plain.files) != 3 || plain.files[0].relDir != "电影 " {
+		t.Fatalf("普传目标目录不符：%+v, %v", plain, err)
 	}
 }
 

@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 
 	"litepan/internal/crosstransfer"
@@ -87,7 +86,7 @@ func (h *Handler) crossTransferScanStream(w http.ResponseWriter, r *http.Request
 		writeErr(w, err)
 		return
 	}
-	h.streamCrossTransferNDJSON(w, r, func(emit func(crosstransfer.StreamEvent) error) error {
+	streamCrossTransferNDJSON(w, func(emit func(crosstransfer.StreamEvent) error) error {
 		return h.crossTransfer.ScanSourcesStream(
 			r.Context(),
 			req.SourceAccountID,
@@ -123,7 +122,7 @@ func (h *Handler) crossTransferProbe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.streamCrossTransferNDJSON(w, r, func(emit func(crosstransfer.StreamEvent) error) error {
+	streamCrossTransferNDJSON(w, func(emit func(crosstransfer.StreamEvent) error) error {
 		files := make([]crosstransfer.TransferFile, 0, len(req.Files))
 		for _, f := range req.Files {
 			files = append(files, crosstransfer.TransferFile{
@@ -182,7 +181,7 @@ func (h *Handler) crossTransferExecute(w http.ResponseWriter, r *http.Request) {
 			Hash:         f.Hash,
 		})
 	}
-	h.streamCrossTransferNDJSON(w, r, func(emit func(crosstransfer.StreamEvent) error) error {
+	streamCrossTransferNDJSON(w, func(emit func(crosstransfer.StreamEvent) error) error {
 		return h.crossTransfer.ExecuteStream(r.Context(), crosstransfer.ExecuteInput{
 			SourceAccountID:   req.SourceAccountID,
 			SourceAccountName: req.SourceAccountName,
@@ -200,7 +199,7 @@ func (h *Handler) crossTransferExecute(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) streamCrossTransferNDJSON(w http.ResponseWriter, r *http.Request, fn func(func(crosstransfer.StreamEvent) error) error) {
+func streamCrossTransferNDJSON(w http.ResponseWriter, fn func(func(crosstransfer.StreamEvent) error) error) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, domain.Errorf(domain.CodeInternal, "不支持流式响应"))
@@ -210,12 +209,9 @@ func (h *Handler) streamCrossTransferNDJSON(w http.ResponseWriter, r *http.Reque
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 
+	enc := json.NewEncoder(w)
 	writeLine := func(event crosstransfer.StreamEvent) error {
-		raw, err := json.Marshal(event)
-		if err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintf(w, "%s\n", raw); err != nil {
+		if err := enc.Encode(event); err != nil {
 			return err
 		}
 		flusher.Flush()
@@ -250,7 +246,7 @@ func (h *Handler) crossTransferPlainEnqueueStream(w http.ResponseWriter, r *http
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
-	h.streamCrossTransferNDJSON(w, r, func(emit func(crosstransfer.StreamEvent) error) error {
+	streamCrossTransferNDJSON(w, func(emit func(crosstransfer.StreamEvent) error) error {
 		return h.crossTransfer.EnqueuePlainStream(ctx, crosstransfer.EnqueuePlainInput{
 			SourceAccountID: req.SourceAccountID, SourceAccountName: req.SourceAccountName,
 			SourceDriverType: req.SourceDriverType, TargetAccountID: req.TargetAccountID,

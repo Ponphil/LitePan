@@ -24,29 +24,9 @@ export function useUploadTasks(deps: UploadTaskDeps) {
   const store = useUploadTaskStore(deps);
   store.restoreLocalUploadTasks();
 
-  function kickUploadTaskPolling() {
+  function afterLocalUploadCreated() {
     stream.bumpKeepPolling();
     void stream.fetchUploadTasks();
-  }
-
-  function markCurrentDirRefreshPending() {
-    store.markFolderUploadRefreshPending();
-  }
-
-  function refreshCurrentFiles() {
-    void deps.refreshFiles(true);
-  }
-
-  function afterLocalUploadCreated() {
-    kickUploadTaskPolling();
-  }
-
-  function registerDirRefreshBatch(key: string, count: number) {
-    store.registerDirRefreshBatch(key, count);
-  }
-
-  function resolveDirRefreshBatch(key: string) {
-    store.resolveDirRefreshBatch(key);
   }
 
   const hooks: UploadRuntimeHooks = {
@@ -86,14 +66,6 @@ export function useUploadTasks(deps: UploadTaskDeps) {
     }).catch(() => null);
     if (!result || result.action !== "confirm") return;
     await actions.enqueueUploadFolderFiles(files);
-  }
-
-  async function handleUploadFileChange(event: Event) {
-    await actions.handleUploadFileChange(event);
-  }
-
-  async function handleUploadFolderChange(event: Event) {
-    await actions.handleUploadFolderChange(event);
   }
 
   hooks.startScheduler = dispatcher.startUploadTaskScheduler;
@@ -150,14 +122,11 @@ export function useUploadTasks(deps: UploadTaskDeps) {
     handleTerminalUploadFolder: actions.handleUploadFolder,
     enqueueTerminalFiles,
     enqueueTerminalFolderFiles,
-    kickUploadTaskPolling,
-    markCurrentDirRefreshPending,
-    refreshCurrentFiles,
+    markCurrentDirRefreshPending: store.markFolderUploadRefreshPending,
     afterLocalUploadCreated,
-    registerDirRefreshBatch,
-    resolveDirRefreshBatch,
-    handleUploadFileChange,
-    handleUploadFolderChange,
+    registerDirRefreshBatch: store.registerDirRefreshBatch,
+    handleUploadFileChange: actions.handleUploadFileChange,
+    handleUploadFolderChange: actions.handleUploadFolderChange,
     fetchUploadTasks: stream.fetchUploadTasks,
     refreshUploadTaskServerConcurrency: stream.refreshUploadTaskServerConcurrency,
     getRelayTaskDriverBadge,

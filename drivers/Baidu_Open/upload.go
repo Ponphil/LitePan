@@ -91,12 +91,15 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 
 	parentID := d.normalizePath(req.ParentID)
 	policy := uploadutil.NormalizeConflictPolicy(req.ConflictPolicy)
-	meta, resume, restored := restoreBaiduUploadMeta(req.ResumeState, parentID, requestedName, fileSize)
-	targetName := requestedName
-	targetPath := ""
-	if restored {
+	meta, resume := restoreBaiduUploadMeta(req.ResumeState, parentID, requestedName, fileSize)
+	var targetName, targetPath string
+	var pre *precreateResp
+	var uploadHost string
+	if resume != nil {
 		targetName = resume.targetName
 		targetPath = resume.targetPath
+		pre = &precreateResp{UploadID: resume.uploadID}
+		uploadHost = resume.uploadHost
 		if resume.uploadedBytes > 0 {
 			uploadutil.NotifyProgress(req.OnProgress, resume.uploadedBytes, fileSize, "正在继续上传到百度网盘")
 		}
@@ -116,8 +119,6 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 		}
 		targetName = resolvedName
 		targetPath = d.childPath(parentID, targetName)
-	}
-	if !restored {
 		uploadutil.NotifyProgress(req.OnProgress, 0, fileSize, "正在计算文件校验值")
 		chunkSize, sizeErr := d.baiduUploadChunkSize(ctx)
 		if sizeErr != nil {
@@ -127,16 +128,6 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 		if err != nil {
 			return nil, err
 		}
-	}
-	var pre *precreateResp
-	var uploadHost string
-	if resume != nil {
-		pre = &precreateResp{UploadID: resume.uploadID}
-		uploadHost = resume.uploadHost
-		if resume.uploadedBytes > 0 {
-			uploadutil.NotifyProgress(req.OnProgress, resume.uploadedBytes, meta.size, "正在继续上传到百度网盘")
-		}
-	} else {
 		uploadutil.NotifyProgress(req.OnProgress, 0, meta.size, "正在预上传")
 		pre, err = d.precreateUpload(ctx, targetPath, meta, policy)
 		if err != nil {
@@ -661,9 +652,9 @@ func buildBaiduUploadResult(entry fileEntry, parentID, targetPath, targetName st
 	}
 }
 
-func restoreBaiduUploadMeta(state map[string]any, parentID, requestedName string, fileSize int64) (uploadMeta, *baiduResumeCtx, bool) {
+func restoreBaiduUploadMeta(state map[string]any, parentID, requestedName string, fileSize int64) (uploadMeta, *baiduResumeCtx) {
 	if len(state) == 0 {
-		return uploadMeta{}, nil, false
+		return uploadMeta{}, nil
 	}
 	resumePath := uploadutil.AnyString(state["target_path"])
 	resumeParent := uploadutil.AnyString(state["parent_id"])
@@ -677,11 +668,11 @@ func restoreBaiduUploadMeta(state map[string]any, parentID, requestedName string
 		resumeRequested = filepath.Base(resumePath)
 	}
 	if resumePath == "" || resumeParent != parentID || resumeRequested != requestedName || resumeTarget == "" {
-		return uploadMeta{}, nil, false
+		return uploadMeta{}, nil
 	}
 	size, ok := uploadutil.MapInt64(state["file_size"])
 	if !ok || size != fileSize {
-		return uploadMeta{}, nil, false
+		return uploadMeta{}, nil
 	}
 	chunkSize, ok := uploadutil.MapInt64(state["chunk_size"])
 	if !ok || chunkSize <= 0 {
@@ -689,12 +680,12 @@ func restoreBaiduUploadMeta(state map[string]any, parentID, requestedName string
 	}
 	blockList := parseStringList(state["block_list"])
 	if len(blockList) == 0 {
-		return uploadMeta{}, nil, false
+		return uploadMeta{}, nil
 	}
 	contentMD5 := strings.ToLower(strings.TrimSpace(uploadutil.AnyString(state["content_md5"])))
 	sliceMD5 := strings.ToLower(strings.TrimSpace(uploadutil.AnyString(state["slice_md5"])))
 	if contentMD5 == "" || sliceMD5 == "" {
-		return uploadMeta{}, nil, false
+		return uploadMeta{}, nil
 	}
 	meta := uploadMeta{
 		size:       fileSize,
@@ -705,9 +696,9 @@ func restoreBaiduUploadMeta(state map[string]any, parentID, requestedName string
 	}
 	resume := normalizeBaiduResumeState(state, parentID, requestedName, resumeTarget, resumePath, meta)
 	if resume == nil {
-		return uploadMeta{}, nil, false
+		return uploadMeta{}, nil
 	}
-	return meta, resume, true
+	return meta, resume
 }
 
 func parseStringList(raw any) []string {

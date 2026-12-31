@@ -12,20 +12,13 @@ import (
 const uploadConcurrencyMin = 1
 const uploadConcurrencyMax = 5
 
-func (h *Handler) uploadConcurrencyLimit(ctx context.Context) int {
-	if h.settings == nil {
-		return 3
+func (h *Handler) getUploadRuntime(w http.ResponseWriter, _ *http.Request) {
+	limit := 3
+	if h.settings != nil {
+		limit = h.settings.Int(settings.KeyUploadTaskConcurrency)
 	}
-	v := h.settings.Int(settings.KeyUploadTaskConcurrency)
-	if v < uploadConcurrencyMin {
-		return 3
-	}
-	return v
-}
-
-func (h *Handler) getUploadRuntime(w http.ResponseWriter, r *http.Request) {
 	payload := map[string]any{
-		"concurrency":     h.uploadConcurrencyLimit(r.Context()),
+		"concurrency":     limit,
 		"concurrency_min": uploadConcurrencyMin,
 		"concurrency_max": uploadConcurrencyMax,
 	}
@@ -49,30 +42,19 @@ func (h *Handler) updateUploadRuntime(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Errorf(domain.CodeValidation, "任务并发数必须是 %d-%d 之间的整数", uploadConcurrencyMin, uploadConcurrencyMax))
 		return
 	}
-	if err := h.applyUploadConcurrencyHotReload(r.Context(), &req.Concurrency); err != nil {
+	if !ensureServiceReady(w, h.settings != nil) {
+		return
+	}
+	changed := map[string]string{settings.KeyUploadTaskConcurrency: strconv.Itoa(req.Concurrency)}
+	if err := h.settings.Update(r.Context(), changed); err != nil {
 		writeErr(w, err)
 		return
 	}
+	if h.adminAuth != nil {
+		h.adminAuth.InvalidateConfigCache()
+	}
+	h.applyTaskRuntimeFromSettings(r.Context(), changed)
 	writeOK(w, map[string]any{"concurrency": req.Concurrency})
-}
-
-func (h *Handler) applyUploadConcurrencyHotReload(ctx context.Context, value *int) error {
-	if value == nil {
-		return nil
-	}
-	changed := map[string]string{
-		settings.KeyUploadTaskConcurrency: strconv.Itoa(*value),
-	}
-	if h.settings != nil {
-		if err := h.settings.Update(ctx, changed); err != nil {
-			return err
-		}
-		if h.adminAuth != nil {
-			h.adminAuth.InvalidateConfigCache()
-		}
-	}
-	h.applyTaskRuntimeFromSettings(ctx, changed)
-	return nil
 }
 
 func (h *Handler) applyTaskRuntimeFromSettings(ctx context.Context, in map[string]string) {

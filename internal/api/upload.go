@@ -17,16 +17,6 @@ import (
 	"litepan/internal/upload"
 )
 
-// isClientGone 判断上传请求的客户端连接是否已断开（主动取消）。
-func isClientGone(r *http.Request) bool {
-	return r != nil && errors.Is(r.Context().Err(), context.Canceled)
-}
-
-// isCancelError 兼容底层传输层对取消场景的文本化错误。
-func isCancelError(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "context canceled")
-}
-
 type batchDeleteUploadTasksReq struct {
 	TaskIDs            []string `json:"task_ids"`
 	DeleteUploadedFile bool     `json:"delete_uploaded_file"`
@@ -39,17 +29,13 @@ type batchControlUploadTasksReq struct {
 
 func (h *Handler) createUploadTask(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		if isClientGone(r) || isCancelError(err) {
+		if r.Context().Err() == context.Canceled {
 			return
 		}
 		writeErr(w, translateUploadFormParseError(err))
 		return
 	}
-	defer func() {
-		if r.MultipartForm != nil {
-			_ = r.MultipartForm.RemoveAll()
-		}
-	}()
+	defer func() { _ = r.MultipartForm.RemoveAll() }()
 	accountID, err := strconv.ParseInt(r.FormValue("account_id"), 10, 64)
 	if err != nil || accountID <= 0 {
 		writeErr(w, domain.Errorf(domain.CodeValidation, "非法 account_id"))
@@ -69,24 +55,12 @@ func (h *Handler) createUploadTask(w http.ResponseWriter, r *http.Request) {
 
 	tempPath, total, err := saveUploadTemp(h.uploads.TempDir(), file, header.Filename)
 	if err != nil {
-		if isClientGone(r) || isCancelError(err) {
+		if r.Context().Err() == context.Canceled {
 			return
 		}
 		writeErr(w, err)
 		return
 	}
-	if total < 0 {
-		_ = os.Remove(tempPath)
-		writeErr(w, domain.Errorf(domain.CodeValidation, "上传文件大小非法"))
-		return
-	}
-
-	displayName := strings.TrimSpace(r.FormValue("display_name"))
-	fileName := header.Filename
-	if fileName == "" {
-		fileName = filepath.Base(tempPath)
-	}
-
 	task, err := h.uploads.Create(r.Context(), upload.CreateParams{
 		ClientTaskID:      r.FormValue("client_task_id"),
 		BatchID:           r.FormValue("batch_id"),
@@ -95,8 +69,8 @@ func (h *Handler) createUploadTask(w http.ResponseWriter, r *http.Request) {
 		BatchRootParentID: r.FormValue("batch_root_parent_id"),
 		BatchRootOwned:    strings.EqualFold(strings.TrimSpace(r.FormValue("batch_root_owned")), "true"),
 		AccountID:         accountID,
-		FileName:          fileName,
-		DisplayName:       displayName,
+		FileName:          header.Filename,
+		DisplayName:       strings.TrimSpace(r.FormValue("display_name")),
 		RelPath:           r.FormValue("rel_path"),
 		RelDir:            r.FormValue("rel_dir"),
 		TargetPath:        targetPath,
@@ -107,7 +81,7 @@ func (h *Handler) createUploadTask(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		_ = os.Remove(tempPath)
-		if isClientGone(r) || isCancelError(err) {
+		if r.Context().Err() == context.Canceled {
 			return
 		}
 		writeErr(w, err)
@@ -121,11 +95,7 @@ func (h *Handler) createUploadTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func translateUploadFormParseError(err error) error {
-	if err == nil {
-		return domain.Errorf(domain.CodeValidation, "解析上传表单失败")
-	}
-	lower := strings.ToLower(err.Error())
-	if errors.Is(err, syscall.ENOSPC) || strings.Contains(lower, "no space left on device") {
+	if errors.Is(err, syscall.ENOSPC) {
 		return domain.Errorf(domain.CodeInternal, "服务器临时目录空间不足，请清理磁盘后重试")
 	}
 	return domain.Errorf(domain.CodeValidation, "解析上传表单失败: %v", err)
@@ -133,26 +103,25 @@ func translateUploadFormParseError(err error) error {
 
 func saveUploadTemp(dir string, src io.Reader, name string) (string, int64, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", 0, domain.Wrap(domain.CodeInternal, err)
+		return "", 0, uploadTempError(err)
 	}
 	out, err := os.CreateTemp(dir, "*"+filepath.Ext(name))
 	if err != nil {
-		if errors.Is(err, syscall.ENOSPC) || strings.Contains(strings.ToLower(err.Error()), "no space left on device") {
-			return "", 0, domain.Errorf(domain.CodeInternal, "服务器上传缓存目录空间不足，请清理磁盘后重试")
-		}
-		return "", 0, domain.Wrap(domain.CodeInternal, err)
+		return "", 0, uploadTempError(err)
 	}
-	defer out.Close()
-	path := out.Name()
 	n, err := io.Copy(out, src)
-	if err != nil {
-		_ = os.Remove(path)
-		if errors.Is(err, syscall.ENOSPC) || strings.Contains(strings.ToLower(err.Error()), "no space left on device") {
-			return "", 0, domain.Errorf(domain.CodeInternal, "服务器上传缓存目录空间不足，请清理磁盘后重试")
-		}
-		return "", 0, domain.Wrap(domain.CodeInternal, err)
+	if err := errors.Join(err, out.Close()); err != nil {
+		_ = os.Remove(out.Name())
+		return "", 0, uploadTempError(err)
 	}
-	return path, n, nil
+	return out.Name(), n, nil
+}
+
+func uploadTempError(err error) error {
+	if errors.Is(err, syscall.ENOSPC) {
+		return domain.Errorf(domain.CodeInternal, "服务器上传缓存目录空间不足，请清理磁盘后重试")
+	}
+	return domain.Wrap(domain.CodeInternal, err)
 }
 
 func (h *Handler) listUploadTasks(w http.ResponseWriter, r *http.Request) {

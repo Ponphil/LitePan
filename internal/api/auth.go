@@ -2,8 +2,10 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 
 	"litepan/internal/adminauth"
+	"litepan/internal/settings"
 )
 
 func (h *Handler) authStatus(w http.ResponseWriter, r *http.Request) {
@@ -125,13 +127,16 @@ func (h *Handler) adminUpdateCredentials(w http.ResponseWriter, r *http.Request)
 		writeErr(w, err)
 		return
 	}
-	if err := h.applyUploadConcurrencyHotReload(r.Context(), req.UploadTaskConcurrency); err != nil {
-		writeErr(w, err)
-		return
-	}
 	if h.settings != nil {
-		if err := h.settings.Reload(r.Context()); err != nil && h.log != nil {
-			h.log.Warn("刷新设置缓存失败", "err", err)
+		// UpdateCredentials 已把并发数和其他设置一同写入，只需刷新快照和运行中的队列。
+		if err := h.settings.Reload(r.Context()); err != nil {
+			if h.log != nil {
+				h.log.Warn("刷新设置缓存失败", "err", err)
+			}
+		} else if req.UploadTaskConcurrency != nil {
+			h.applyTaskRuntimeFromSettings(r.Context(), map[string]string{
+				settings.KeyUploadTaskConcurrency: strconv.Itoa(*req.UploadTaskConcurrency),
+			})
 		}
 	}
 	writeOK(w, map[string]any{})

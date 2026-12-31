@@ -90,7 +90,7 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 			return nil, err
 		}
 		uploadutil.NotifyProgress(req.OnProgress, fileSize, fileSize, "上传成功")
-		return d.buildUploadSuccessResult(ctx, callback, parentID, rs.resolvedName, fileSize, rs.fileSHA1)
+		return d.buildUploadSuccessResult(ctx, callback, parentID, rs.resolvedName, fileSize)
 	}
 
 	initData, err := d.initUpload(ctx, rs.resolvedName, fileSize, parentID, rs.fileSHA1, rs.preid, "", "", "")
@@ -112,7 +112,7 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 
 	if initData.Status.int64() == 2 {
 		uploadutil.NotifyProgress(req.OnProgress, fileSize, fileSize, "秒传成功")
-		return d.buildRapidUploadResult(ctx, initData, parentID, rs.resolvedName, fileSize, rs.fileSHA1)
+		return d.buildRapidUploadResult(ctx, initData, parentID, rs.resolvedName, fileSize)
 	}
 
 	uploadutil.NotifyProgress(req.OnProgress, 0, fileSize, "正在获取上传凭证")
@@ -137,7 +137,7 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 		return nil, err
 	}
 	uploadutil.NotifyProgress(req.OnProgress, fileSize, fileSize, "上传成功")
-	return d.buildUploadSuccessResult(ctx, callback, parentID, rs.resolvedName, fileSize, rs.fileSHA1)
+	return d.buildUploadSuccessResult(ctx, callback, parentID, rs.resolvedName, fileSize)
 }
 
 func shouldResumeMultipart(rs *uploadResumeState, fileSize int64) bool {
@@ -347,7 +347,7 @@ func (d *Driver) resumeMultipartUpload(
 	return d.ossMultipartUpload(ctx, localPath, fileSize, rs.fileSHA1, token, resumeData, rs, onProgress, onState)
 }
 
-func (d *Driver) buildRapidUploadResult(ctx context.Context, init *uploadInitData, parentID, fileName string, fileSize int64, fileSHA1 string) (*driver.LocalUploadResult, error) {
+func (d *Driver) buildRapidUploadResult(ctx context.Context, init *uploadInitData, parentID, fileName string, fileSize int64) (*driver.LocalUploadResult, error) {
 	fileID := init.FileID.String()
 	if item, _ := d.confirmUploadedFile(ctx, fileID, parentID, fileName, fileSize); item != nil {
 		return uploadResultFrom115Item(*item, parentID, fileName, fileSize, "秒传成功"), nil
@@ -361,7 +361,7 @@ func (d *Driver) buildRapidUploadResult(ctx context.Context, init *uploadInitDat
 	}, nil
 }
 
-func (d *Driver) buildUploadSuccessResult(ctx context.Context, callback map[string]any, parentID, fileName string, fileSize int64, fileSHA1 string) (*driver.LocalUploadResult, error) {
+func (d *Driver) buildUploadSuccessResult(ctx context.Context, callback map[string]any, parentID, fileName string, fileSize int64) (*driver.LocalUploadResult, error) {
 	if err := check115JSONSuccess(callback); err != nil {
 		return nil, err
 	}

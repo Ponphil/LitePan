@@ -112,7 +112,7 @@ func (m *Manager) get(ctx context.Context, accountID int64, allowInactive bool) 
 		_ = stale.Drop(ctx)
 	}
 
-	drv, err := m.buildDriver(ctx, accountID, acc, hash)
+	drv, err := m.buildDriver(ctx, accountID, acc)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +128,7 @@ func (m *Manager) get(ctx context.Context, accountID int64, allowInactive bool) 
 	return drv, nil
 }
 
-func (m *Manager) buildDriver(ctx context.Context, accountID int64, acc *domain.Account, hash string) (Driver, error) {
+func (m *Manager) buildDriver(ctx context.Context, accountID int64, acc *domain.Account) (Driver, error) {
 	drv, ok := m.factories.New(acc.DriverType)
 	if !ok {
 		return nil, domain.Errorf(domain.CodeValidation, "未知驱动类型：%s", acc.DriverType)

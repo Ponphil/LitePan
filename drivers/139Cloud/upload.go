@@ -56,7 +56,7 @@ func (d *Driver) UploadLocalFile(ctx context.Context, req driver.LocalUploadRequ
 	parts := buildUploadParts(local.Size)
 	resume := normalize139ResumeState(req.ResumeState, parentID, requestedName, local.Size, "", len(parts))
 	hadResumeCandidate := resume != nil
-	fileName := requestedName
+	var fileName string
 	if resume != nil {
 		fileName = resume.targetName
 	} else {
