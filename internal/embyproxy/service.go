@@ -1154,6 +1154,10 @@ func (s *Service) proxyRequest(w http.ResponseWriter, r *http.Request, cfg Confi
 			if loc := resp.Header.Get("Location"); loc != "" {
 				resp.Header.Set("Location", rewriteLocation(loc, cfg, r))
 			}
+			// 拖动进度条时浏览器会直连 CDN，后续 Range 请求不再经过首次 302。
+			if strings.HasSuffix(target.Path, "/web/index.html") && !strings.EqualFold(resp.Header.Get("Referrer-Policy"), "no-referrer") {
+				resp.Header.Set("Referrer-Policy", "same-origin")
+			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
