@@ -16,6 +16,7 @@ type ManualMatchGroup struct {
 	DirName   string
 	Title     string
 	SourceIDs []string
+	Ancestors []rules.Ancestor
 }
 
 func (p *Planner) ReplanMatchedGroup(group ManualMatchGroup, raw map[string]any) (*moplan.Plan, error) {
@@ -62,9 +63,12 @@ func (p *Planner) ReplanMatchedGroup(group ManualMatchGroup, raw map[string]any)
 	if match.year != nil {
 		key.setYear(match.year)
 	}
-	p.recordManualMatchGroup(key, len(items))
+	p.recordManualMatchGroup(key, items)
 	if err := p.planGroupWithMatch(key, items, bucketDefaults, &match, false); err != nil {
 		return nil, err
+	}
+	if p.actionType == "rename" {
+		p.planCrossDirFiles(nil)
 	}
 	p.planEmptyDirCleanup()
 	return p.finalize(), nil
@@ -72,7 +76,7 @@ func (p *Planner) ReplanMatchedGroup(group ManualMatchGroup, raw map[string]any)
 
 func (p *Planner) collectEntriesForManualMatch(group ManualMatchGroup) ([]batchEntry, error) {
 	if group.DirID != "" {
-		return p.collectEntriesUnderDir(group.DirID, group.DirName)
+		return p.collectEntriesUnderDir(group.DirID, group.DirName, group.Ancestors)
 	}
 	items, err := p.scanDir(p.parentID, "根目录")
 	if err != nil {
@@ -87,14 +91,18 @@ func (p *Planner) collectEntriesForManualMatch(group ManualMatchGroup) ([]batchE
 	return entries, nil
 }
 
-func (p *Planner) collectEntriesUnderDir(dirID, dirName string) ([]batchEntry, error) {
+func (p *Planner) collectEntriesUnderDir(dirID, dirName string, ancestors []rules.Ancestor) ([]batchEntry, error) {
 	items, err := p.scanDir(dirID, dirName)
 	if err != nil {
 		// 手动指定的目录读不到时直接报错。
 		return nil, err
 	}
-	ancestors := []rules.Ancestor{{ID: dirID, Name: dirName}}
-	p.recordDirMeta(ancestors)
+	if len(ancestors) == 0 || ancestors[len(ancestors)-1].ID != dirID {
+		ancestors = []rules.Ancestor{{ID: dirID, Name: dirName}}
+	}
+	for i := range ancestors {
+		p.recordDirMeta(ancestors[:i+1])
+	}
 	entries := make([]batchEntry, 0)
 	for _, item := range items {
 		if p.isMedia(item) {
@@ -221,14 +229,15 @@ func manualTMDBMatchResult(raw map[string]any, mediaKind string) tmdbMatchResult
 	}
 }
 
-func (p *Planner) recordManualMatchGroup(key groupKey, count int) {
+func (p *Planner) recordManualMatchGroup(key groupKey, items []batchEntry) {
 	p.diagnostics["groups"] = []map[string]any{{
 		"media_kind": key.mediaKind,
 		"dir_id":     key.dirID,
 		"dir_name":   key.dirName,
 		"title":      key.title,
-		"count":      count,
+		"count":      len(items),
+		"ancestors":  groupAncestors(key.dirID, items),
 		"group_uid":  groupUIDOf(key),
 	}}
-	p.log(fmt.Sprintf("[计划] 手动匹配重建作品组: 目录=%q | 标题=%q | %d个文件", key.dirName, key.title, count))
+	p.log(fmt.Sprintf("[计划] 手动匹配重建作品组: 目录=%q | 标题=%q | %d个文件", key.dirName, key.title, len(items)))
 }

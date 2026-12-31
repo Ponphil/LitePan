@@ -17,7 +17,7 @@ import (
 // ApplyBindingToPlan 用用户选择的 TMDB 影片替换当前计划中该组的旧动作，
 // 仅对这一组局部重规划，不影响计划里其他组。
 func (s *Service) ApplyBindingToPlan(ctx context.Context, taskID, groupUID, tmdbID, selectedMediaKind string) (*Plan, error) {
-	release, err := s.claimQuickPlanEdit(taskID)
+	release, err := s.claimPlanEdit(taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +184,11 @@ func bindingFillManualMatchGroup(group planner.ManualMatchGroup, entry map[strin
 	}
 	if group.Title == "" {
 		group.Title = strings.TrimSpace(fmt.Sprint(entry["title"]))
+	}
+	if value := entry["ancestors"]; value != nil && len(group.Ancestors) == 0 {
+		if data, err := json.Marshal(value); err == nil {
+			_ = json.Unmarshal(data, &group.Ancestors)
+		}
 	}
 	if len(group.SourceIDs) == 0 {
 		group.SourceIDs = bindingStringSlice(entry["source_ids"])
@@ -456,6 +461,12 @@ func bindingCollectRemovalIndexes(actions []moplan.PlanAction, indexes []int) ma
 	}
 	for _, idx := range indexes {
 		removeSet[idx] = struct{}{}
+	}
+	for idx := range removeSet {
+		a := actions[idx]
+		if bindingIsWorkDir(a.Metadata) && bindingHasExternalReference(actions, a.ID, removeSet) {
+			delete(removeSet, idx)
+		}
 	}
 	for changed := true; changed; {
 		changed = false

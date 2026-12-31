@@ -108,14 +108,35 @@ func (s *Service) ListTasks(ctx context.Context) ([]*domain.MediaOrganizeTask, e
 	if s.repo == nil {
 		return nil, domain.Errorf(domain.CodeInternal, "媒体整理仓储未就绪")
 	}
-	return s.repo.List(ctx)
+	tasks, err := s.repo.List(ctx)
+	for _, task := range tasks {
+		s.applyRunStatus(task)
+	}
+	return tasks, err
+}
+
+// 活跃状态只在本次运行期间有效，不能沿用上次进程退出时的快照。
+func (s *Service) applyRunStatus(task *domain.MediaOrganizeTask) {
+	if task == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, running := s.running[task.ID]
+	if _, stop := s.stopRequests[task.ID]; running && stop {
+		task.Status = domain.MediaOrganizeStatusStopping
+	} else if !running && IsActiveStatus(task.Status) {
+		task.Status = domain.MediaOrganizeStatusIdle
+	}
 }
 
 func (s *Service) GetTask(ctx context.Context, id string) (*domain.MediaOrganizeTask, error) {
 	if isQuickTaskID(id) {
 		return s.getQuickTask(id)
 	}
-	return s.GetSavedTask(ctx, id)
+	task, err := s.GetSavedTask(ctx, id)
+	s.applyRunStatus(task)
+	return task, err
 }
 
 func (s *Service) GetSavedTask(ctx context.Context, id string) (*domain.MediaOrganizeTask, error) {
@@ -151,6 +172,11 @@ func (s *Service) UpdateTask(ctx context.Context, task *domain.MediaOrganizeTask
 	if _, err := s.validateTaskForSave(task); err != nil {
 		return err
 	}
+	release, err := s.claimPlanEdit(task.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := s.repo.Update(ctx, task); err != nil {
 		return err
 	}
@@ -448,8 +474,15 @@ func (s *Service) GetPlan(taskID string) (*Plan, error) {
 	return s.loadPlan(taskID)
 }
 
+func (s *Service) claimPlanEdit(id string) (func(), error) {
+	if !s.beginRun(id, 0) {
+		return nil, domain.Errorf(domain.CodeValidation, "整理正在进行或已过期")
+	}
+	return func() { s.finishRun(id) }, nil
+}
+
 func (s *Service) DeletePlan(taskID string) error {
-	release, err := s.claimQuickPlanEdit(taskID)
+	release, err := s.claimPlanEdit(taskID)
 	if err != nil {
 		return err
 	}
@@ -458,7 +491,7 @@ func (s *Service) DeletePlan(taskID string) error {
 }
 
 func (s *Service) UpdatePlanAction(taskID, actionID, targetName string) (map[string]any, error) {
-	release, err := s.claimQuickPlanEdit(taskID)
+	release, err := s.claimPlanEdit(taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -509,7 +542,7 @@ func (s *Service) UpdatePlanAction(taskID, actionID, targetName string) (map[str
 }
 
 func (s *Service) DeletePlanAction(taskID, actionID string) (map[string]any, error) {
-	release, err := s.claimQuickPlanEdit(taskID)
+	release, err := s.claimPlanEdit(taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +584,7 @@ func (s *Service) DeletePlanAction(taskID, actionID string) (map[string]any, err
 }
 
 func (s *Service) DeletePlanActions(taskID string, actionIDs []string) (map[string]any, error) {
-	release, err := s.claimQuickPlanEdit(taskID)
+	release, err := s.claimPlanEdit(taskID)
 	if err != nil {
 		return nil, err
 	}

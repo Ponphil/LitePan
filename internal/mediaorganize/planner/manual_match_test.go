@@ -8,6 +8,7 @@ import (
 	"litepan/internal/domain"
 	"litepan/internal/mediaorganize/moplan"
 	"litepan/internal/mediaorganize/planner"
+	"litepan/internal/mediaorganize/rules"
 )
 
 func TestReplanMatchedGroupRebuildsTVWorkDir(t *testing.T) {
@@ -310,4 +311,19 @@ func TestSpecialDirEpisodeGoesToSeason00(t *testing.T) {
 	if f3.Metadata["media_kind"] != "tv" {
 		t.Fatalf("文件名含剧集名的番外应归剧集: media_kind=%v target=%q", f3.Metadata["media_kind"], f3.TargetName)
 	}
+}
+
+func TestNestedManualMatchUsesRealParent(t *testing.T) {
+	fs := &mockFS{dirs: map[string][]domain.FileItem{"movie": {{ID: "f", Name: "示例.2024.mkv"}}}}
+	p := planner.New(t.Context(), fs, 1, planner.TaskConfig{TargetDirectoryID: "root", ActionType: "rename", MediaType: "movie", Recursive: true}, nil, "t", nil, nil, nil, nil)
+	plan, err := p.ReplanMatchedGroup(planner.ManualMatchGroup{GroupUID: "movie|movie|示例|示例", MediaKind: "movie", DirID: "movie", DirName: "示例", Title: "示例", SourceIDs: []string{"f"}, Ancestors: []rules.Ancestor{{ID: "cat", Name: "分类"}, {ID: "movie", Name: "示例"}}}, map[string]any{"id": 22, "media_type": "movie", "title": "选定电影", "release_date": "2024-01-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range plan.Actions {
+		if a.SourceID == "movie" && a.SourceParentID == "cat" && a.TargetParentID == "cat" {
+			return
+		}
+	}
+	t.Fatalf("手动绑定丢失父目录 %+v", plan.Actions)
 }

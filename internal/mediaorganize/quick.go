@@ -166,16 +166,6 @@ func (s *Service) storeQuickPlan(id string, data []byte) error {
 	return nil
 }
 
-func (s *Service) claimQuickPlanEdit(id string) (func(), error) {
-	if !isQuickTaskID(id) {
-		return func() {}, nil
-	}
-	if !s.beginRun(id, 0) {
-		return nil, domain.Errorf(domain.CodeValidation, "整理正在进行或已过期")
-	}
-	return func() { s.finishRun(id) }, nil
-}
-
 func quickTaskExpired() error {
 	return domain.Errorf(domain.CodeNotFound, "一次性整理已关闭或过期，请从文件列表重新打开")
 }

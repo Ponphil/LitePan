@@ -7,6 +7,7 @@ import (
 
 	"litepan/internal/domain"
 	"litepan/internal/mediaorganize/moplan"
+	"litepan/internal/mediaorganize/rules"
 )
 
 func (p *Planner) detectSameWorkDirConflicts() {
@@ -22,6 +23,7 @@ func (p *Planner) detectSameWorkDirConflicts() {
 		dirRenames = append(dirRenames, a)
 	}
 
+	merged := map[string]string{}
 	byTarget := map[string][]*moplan.PlanAction{}
 	for _, a := range dirRenames {
 		key := a.TargetParentID + "\x00" + a.TargetName
@@ -36,6 +38,7 @@ func (p *Planner) detectSameWorkDirConflicts() {
 		winningDirID := winning.SourceID
 		for _, losing := range conflicts[1:] {
 			losingDirID := losing.SourceID
+			merged[losingDirID] = winningDirID
 			losing.MarkSkipped(moplan.SkipNormal, fmt.Sprintf("作品已在「%s」整理，文件已自动并入", winning.SourceName))
 			for i := range p.actions {
 				fa := &p.actions[i]
@@ -65,6 +68,7 @@ func (p *Planner) detectSameWorkDirConflicts() {
 	}
 
 	if p.actionType != "move" {
+		p.planCrossDirFiles(merged)
 		return
 	}
 
@@ -519,4 +523,41 @@ func contains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// 跨父目录不能按原地目录改名执行，沿用建目录和逐文件搬运，保留未纳入计划的内容。
+func (p *Planner) planCrossDirFiles(merged map[string]string) {
+	targets := map[string]string{}
+	for i := range p.actions {
+		a := &p.actions[i]
+		if a.Kind != moplan.ActionKindRelocate || a.SourceParentID == a.TargetParentID || a.Status == "skipped" {
+			continue
+		}
+		label := a.Metadata["kind_label"]
+		if label != "dir_rename" && label != "season_dir_rename" {
+			continue
+		}
+		targets[a.SourceID] = a.ID
+		a.Kind = moplan.ActionKindEnsureDir
+		a.DependsOn = nil
+		a.Reason = "确保目录存在: " + a.TargetName
+	}
+	for i, a := range p.actions {
+		if a.Kind != moplan.ActionKindRelocate || a.Status == "skipped" || a.TargetParentID != a.SourceParentID {
+			continue
+		}
+		id := targets[a.SourceParentID]
+		if id == "" {
+			// 季目录已是标准名时没有改名动作，合并作品仍要保留这一层。
+			winner := merged[p.scannedDirParents[a.SourceParentID]]
+			name := p.scannedDirNames[a.SourceParentID]
+			if winner == "" || !rules.IsSeasonDirName(name) {
+				continue
+			}
+			id = strings.TrimPrefix(p.ensureDirAction(winner, name), "ref:")
+			targets[a.SourceParentID] = id
+		}
+		p.actions[i].TargetParentID = "ref:" + id
+		p.actions[i].DependsOn = append(p.actions[i].DependsOn, id)
+	}
 }

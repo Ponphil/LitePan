@@ -2111,9 +2111,21 @@ func TestRenamePlanDeletesEmptyCollectionContainerAfterFlatten(t *testing.T) {
 	hasFlatten := false
 	hasCatDelete := false
 	for _, a := range plan.Actions {
-		if a.Kind == moplan.ActionKindRelocate {
-			if flat, _ := a.Metadata["flatten_collection_dir"].(bool); flat {
-				hasFlatten = true
+		if flat, _ := a.Metadata["flatten_collection_dir"].(bool); flat {
+			if a.Kind != moplan.ActionKindEnsureDir || a.TargetParentID != "show" {
+				t.Fatalf("跨目录季目录必须先建目标 %v", a)
+			}
+			hasFlatten = true
+			for _, id := range []string{"e1", "e2"} {
+				moved := false
+				for _, file := range plan.Actions {
+					if file.SourceID == id && file.TargetParentID == "ref:"+a.ID {
+						moved = true
+					}
+				}
+				if !moved {
+					t.Fatalf("未规划分集搬运 %s %+v", id, plan.Actions)
+				}
 			}
 		}
 		if a.Kind == moplan.ActionKindDeleteEmptyDir && a.SourceID == "cat" {

@@ -118,13 +118,8 @@ func (e *Executor) safeMoveSingle(fileID, targetParentID, sourceParentID string)
 	return opErr
 }
 
-func (e *Executor) renameWithVerify(fileID, newName, parentID, beforeName string) error {
+func (e *Executor) renameWithVerify(fileID, newName, parentID, beforeName string, isDir bool) error {
 	renameID := fileID
-	if isPathFileID(fileID) {
-		if current, err := e.findItemInDir(parentID, fileID, beforeName, ""); err == nil && current != nil {
-			renameID = current.ID
-		}
-	}
 	opErr := e.files.RenameFile(e.ctx, e.accountID, renameID, newName, parentID)
 	e.invalidateDirCache(parentID)
 	if opErr == nil {
@@ -135,7 +130,11 @@ func (e *Executor) renameWithVerify(fileID, newName, parentID, beforeName string
 	if isPathFileID(renameID) {
 		lookupID = renamedPathID(renameID, newName)
 	}
-	if current, err := e.findItemInDir(parentID, lookupID, beforeName, newName); err == nil && current != nil && current.Name == newName {
+	items, err := e.listDir(parentID, true)
+	if err != nil || (lookupID != renameID && findItem(items, renameID, "", "") != nil) {
+		return opErr
+	}
+	if current := findItem(items, lookupID, "", ""); current != nil && current.IsDir == isDir && current.Name == newName {
 		e.log(fmt.Sprintf("[执行] 改名报错但实际已成功（已二次确认）：%s → %s", beforeName, newName))
 		return nil
 	}

@@ -323,19 +323,15 @@ func (h *Handler) stopMediaOrganizeTask(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	taskID := chi.URLParam(r, "id")
-	task, err := h.mediaOrganize.GetTask(r.Context(), taskID)
-	if err != nil {
+	if _, err := h.mediaOrganize.GetTask(r.Context(), taskID); err != nil {
 		writeErr(w, err)
 		return
 	}
-	if !mediaorganize.IsActiveStatus(task.Status) && !h.mediaOrganize.IsRunning(taskID) {
-		writeOK(w, map[string]any{"stopping": false})
-		return
+	running := h.mediaOrganize.IsRunning(taskID)
+	if running {
+		h.mediaOrganize.RequestStop(taskID)
 	}
-	h.mediaOrganize.RequestStop(taskID)
-	task.Status = domain.MediaOrganizeStatusStopping
-	_ = h.mediaOrganize.UpdateTask(r.Context(), task)
-	writeOK(w, map[string]any{"stopping": true})
+	writeOK(w, map[string]any{"stopping": running})
 }
 
 func (h *Handler) getMediaOrganizeLogs(w http.ResponseWriter, r *http.Request) {

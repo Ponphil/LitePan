@@ -204,6 +204,7 @@ const planEditingId = ref<string | null>(null);
 const planEditingName = ref("");
 const planEditingSaving = ref(false);
 const tmdbTesting = ref(false);
+let planRevision = 0;
 let planProgressTimer: number | null = null;
 const aiClock = ref(Date.now());
 let aiAttemptToken = 0;
@@ -305,6 +306,7 @@ async function applyMatchBinding() {
   const hit = selectedCandidate.value;
   if (!matchTarget.value || !planTaskId.value || !hit) return;
   const selectedMediaType = hitMediaType(hit) === "tv" ? "tv" : "movie";
+  const revision = planRevision;
   matchApplying.value = true;
   try {
     const result = await setMediaOrganizeBinding(
@@ -313,6 +315,7 @@ async function applyMatchBinding() {
       hitId(hit),
       selectedMediaType,
     );
+    if (revision !== planRevision) return;
     closeMatch();
     if (result.plan) {
       preview.loadPlan(result.plan);
@@ -513,6 +516,10 @@ function openRootPicker() {
 }
 
 function onSourceFolderPicked(payload: { accountId: number; parentId: string; path: string }) {
+  if (form.account_id !== payload.accountId) {
+    form.target_root = "";
+    form.target_root_id = "";
+  }
   form.account_id = payload.accountId;
   form.target_directory = payload.path || "/";
   form.target_directory_id = payload.parentId;
@@ -746,13 +753,15 @@ function startPlanProgressPolling(taskId: string) {
   const tick = async () => {
     try {
       const next = await fetchMediaOrganizeProgress(taskId);
+      if (planProgressTimer !== timer) return;
       planProgress.value = next;
       if (next.stage === "ai_recognition") startAIWaitTimer(next.ai_attempt_started_at);
       else stopAIWaitTimer();
     } catch {}
   };
+  const timer = window.setInterval(tick, 1200);
+  planProgressTimer = timer;
   void tick();
-  planProgressTimer = window.setInterval(tick, 1200);
 }
 
 function stopPlanProgressPolling() {
@@ -787,34 +796,38 @@ function stopAIWaitTimer() {
 }
 
 async function runPlanGeneration(taskId: string, successMessage = "", errorMessage = "计划生成失败") {
+  const revision = ++planRevision;
   planLoading.value = true;
   startPlanProgressPolling(taskId);
   try {
     const result = await planMediaOrganizeTask(taskId);
+    if (revision !== planRevision) return;
     preview.loadPlan(result.plan);
     if (successMessage) toast.success(successMessage);
   } catch (e) {
-    toast.error(getApiErrorMessage(e, errorMessage));
+    if (revision === planRevision) toast.error(getApiErrorMessage(e, errorMessage));
   } finally {
-    stopPlanProgressPolling();
-    planLoading.value = false;
+    if (revision === planRevision) {
+      stopPlanProgressPolling();
+      planLoading.value = false;
+    }
   }
 }
 
 async function previewPlan(task: MediaOrganizeTask) {
+  const revision = ++planRevision;
+  stopPlanProgressPolling();
   planTaskId.value = task.id;
   planTaskName.value = task.task_name;
   preview.loadPlan(null);
   planOpen.value = true;
   planLoading.value = true;
-  try {
-    const existing = await fetchMediaOrganizePlan(task.id).catch(() => null);
-    if (existing && ((existing.actions?.length ?? 0) > 0 || (existing.skipped?.length ?? 0) > 0)) {
-      preview.loadPlan(existing);
-      return;
-    }
-  } finally {
+  const existing = await fetchMediaOrganizePlan(task.id).catch(() => null);
+  if (revision !== planRevision) return;
+  if (existing && ((existing.actions?.length ?? 0) > 0 || (existing.skipped?.length ?? 0) > 0)) {
+    preview.loadPlan(existing);
     planLoading.value = false;
+    return;
   }
   await runPlanGeneration(task.id);
 }
@@ -864,6 +877,8 @@ function closePlanDialog() {
 }
 
 function resetPlanDialog() {
+  planRevision++;
+  planLoading.value = false;
   planOpen.value = false;
   planTaskId.value = null;
   planTaskName.value = "";
@@ -874,10 +889,13 @@ function resetPlanDialog() {
 }
 
 async function applyPlan() {
-  if (!planTaskId.value) return;
+  const taskId = planTaskId.value;
+  if (!taskId || planLoading.value || planApplying.value) return;
+  const revision = planRevision;
   planApplying.value = true;
   try {
-    await applyMediaOrganizeTask(planTaskId.value);
+    await applyMediaOrganizeTask(taskId);
+    if (revision !== planRevision) return;
     if (quickTask.value) {
       quickRunning.value = true;
       quickStopping.value = false;
@@ -886,7 +904,6 @@ async function applyPlan() {
       return;
     }
     toast.success("计划已开始执行，可在日志中查看进度");
-    const taskId = planTaskId.value;
     closePlanDialog();
     const task = tasks.value.find((t) => t.id === taskId);
     if (task) openLogPanel(task, { autoCloseOnFinish: true });
@@ -931,6 +948,7 @@ async function commitPlanActionEdit(action: MediaOrganizePlanAction) {
   planEditingSaving.value = true;
   try {
     const result = await updateMediaOrganizePlanAction(taskId, action.id, newName);
+    if (taskId !== planTaskId.value) return;
     action.target_name = result.action?.target_name || newName;
     if (!action.metadata) action.metadata = {};
     action.metadata.edited = true;
@@ -958,6 +976,7 @@ async function removePlanAction(action: MediaOrganizePlanAction) {
   }
   try {
     await deleteMediaOrganizePlanAction(taskId, action.id);
+    if (taskId !== planTaskId.value) return;
     preview.relocates.value = preview.relocates.value.filter((a) => a.id !== action.id);
   } catch (e) {
     toast.error(getApiErrorMessage(e, "删除失败"));
@@ -986,6 +1005,7 @@ async function removePlanGroup(group: PlanGroup) {
       taskId,
       toRemove.map((a) => a.id),
     );
+    if (taskId !== planTaskId.value) return;
     const removedSet = new Set(result.removed ?? []);
     preview.relocates.value = preview.relocates.value.filter((a) => !removedSet.has(a.id));
     toast.success(`已移除 ${removedSet.size} 项`);
@@ -1029,7 +1049,10 @@ function stopPageActivity() {
 }
 
 onDeactivated(stopPageActivity);
-onUnmounted(stopPageActivity);
+onUnmounted(() => {
+  planRevision++;
+  stopPageActivity();
+});
 
 defineExpose({
   openCreate,

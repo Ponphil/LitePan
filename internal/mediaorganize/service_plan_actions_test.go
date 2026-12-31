@@ -110,6 +110,12 @@ func TestPrepareRunRejectsRunningTaskAndReleasesAfterFinish(t *testing.T) {
 	}
 	t.Cleanup(func() { svc.finishRun(taskID) })
 
+	if err := svc.DeletePlan(taskID); err == nil {
+		t.Error("不应允许删除运行中的计划")
+	}
+	if _, err := svc.ApplyBindingToPlan(ctx, taskID, "work", "123", "movie"); err == nil || !strings.Contains(err.Error(), "正在进行") {
+		t.Errorf("手动绑定未拒绝: %v", err)
+	}
 	calls := []struct {
 		name string
 		fn   func(context.Context, string) (map[string]any, error)
@@ -136,4 +142,26 @@ func TestPrepareRunRejectsRunningTaskAndReleasesAfterFinish(t *testing.T) {
 	} else if !strings.Contains(err.Error(), "不存在") {
 		t.Errorf("不存在的任务错误信息异常: %v", err)
 	}
+}
+
+func TestStopStatusRequiresActiveRun(t *testing.T) {
+	s, repo := newPlanTestService(t, "task")
+	repo.tasks["task"].Status = domain.MediaOrganizeStatusStopping
+	check := func(want string) {
+		t.Helper()
+		task, err := s.GetTask(t.Context(), "task")
+		if err != nil || task.Status != want {
+			t.Fatalf("状态应为 %s, 得到 %+v %v", want, task, err)
+		}
+	}
+	check(domain.MediaOrganizeStatusIdle)
+	repo.tasks["task"].Status = domain.MediaOrganizeStatusRunning
+	if !s.beginRun("task", 1) {
+		t.Fatal("未能启动")
+	}
+	check(domain.MediaOrganizeStatusRunning)
+	s.RequestStop("task")
+	check(domain.MediaOrganizeStatusStopping)
+	s.finishRun("task")
+	check(domain.MediaOrganizeStatusIdle)
 }

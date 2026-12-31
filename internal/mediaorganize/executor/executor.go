@@ -402,7 +402,7 @@ func (e *Executor) execDirectoryRename(action *moplan.PlanAction) error {
 		action.MarkSkipped(moplan.SkipAbnormal, "目标已存在同名项目")
 		return nil
 	}
-	if err := e.renameWithVerify(current.ID, action.TargetName, action.SourceParentID, current.Name); err != nil {
+	if err := e.renameWithVerify(current.ID, action.TargetName, action.SourceParentID, current.Name, true); err != nil {
 		return err
 	}
 	e.finishRename(action, current.ID)
@@ -424,9 +424,14 @@ func (e *Executor) execSameDirRename(action *moplan.PlanAction) error {
 		action.ExecutedAt = nowStr()
 		return nil
 	}
+	if other := findItemByName(e.dirCache[action.SourceParentID], action.TargetName); other != nil && other.ID != current.ID {
+		action.MarkSkipped(moplan.SkipAbnormal, "执行期间目标已存在同名项目")
+		action.ExecutedAt = nowStr()
+		return nil
+	}
 	beforeName := current.Name
 	renameID := current.ID
-	if err := e.renameWithVerify(renameID, action.TargetName, action.SourceParentID, beforeName); err != nil {
+	if err := e.renameWithVerify(renameID, action.TargetName, action.SourceParentID, beforeName, false); err != nil {
 		return err
 	}
 	e.finishRename(action, renameID)
@@ -533,7 +538,7 @@ func (e *Executor) postMoveRename(action *moplan.PlanAction, targetParentID stri
 		}
 		e.invalidateDirCache(targetParentID)
 	}
-	if err := e.renameWithVerify(current.ID, action.TargetName, targetParentID, current.Name); err != nil {
+	if err := e.renameWithVerify(current.ID, action.TargetName, targetParentID, current.Name, false); err != nil {
 		return err
 	}
 	e.finishRename(action, current.ID)
@@ -635,7 +640,7 @@ func (e *Executor) execMoveAndRenameDir(action *moplan.PlanAction) error {
 
 	finalID := renameID
 	if currentName != targetName {
-		if err := e.renameWithVerify(renameID, targetName, targetParentID, currentName); err != nil {
+		if err := e.renameWithVerify(renameID, targetName, targetParentID, currentName, true); err != nil {
 			return fmt.Errorf("改名失败: %w", err)
 		}
 		if renamed, findErr := e.findItemInDir(targetParentID, renameID, sourceLabel, targetName); findErr == nil && renamed != nil {

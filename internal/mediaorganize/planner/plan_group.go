@@ -234,22 +234,9 @@ func (p *Planner) planGroupDirectory(
 	tmdbID := tmdbInfo.tmdbID
 	groupUID := groupUIDOf(key)
 	parentOfDir := p.parentID
-	if key.dirID != "" && len(items) > 0 {
-		for _, entry := range items {
-			for idx, anc := range entry.ancestors {
-				if anc.ID == key.dirID {
-					if idx > 0 {
-						parentOfDir = entry.ancestors[idx-1].ID
-					}
-					break
-				}
-			}
-			if parentOfDir != p.parentID {
-				break
-			}
-		}
+	if dirs := groupAncestors(key.dirID, items); len(dirs) > 1 {
+		parentOfDir = dirs[len(dirs)-2].ID
 	}
-
 	if key.dirID == p.parentID && p.cfg.SourceParentID != "" {
 		parentOfDir = p.cfg.SourceParentID
 	}
@@ -257,8 +244,11 @@ func (p *Planner) planGroupDirectory(
 	promotedMoveTarget := ""
 	if key.mediaKind == "movie" && len(items) > 0 {
 		sampleAncestors := items[0].ancestors
-		promotedMovieParent = rules.GetPromotedMovieParentID(sampleAncestors, key.dirID, p.parentID, p.scannedDirParents)
-		if classificationDecision.Applied {
+		if p.actionType == "rename" {
+			if key.dirID != "" && items[0].standaloneMovieDirID == key.dirID {
+				promotedMovieParent = rules.GetPromotedMovieParentID(sampleAncestors, key.dirID, p.parentID, p.scannedDirParents)
+			}
+		} else if classificationDecision.Applied {
 			promotedMoveTarget = p.classificationParentRef(classificationDecision)
 		} else {
 			promotedMoveTarget = p.resolvePromotedMovieTargetParent(sampleAncestors, key.dirID)
@@ -531,6 +521,7 @@ func (p *Planner) recordNeedsMatch(key groupKey, items []batchEntry, reason stri
 		"media_kind": key.mediaKind,
 		"dir_id":     key.dirID,
 		"dir_name":   key.dirName,
+		"ancestors":  groupAncestors(key.dirID, items),
 		"title":      key.title,
 		"reason":     reason,
 		"count":      len(items),

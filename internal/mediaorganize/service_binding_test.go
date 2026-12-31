@@ -398,3 +398,15 @@ func TestManualMatchPlannerKeepsClassificationForMove(t *testing.T) {
 		t.Fatalf("作品目录应落在电视剧分类下: category=%+v work=%+v", category, work)
 	}
 }
+
+func TestManualMatchKeepsSharedTarget(t *testing.T) {
+	actions := []moplan.PlanAction{
+		{ID: "work", Kind: moplan.ActionKindEnsureDir, Metadata: map[string]any{"is_work_dir": true}},
+		{ID: "one", TargetParentID: "ref:work"},
+		{ID: "two", TargetParentID: "ref:work"},
+	}
+	removed := bindingCollectRemovalIndexes(actions, []int{0, 1})
+	if _, ok := removed[0]; ok || len(removed) != 1 {
+		t.Fatalf("误删共享目录 %v", removed)
+	}
+}

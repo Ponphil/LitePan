@@ -1469,3 +1469,18 @@ func TestRejectedOverwriteStopsRelocateAndSkipsDirectories(t *testing.T) {
 		t.Fatalf("错误执行了跳过或覆盖动作 %+v", plan.Actions)
 	}
 }
+
+type rejectedRenameFS struct{ mockExecFS }
+
+func (m *rejectedRenameFS) RenameFile(_ context.Context, _ int64, _, _, parent string) error {
+	m.dirs[parent] = append(m.dirs[parent], domain.FileItem{ID: "/new.mkv", Name: "new.mkv"})
+	return errors.New("目标已存在")
+}
+func TestFailedRenameKeepsExistingSource(t *testing.T) {
+	fs := &rejectedRenameFS{mockExecFS{dirs: map[string][]domain.FileItem{"/": {{ID: "/old.mkv", Name: "old.mkv"}}}}}
+	plan := &moplan.Plan{Actions: []moplan.PlanAction{{ID: "1", Kind: moplan.ActionKindRelocate, SourceID: "/old.mkv", SourceName: "old.mkv", SourceParentID: "/", TargetParentID: "/", TargetName: "new.mkv"}}}
+	_, err := executor.New(t.Context(), fs, plan, 1, false, nil, nil).Apply()
+	if err != nil || plan.Actions[0].Status != "failed" {
+		t.Fatalf("误认改名成功 %+v %v", plan.Actions, err)
+	}
+}
