@@ -15,7 +15,7 @@ func TestMenuConfigDefaultsAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get default menu config: %v", err)
 	}
-	if initial.Version != 1 || len(initial.Pages) != 0 || initial.Appearance != nil {
+	if initial.Version != 1 || len(initial.Pages) != 0 || initial.Appearance != nil || initial.HideStrmScrape {
 		t.Fatalf("initial menu config = %+v, want version 1 with no overrides", initial)
 	}
 
@@ -24,8 +24,9 @@ func TestMenuConfigDefaultsAndRoundTrip(t *testing.T) {
 	order := 2
 	hidden := true
 	got, err := svc.UpdateMenuConfig(ctx, MenuConfig{
-		Version:    1,
-		Appearance: &appearance,
+		HideStrmScrape: true,
+		Version:        1,
+		Appearance:     &appearance,
 		Pages: map[string]MenuPageOverride{
 			"accounts": {Label: &label, Order: &order},
 			"tasks":    {Hidden: &hidden},
@@ -54,12 +55,15 @@ func TestMenuConfigDefaultsAndRoundTrip(t *testing.T) {
 	if reloaded.Appearance == nil || *reloaded.Appearance != appearance {
 		t.Fatalf("persisted appearance = %+v", reloaded.Appearance)
 	}
+	if !reloaded.HideStrmScrape {
+		t.Fatal("未保留隐藏 STRM 刮削页面的设置")
+	}
 
 	reset, err := svc.UpdateMenuConfig(ctx, MenuConfig{
 		Version:    1,
 		Appearance: &MenuAppearance{Selection: "cut-owl", Size: "standard"},
 	})
-	if err != nil || reset.Appearance != nil || len(reset.Pages) != 0 {
+	if err != nil || reset.Appearance != nil || len(reset.Pages) != 0 || reset.HideStrmScrape {
 		t.Fatalf("reset menu config = %+v, err = %v", reset, err)
 	}
 }

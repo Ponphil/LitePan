@@ -41,9 +41,10 @@ type MenuAppearance struct {
 }
 
 type MenuConfig struct {
-	Appearance *MenuAppearance             `json:"appearance,omitempty"`
-	Version    int                         `json:"version"`
-	Pages      map[string]MenuPageOverride `json:"pages"`
+	HideStrmScrape bool                        `json:"hide_strm_scrape,omitempty"`
+	Appearance     *MenuAppearance             `json:"appearance,omitempty"`
+	Version        int                         `json:"version"`
+	Pages          map[string]MenuPageOverride `json:"pages"`
 }
 
 func emptyMenuConfig() MenuConfig {
@@ -95,6 +96,7 @@ func normalizeMenuConfig(cfg MenuConfig) (MenuConfig, error) {
 		return MenuConfig{}, domain.Errorf(domain.CodeValidation, "菜单配置版本不受支持")
 	}
 	normalized := emptyMenuConfig()
+	normalized.HideStrmScrape = cfg.HideStrmScrape
 	if cfg.Appearance != nil {
 		appearance := *cfg.Appearance
 		switch appearance.Selection {

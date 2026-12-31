@@ -17,7 +17,7 @@ import {
 } from "@/config/adminMenu";
 import { logout, fetchSystemConfig } from "@/api/auth";
 import { useAuthStore } from "@/stores/auth";
-import { provideAdminPageContext, useAdminPageLoader } from "@/composables/useAdminLoadingBar";
+import { provideAdminPageContext, useAdminPageLoader, useAdminPageLoading } from "@/composables/useAdminLoadingBar";
 import { useUnsavedChanges } from "@/composables/useUnsavedChanges";
 import { toast } from "@/composables/useToast";
 
@@ -63,6 +63,7 @@ const menuConfigState = ref<"loading" | "ready" | "failed">("loading");
 let menuConfigLoading = false;
 const menuEditorOpen = ref(false);
 const menuAppearance = computed(() => resolveAdminMenuAppearance(menuOverrides.value));
+const showStrmScrape = computed(() => !menuOverrides.value.hide_strm_scrape);
 const menuPages = computed(() => resolveAdminPages(menuOverrides.value));
 const nav = computed(() =>
   menuPages.value
@@ -82,6 +83,9 @@ const page = ref(normalize(route.query.page));
 provideAdminPageContext(page);
 
 const adminPage = useAdminPageLoader("admin", page);
+const toolsPending = computed(() => page.value === "tools" && menuConfigState.value === "loading");
+useAdminPageLoading("admin", toolsPending);
+const AuxToolsManagement = adminPage(adminPageLoaders.tools);
 const SystemSettings = adminPage(adminPageLoaders.settings);
 const CrossDriveTransferPage = adminPage(adminPageLoaders["cross-transfer"]);
 const FileShareManagement = adminPage(adminPageLoaders.share);
@@ -90,7 +94,6 @@ const cachedPageComponents: Record<string, Component> = {
   dashboard: adminPage(adminPageLoaders.dashboard),
   accounts: adminPage(adminPageLoaders.accounts),
   tasks: adminPage(adminPageLoaders.tasks),
-  tools: adminPage(adminPageLoaders.tools),
 };
 const cachedPageComponent = computed(() => cachedPageComponents[page.value] ?? null);
 
@@ -235,22 +238,20 @@ onBeforeRouteLeave(async (to) => {
 });
 
 watch(
-  () => [route.query.page, route.query.tab] as const,
-  ([qPage, qTab]) => {
+  () => [route.query.page, route.query.tab, showStrmScrape.value] as const,
+  ([qPage, qTab, showScrape]) => {
     const pageKey = String(qPage ?? "").trim();
     const tabKey = String(qTab ?? "").trim();
-    // 旧书签：任务管理里的刮削 → 辅助工具；聚合已下线，落到刮削页
-    if (pageKey === "tasks" && LEGACY_TASK_TOOL_TABS.has(tabKey)) {
-      const tab = tabKey === "aggregate" ? "scrape" : tabKey;
-      void router.replace({ query: { ...route.query, page: "tools", tab } });
-      return;
-    }
-    if (pageKey === "tools" && tabKey === "aggregate") {
+    const scrapeTab = LEGACY_TASK_TOOL_TABS.has(tabKey);
+    const legacyTool = pageKey === "tasks" && scrapeTab;
+    // 旧书签直接进入辅助工具，避免先挂载任务管理。
+    page.value = normalize(legacyTool ? "tools" : pageKey);
+    if (page.value !== "tools") return;
+    if (!showScrape && (scrapeTab || (!tabKey && (route.query.scrape_task || route.query.work)))) {
+      void router.replace({ query: { page: "tools", tab: "enhanced" } });
+    } else if (legacyTool || tabKey === "aggregate") {
       void router.replace({ query: { ...route.query, page: "tools", tab: "scrape" } });
-      return;
     }
-    const target = normalize(qPage);
-    if (target !== page.value) page.value = target;
   },
   { immediate: true },
 );
@@ -308,6 +309,7 @@ onMounted(async () => {
         @password-updated="handlePasswordUpdated"
         @admin-ui-updated="loadAdminUiConfig"
       />
+      <AuxToolsManagement v-else-if="page === 'tools' && !toolsPending" :show-strm-scrape="showStrmScrape" />
       <CrossDriveTransferPage v-else-if="page === 'cross-transfer'" />
       <FileShareManagement v-else-if="page === 'share'" />
       <component :is="cachedPageComponent" v-else-if="cachedPageComponent" :key="page" />
@@ -318,6 +320,7 @@ onMounted(async () => {
     v-if="menuEditorOpen"
     :pages="menuPages"
     :appearance="menuAppearance"
+    :show-strm-scrape="showStrmScrape"
     :active-key="page"
     @close="menuEditorOpen = false"
     @saved="handleMenuSaved"

@@ -55,6 +55,10 @@ assert.deepEqual(
 
 const appearance = { selection: "rounded", size: "small" };
 const saved = buildAdminMenuOverrides(edited, appearance);
+assert.equal(saved.hide_strm_scrape, undefined);
+const hiddenScrape = normalizeAdminMenuOverrides(buildAdminMenuOverrides(edited, appearance, false));
+assert.deepEqual(hiddenScrape, { ...saved, hide_strm_scrape: true });
+assert.equal(buildAdminMenuOverrides(edited, appearance, true).hide_strm_scrape, undefined);
 assert.deepEqual(resolveAdminMenuAppearance(normalizeAdminMenuOverrides(saved)), appearance);
 assert.equal(saved.pages.accounts.label, "账号管理");
 assert.equal(saved.pages.tasks.hidden, true);

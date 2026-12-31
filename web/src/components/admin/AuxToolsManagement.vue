@@ -12,11 +12,12 @@ import { readPanelSaving, type SettingsPanelExpose } from "@/composables/useSett
 
 const StrmScrapeSettings = defineAsyncComponent(() => import("@/components/admin/StrmScrapeSettings.vue"));
 
+const props = defineProps<{ showStrmScrape: boolean }>();
 const SCRAPE_TAB = "scrape";
 const PROXY_TAB = "proxy";
 const ENHANCED_TAB = "enhanced";
 const BACKUP_TAB = "backup";
-const tabs = getAdminPageTabs("tools");
+const tabs = computed(() => getAdminPageTabs("tools").filter((tab) => props.showStrmScrape || tab.key !== SCRAPE_TAB));
 
 const settingsDrawerOpen = ref(false);
 const enhancedSearchOpen = ref(false);
@@ -41,7 +42,7 @@ const { confirmDiscardChanges } = useSettingsPageDirty(settingsPageDirty, revert
 
 const route = useRoute();
 const initialTab = String(route.query.tab ?? "") === PROXY_TAB ? ENHANCED_TAB : SCRAPE_TAB;
-const { activeTab, setActiveTab } = useSectionTabRoute(
+const { activeTab: requestedTab, setActiveTab } = useSectionTabRoute(
   initialTab,
   [SCRAPE_TAB, ENHANCED_TAB, BACKUP_TAB],
   {
@@ -55,6 +56,9 @@ const { activeTab, setActiveTab } = useSectionTabRoute(
   },
 );
 
+const activeTab = computed(() =>
+  !props.showStrmScrape && requestedTab.value === SCRAPE_TAB ? ENHANCED_TAB : requestedTab.value,
+);
 const toolPanel = useAdminPageLoader("tools", activeTab);
 const StrmScrapePanel = toolPanel(() => import("@/components/admin/StrmScrapePanel.vue"));
 const CloudToolsPanel = toolPanel(() => import("@/components/admin/CloudToolsPanel.vue"));
@@ -201,7 +205,7 @@ async function handleDrawerSave() {
     </AppTabBar>
 
     <StrmScrapePanel
-      v-if="tabsVisited[SCRAPE_TAB]"
+      v-if="showStrmScrape && tabsVisited[SCRAPE_TAB]"
       v-show="isScrapeTab"
       :active="isScrapeTab && route.query.page === 'tools'"
       @open-settings="openScrapeSettings"

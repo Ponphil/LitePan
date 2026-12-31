@@ -119,6 +119,7 @@ export interface AdminMenuAppearance {
 }
 
 export interface AdminMenuOverrides {
+  hide_strm_scrape?: boolean;
   appearance?: Partial<AdminMenuAppearance>;
   version: 1;
   pages: Record<string, AdminMenuPageOverride>;
@@ -163,9 +164,10 @@ export function resolveAdminMenuAppearance(overrides: AdminMenuOverrides): Admin
 export function normalizeAdminMenuOverrides(value: unknown): AdminMenuOverrides {
   const result = emptyAdminMenuOverrides();
   if (!value || typeof value !== "object") return result;
-  const raw = value as { version?: unknown; pages?: unknown; appearance?: unknown };
+  const raw = value as Partial<AdminMenuOverrides>;
   if (raw.version !== 1 || !raw.pages || typeof raw.pages !== "object") return result;
 
+  if (raw.hide_strm_scrape === true) result.hide_strm_scrape = true;
   const appearance = normalizeAppearance(raw.appearance);
   if (appearance) result.appearance = appearance;
   for (const [key, item] of Object.entries(raw.pages as Record<string, unknown>)) {
@@ -203,8 +205,10 @@ export function resolveAdminPages(overrides: AdminMenuOverrides): ResolvedAdminP
 export function buildAdminMenuOverrides(
   pages: ResolvedAdminPage[],
   appearance?: AdminMenuAppearance,
+  showStrmScrape = true,
 ): AdminMenuOverrides {
   const result = emptyAdminMenuOverrides();
+  if (!showStrmScrape) result.hide_strm_scrape = true;
   const override = normalizeAppearance(appearance);
   if (override) result.appearance = override;
   // 编辑器按数组顺序移动行，原 order 仅代表加载时的顺序。

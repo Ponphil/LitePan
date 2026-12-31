@@ -108,6 +108,36 @@ async function checkScrapeDetail(page, origin) {
   assert.deepEqual([lists, details], [1, 1]);
 }
 
+async function checkHiddenScrape(page, origin) {
+  const tools = origin + "/admin?page=tools";
+  const requests = [];
+  page.on("request", (req) => {
+    if (/StrmScrapePanel|\/admin\/strm-scrape\//.test(req.url())) requests.push(req.url());
+  });
+  let config = { version: 1, pages: {} };
+  await page.route(origin + "/api/admin/menu-config", (route) => {
+    if (route.request().method() === "PUT") config = route.request().postDataJSON();
+    return route.fulfill({ json: { success: true, data: config } });
+  });
+  await page.locator(".acct-chip").click();
+  await page.getByText("菜单编辑", { exact: true }).click();
+  const toggle = page.getByRole("switch", { name: "显示 STRM 刮削页面" });
+  assert.equal(await toggle.getAttribute("aria-checked"), "true");
+  await toggle.click();
+  await page.locator(".menu-editor__foot").getByRole("button", { name: "保存", exact: true }).click();
+  await page.locator(".cloud-tools .tool-card").first().waitFor();
+  assert.equal(config.hide_strm_scrape, true);
+  for (const url of [tools, tools + "&tab=scrape&scrape_task=1&work=121", origin + "/admin?page=tasks&tab=aggregate"]) {
+    await page.goto(url);
+    await page.locator(".cloud-tools .tool-card").first().waitFor();
+    assert.deepEqual(await page.locator(".tabbar__tab").allTextContents(), ["增强工具", "备份管理"]);
+    assert.equal(new URL(page.url()).searchParams.has("work"), false);
+  }
+  await page.getByRole("button", { name: "备份管理", exact: true }).click();
+  await page.locator(".backup-panel").waitFor();
+  assert.deepEqual(requests, [], "隐藏刮削后不加载页面和数据");
+}
+
 async function main() {
   const origin = process.argv[2] || "http://127.0.0.1:5173";
   const browser = await chromium.launch({ channel: "chrome" });
@@ -134,6 +164,7 @@ async function main() {
         assert.equal(query.get("tab"), "security");
       } else {
         await checkScrapeDetail(page, origin);
+        await checkHiddenScrape(page, origin);
       }
       await page.close();
     }
