@@ -164,9 +164,10 @@ func (c *organizeCase) run(t *testing.T, entry, source, mode string) {
 
 func (fs *simulatedFS) corpusTask(t *testing.T, entry, source, mode string) planner.TaskConfig {
 	action, marker := "rename", "off"
-	if mode == "移动" {
+	switch mode {
+	case "移动":
 		action = "move"
-	} else if mode == "原地带标记" {
+	case "原地带标记":
 		marker = "tmdb"
 	}
 	cfg := mediaorganize.NormalizeTaskConfig(map[string]any{

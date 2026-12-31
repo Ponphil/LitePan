@@ -21,6 +21,10 @@ import (
 	"litepan/internal/strm"
 )
 
+func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
+	s.handleConfig("", w, r)
+}
+
 func TestOptionalURLAndSavedConfigValidation(t *testing.T) {
 	in := UpdateRequest{Name: "媒体库", APIKey: "key", Port: "8097"}
 	if cfg, err := ConfigFromUpdate(in); err != nil || cfg.EmbyURL != "" {

@@ -31,11 +31,11 @@ export function useStrmDirectoryPrompt(options: {
   files: Ref<FileItem[]>;
   loading: Ref<boolean>;
   refreshing: Ref<boolean>;
-  enabled?: Ref<boolean>;
+  enabled: Ref<boolean>;
   getDisplayPath: () => string;
   // getDirNames 返回当前目录的目录段数组；显示路径无法还原段边界
   // （目录名自带斜杠时和多层目录长得一样），所以请求里一并带上。
-  getDirNames?: () => string[];
+  getDirNames: () => string[];
   getParentId: () => string;
 }) {
   const status = ref<StrmDirectoryStatus | null>(null);
@@ -56,12 +56,9 @@ export function useStrmDirectoryPrompt(options: {
   });
 
   const showPrompt = computed(() => {
-    if (options.enabled && !options.enabled.value) return false;
+    if (!options.enabled.value) return false;
     if (!options.isAdmin.value || options.loading.value || options.refreshing.value) return false;
-    if (!status.value?.matched_task_id) return false;
-    const pending =
-      Number(status.value.pending_strm || 0) + Number(status.value.pending_metadata || 0);
-    if (pending <= 0) return false;
+    if (!status.value?.matched_task_id || !promptText.value) return false;
     return dismissedKey.value !== promptKey();
   });
 
@@ -69,19 +66,13 @@ export function useStrmDirectoryPrompt(options: {
     clearRefreshTimer();
     abortStatusRequest();
     const accountId = options.accountId.value;
-    if ((options.enabled && !options.enabled.value) || !options.isAdmin.value || !accountId) {
-      seq += 1;
-      status.value = null;
-      return;
-    }
-    if (!hasRegularFile(options.files.value)) {
-      seq += 1;
-      status.value = null;
-      return;
-    }
     const currentSeq = ++seq;
+    if (!options.enabled.value || !options.isAdmin.value || !accountId || !hasRegularFile(options.files.value)) {
+      status.value = null;
+      return;
+    }
     const path = options.getDisplayPath();
-    const dirs = options.getDirNames?.() ?? [];
+    const dirs = options.getDirNames();
     const parentId = options.getParentId();
     const items = buildDirectoryItems(options.files.value);
     const controller = new AbortController();
@@ -114,7 +105,7 @@ export function useStrmDirectoryPrompt(options: {
       requestSeq !== seq ||
       options.accountId.value !== accountId ||
       options.getParentId() !== parentId ||
-      (options.getDirNames?.() ?? []).join("\u0000") !== dirs.join("\u0000") ||
+      options.getDirNames().join("\u0000") !== dirs.join("\u0000") ||
       options.loading.value ||
       options.refreshing.value
     );
@@ -162,14 +153,10 @@ export function useStrmDirectoryPrompt(options: {
     dismissedKey.value = promptKey();
   }
 
-  function clearPrompt() {
-    status.value = null;
-  }
-
   watch(
     () =>
       [
-        options.enabled?.value,
+        options.enabled.value,
         options.isAdmin.value,
         options.accountId.value,
         options.getParentId(),
@@ -179,15 +166,7 @@ export function useStrmDirectoryPrompt(options: {
         options.refreshing.value,
       ] as const,
     () => {
-      if (options.enabled && !options.enabled.value) {
-        invalidateStatus();
-        return;
-      }
-      if (options.loading.value || options.refreshing.value) {
-        invalidateStatus();
-        return;
-      }
-      if (!hasRegularFile(options.files.value)) {
+      if (!options.enabled.value || options.loading.value || options.refreshing.value || !hasRegularFile(options.files.value)) {
         invalidateStatus();
         return;
       }
@@ -196,16 +175,12 @@ export function useStrmDirectoryPrompt(options: {
     { deep: true },
   );
 
-  onUnmounted(() => {
-    invalidateStatus();
-  });
+  onUnmounted(invalidateStatus);
 
   return {
-    status,
     promptText,
     showPrompt,
     refreshStatus,
     dismissPrompt,
-    clearPrompt,
   };
 }

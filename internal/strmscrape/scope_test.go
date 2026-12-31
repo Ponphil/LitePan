@@ -163,9 +163,11 @@ func TestClearMatchAfterScrapeAndRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			info := tmdbInfo{TMDBID: "123", Title: "A", MediaType: MediaTypeMovie, PosterPath: "/poster.jpg"}
+			cfg := svc.GetSettings()
+			client := svc.newTMDBClient(cfg)
 			for _, rating := range []float64{0, 8, 9} {
 				info.Rating = rating
-				if _, err := svc.writeMatchedOpts(t.Context(), svc.newTMDBClient(), g, info, false, false); err != nil {
+				if err := svc.writeMatched(t.Context(), client, g, info, false, cfg); err != nil {
 					t.Fatal(err)
 				}
 			}

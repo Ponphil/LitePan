@@ -158,9 +158,8 @@ func (c *Client) deviceIDValue() string {
 	return c.deviceID
 }
 
-// do 发送一个受签名与 token 刷新保护的接口请求。
-func (c *Client) do(ctx context.Context, method, pathname string, extra url.Values, out any) error {
-	_, err := c.doOnce(ctx, method, pathname, extra, out, false)
+func (c *Client) get(ctx context.Context, pathname string, extra url.Values, out any) error {
+	_, err := c.doOnce(ctx, http.MethodGet, pathname, extra, out, false)
 	return err
 }
 
@@ -472,7 +471,7 @@ type streamingResp struct {
 // startQR 拉取二维码并保存 query_token。
 func (c *Client) startQR(ctx context.Context) (string, error) {
 	var out loginCodeResp
-	if err := c.do(ctx, http.MethodGet, "/oauth/authorize", url.Values{
+	if err := c.get(ctx, "/oauth/authorize", url.Values{
 		"auth_type": {"code"},
 		"client_id": {clientID},
 		"scope":     {"netdisk"},
@@ -503,7 +502,7 @@ func (c *Client) pollCode(ctx context.Context) (string, error) {
 		return "", domain.Errorf(domain.CodeValidation, "扫码会话已失效，请重新获取二维码")
 	}
 	var out codeResp
-	err := c.do(ctx, http.MethodGet, "/oauth/code", url.Values{
+	err := c.get(ctx, "/oauth/code", url.Values{
 		"client_id":   {clientID},
 		"scope":       {"netdisk"},
 		"query_token": {queryToken},
@@ -602,7 +601,7 @@ type streamingResult struct {
 
 func (c *Client) streamingResultWithPreference(ctx context.Context, fid string, pref StreamingPreference) (*streamingResult, error) {
 	var out streamingResp
-	if err := c.do(ctx, http.MethodGet, "/file", url.Values{
+	if err := c.get(ctx, "/file", url.Values{
 		"method":     {"streaming"},
 		"group_by":   {"source"},
 		"fid":        {fid},
@@ -612,7 +611,7 @@ func (c *Client) streamingResultWithPreference(ctx context.Context, fid string, 
 		return nil, err
 	}
 
-	info, ok := pickStreamingCandidate(fid, out.Data.VideoInfo, pref)
+	info, ok := pickStreamingCandidate(out.Data.VideoInfo, pref)
 	if !ok {
 		return nil, domain.Errorf(domain.CodeDriverError, "夸克 TV 未返回符合播放偏好的档位")
 	}
@@ -634,7 +633,7 @@ func (c *Client) streamingResultWithPreference(ctx context.Context, fid string, 
 	}, nil
 }
 
-func pickStreamingCandidate(fid string, infos []streamingVideoInfo, pref StreamingPreference) (streamingVideoInfo, bool) {
+func pickStreamingCandidate(infos []streamingVideoInfo, pref StreamingPreference) (streamingVideoInfo, bool) {
 	preferred := domain.NormalizeQuarkTVResolution(pref.PreferredResolution)
 	// bestScore 用最小整数而不是 -1：m3u8 档位因避让 HLS 扣 1000 分后为负，
 	// 若片源只有 m3u8 档位（无 mp4），负分也要能兜底选中最高档，否则报"无符合档位"。

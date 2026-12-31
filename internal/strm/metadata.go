@@ -70,7 +70,7 @@ func (m *metadataSyncer) syncFiles(ctx context.Context, accountID int64, root st
 		return 0, nil
 	}
 	total := len(pending)
-	reportMetadataProgress(m.onProgress, 0, total, "")
+	reportMetadataActionProgress(m.onProgress, ScanPhaseMetadata, 0, total, "")
 	client := m.client
 	if client == nil {
 		client = &http.Client{Timeout: metadataClientTimeout}
@@ -85,7 +85,7 @@ func (m *metadataSyncer) syncFiles(ctx context.Context, accountID int64, root st
 			created++
 		}
 		done++
-		reportMetadataProgress(m.onProgress, done, total, metadataProgressLabel(item.relPath))
+		reportMetadataActionProgress(m.onProgress, ScanPhaseMetadata, done, total, metadataProgressLabel(item.relPath))
 		stateMu.Unlock()
 	}
 	createdCount := func() int64 {

@@ -36,7 +36,7 @@ func joinPath(parent, name string) string {
 		}
 		return parentNorm
 	}
-	if parentNorm == "" || parentNorm == "/" {
+	if parentNorm == "" {
 		return "/" + childName
 	}
 	return parentNorm + "/" + childName
@@ -47,11 +47,9 @@ func movedPathID(fileID, targetParentID string) string {
 }
 
 func renamedPathID(fileID, newName string) string {
-	dir := fileID
+	var dir string
 	if i := strings.LastIndex(fileID, "/"); i >= 0 {
 		dir = fileID[:i]
-	} else {
-		dir = ""
 	}
 	return joinPath(dir, newName)
 }

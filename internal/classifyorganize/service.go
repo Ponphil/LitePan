@@ -62,12 +62,12 @@ func New(settingsSvc *settings.Service) *Service {
 }
 
 func (s *Service) Available() bool {
-	_, _, ok := s.enabledConfig()
+	_, ok := s.enabledTemplate()
 	return ok
 }
 
 func (s *Service) Classify(ctx context.Context, req classification.Request) (classification.Decision, error) {
-	_, tpl, ok := s.enabledConfig()
+	tpl, ok := s.enabledTemplate()
 	if !ok {
 		return classification.Decision{}, classification.ErrUnavailable
 	}
@@ -122,10 +122,7 @@ func (s *Service) classifyCustom(ctx context.Context, decision classification.De
 	bestScore := customMatchScore{specificity: -1}
 	ambiguous := false
 	for index, candidate := range candidates {
-		matched, score, err := s.customCandidateMatches(ctx, state, candidate)
-		if err != nil {
-			return classification.Decision{}, err
-		}
+		matched, score := s.customCandidateMatches(ctx, state, candidate)
 		if !matched {
 			continue
 		}
@@ -172,15 +169,13 @@ func buildCustomCandidates(rules []Rule) ([]customCandidate, error) {
 			segments := append(append([]string(nil), parentSegments...), rule.Name)
 			pathConditions := append(append([]parsedCondition(nil), parentConditions...), conditions...)
 			expressions := append(append([]string(nil), parentExpressions...), rule.Condition)
-			if len(rule.Children) == 0 {
-				candidates = append(candidates, customCandidate{
-					segments: segments, conditions: pathConditions, expressions: expressions,
-				})
-			} else {
-				candidates = append(candidates, customCandidate{
-					segments: fallbackSegments(rule), conditions: pathConditions, expressions: expressions,
-				})
+			target := segments
+			if len(rule.Children) > 0 {
+				target = fallbackSegments(rule)
 			}
+			candidates = append(candidates, customCandidate{
+				segments: target, conditions: pathConditions, expressions: expressions,
+			})
 			if len(rule.Children) > 0 {
 				if err := walk(rule.Children, segments, pathConditions, expressions); err != nil {
 					return err
@@ -203,7 +198,7 @@ func fallbackSegments(rule Rule) []string {
 	return segments
 }
 
-func (s *Service) customCandidateMatches(ctx context.Context, state *evaluationState, candidate customCandidate) (bool, customMatchScore, error) {
+func (s *Service) customCandidateMatches(ctx context.Context, state *evaluationState, candidate customCandidate) (bool, customMatchScore) {
 	score := customMatchScore{
 		specificity:      len(candidate.conditions),
 		genreValueIndex:  int(^uint(0) >> 1),
@@ -213,7 +208,7 @@ func (s *Service) customCandidateMatches(ctx context.Context, state *evaluationS
 		actual := s.valuesForField(ctx, state, condition.Field)
 		valueIndex := firstMatchingValueIndex(condition.Values, actual)
 		if valueIndex < 0 {
-			return false, customMatchScore{}, nil
+			return false, customMatchScore{}
 		}
 		switch condition.Field {
 		case "genres":
@@ -227,7 +222,7 @@ func (s *Service) customCandidateMatches(ctx context.Context, state *evaluationS
 			score.otherValueIndexes += valueIndex
 		}
 	}
-	return true, score, nil
+	return true, score
 }
 
 func compareCustomMatchScore(left, right customMatchScore) int {
@@ -256,15 +251,6 @@ func cloneEvaluatedFields(fields map[string][]string) map[string][]string {
 		cloned[field] = append([]string(nil), values...)
 	}
 	return cloned
-}
-
-func findTemplate(cfg Config, kind string) (Template, bool) {
-	for _, tpl := range cfg.Templates {
-		if tpl.Kind == kind {
-			return tpl, true
-		}
-	}
-	return Template{}, false
 }
 
 func (s *Service) firstMatchingRule(ctx context.Context, state *evaluationState, rules []Rule) (Rule, bool, error) {

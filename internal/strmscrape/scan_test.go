@@ -277,12 +277,12 @@ func TestWriteMatchedPropagatesTVExtrasError(t *testing.T) {
 	}
 	svc := &Service{}
 	client := tmdb.NewClient(tmdb.Options{}) // 空 API Key 会让季详情请求稳定失败
-	_, err = svc.writeMatchedOpts(context.Background(), client, works[0], tmdbInfo{
+	err = svc.writeMatched(t.Context(), client, works[0], tmdbInfo{
 		TMDBID:       "123",
 		Title:        "三体",
 		MediaType:    MediaTypeTV,
 		EpisodeCount: 1,
-	}, true, true)
+	}, true, Settings{EpisodeInfo: true})
 	if err == nil || !strings.Contains(err.Error(), "补写季/集元数据失败") {
 		t.Fatalf("季集补写失败必须向上返回，实际 err=%v", err)
 	}
@@ -334,11 +334,13 @@ func TestWriteMatchedReusesSuccessfulTVSeasonData(t *testing.T) {
 			}
 			svc := &Service{}
 			client := tmdb.NewClient(tmdb.Options{APIKey: "test-key", APIBaseHost: server.URL, ImageBaseHost: server.URL})
-			episodes, err := svc.writeMatchedOpts(t.Context(), client, works[0], tmdbInfo{
-				TMDBID: "123", Title: "三体", MediaType: MediaTypeTV, EpisodeCount: 7,
-			}, true, true)
-			if err != nil || episodes != tc.wantEpisodes || summaries.Load() != tc.summaryCalls || details.Load() != tc.detailCalls {
-				t.Fatalf("集数=%d 季列表请求=%d 季详情请求=%d 错误=%v", episodes, summaries.Load(), details.Load(), err)
+			// 保留待确认标记，直接验证写入的季集计数。
+			err = svc.writeMatched(t.Context(), client, works[0], tmdbInfo{
+				TMDBID: "123", Title: "三体", MediaType: MediaTypeTV, EpisodeCount: 7, Doubt: true,
+			}, true, Settings{EpisodeInfo: true})
+			state, ok := readPendingState(works[0])
+			if err != nil || !ok || state.EpTMDB != tc.wantEpisodes || summaries.Load() != tc.summaryCalls || details.Load() != tc.detailCalls {
+				t.Fatalf("集数=%d 季列表请求=%d 季详情请求=%d 错误=%v", state.EpTMDB, summaries.Load(), details.Load(), err)
 			}
 			for _, path := range []string{
 				filepath.Join(show, "season01-poster.jpg"), filepath.Join(season, "poster.jpg"),
@@ -372,7 +374,7 @@ func TestWriteMatchedWithoutEpisodeInfoSkipsEpisodeFiles(t *testing.T) {
 	client := tmdb.NewClient(tmdb.Options{})
 	if err := svc.writeMatched(context.Background(), client, works[0], tmdbInfo{
 		TMDBID: "123", Title: "三体", MediaType: MediaTypeTV,
-	}, true); err != nil {
+	}, true, svc.GetSettings()); err != nil {
 		t.Fatal(err)
 	}
 	if !fileExists(filepath.Join(show, "tvshow.nfo")) {
@@ -423,7 +425,7 @@ func TestWriteMatchedAddsFanartAndActors(t *testing.T) {
 	client := tmdb.NewClient(tmdb.Options{APIKey: "test", APIBaseHost: server.URL, ImageBaseHost: server.URL})
 	if err := svc.writeMatched(context.Background(), client, works[0], tmdbInfo{
 		TMDBID: "1", Title: "测试电影", PosterPath: "/poster.jpg", MediaType: MediaTypeMovie,
-	}, false); err != nil {
+	}, false, svc.GetSettings()); err != nil {
 		t.Fatal(err)
 	}
 	if !fileExists(filepath.Join(movie, "fanart.jpg")) {

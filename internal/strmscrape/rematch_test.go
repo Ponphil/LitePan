@@ -265,11 +265,11 @@ func TestRematchSameCompleteIDRequiresTMDBClient(t *testing.T) {
 }
 
 func TestOverwriteForMatchFollowsWriteMode(t *testing.T) {
-	svc := New(Options{})
-	if !svc.overwriteForMatch(false) {
+	cfg := New(Options{}).GetSettings()
+	if !cfg.overwriteForMatch(false) {
 		t.Fatal("换 TMDB ID 应强制覆盖")
 	}
-	if svc.overwriteForMatch(true) {
+	if cfg.overwriteForMatch(true) {
 		t.Fatal("同 ID 且默认写入策略应为仅补缺")
 	}
 }

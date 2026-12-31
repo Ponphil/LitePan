@@ -84,7 +84,7 @@ func (p *Planner) ensureWorkDirAction(
 	if promotedMoveRef != "" {
 		return promotedMoveRef
 	}
-	parentRef := ""
+	var parentRef string
 	if classificationDecision.Applied {
 		parentRef = p.classificationParentRef(classificationDecision)
 	} else {

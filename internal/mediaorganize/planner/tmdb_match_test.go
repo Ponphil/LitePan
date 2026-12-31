@@ -160,10 +160,7 @@ func TestMatchTMDBForGroupRejectsYearMismatchWithoutRepeatedQuery(t *testing.T) 
 	var tmdb fallbackTMDBStub
 	p := &Planner{ctx: context.Background(), tmdb: &tmdb, log: func(string) {}}
 
-	result, err := p.matchTMDBForGroup(groupKey{mediaKind: "movie", title: "测试电影", year: year, hasYear: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	result := p.matchTMDBForGroup(groupKey{mediaKind: "movie", title: "测试电影", year: year, hasYear: true}, nil)
 	if result.tmdbID != "" {
 		t.Fatalf("明确年份不符时不应采用候选，实际 tmdb id=%q", result.tmdbID)
 	}
@@ -172,13 +169,19 @@ func TestMatchTMDBForGroupRejectsYearMismatchWithoutRepeatedQuery(t *testing.T) 
 	}
 }
 
+func TestMatchTMDBForGroupReusesUndatedSearch(t *testing.T) {
+	var tmdb fallbackTMDBStub
+	p := &Planner{ctx: context.Background(), tmdb: &tmdb, log: func(string) {}}
+	result := p.matchTMDBForGroup(groupKey{mediaKind: "movie", title: "测试电影"}, nil)
+	if tmdb != 1 || result.tmdbID != "1001" {
+		t.Fatalf("无年份时歧义检测与候选匹配应共用一次搜索，次数 %d，结果 %+v", tmdb, result)
+	}
+}
+
 func TestMatchTMDBForGroupAcceptsTMDBAliasWithExactYear(t *testing.T) {
 	year := 1999
 	p := &Planner{ctx: context.Background(), tmdb: &aliasTMDBStub{}, log: func(string) {}}
-	result, err := p.matchTMDBForGroup(groupKey{mediaKind: "tv", title: "海贼王", year: year, hasYear: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	result := p.matchTMDBForGroup(groupKey{mediaKind: "tv", title: "海贼王", year: year, hasYear: true}, nil)
 	if result.tmdbID != "37854" || result.tmdbTitle != "航海王" {
 		t.Fatalf("海贼王 (1999) 应通过 TMDB 别名搜索命中航海王，实际=%+v", result)
 	}
@@ -187,10 +190,7 @@ func TestMatchTMDBForGroupAcceptsTMDBAliasWithExactYear(t *testing.T) {
 func TestTrailingNumberFallbackOnlyAppliesToTV(t *testing.T) {
 	movieTMDB := &trailingNumberTMDBStub{}
 	moviePlanner := &Planner{ctx: context.Background(), tmdb: movieTMDB, log: func(string) {}}
-	movieResult, err := moviePlanner.matchTMDBForGroup(groupKey{mediaKind: "movie", title: "测试电影2"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	movieResult := moviePlanner.matchTMDBForGroup(groupKey{mediaKind: "movie", title: "测试电影2"}, nil)
 	if movieResult.tmdbID != "" {
 		t.Fatalf("电影尾数字不应被剔除后命中前作，实际 tmdb id=%q", movieResult.tmdbID)
 	}
@@ -202,14 +202,11 @@ func TestTrailingNumberFallbackOnlyAppliesToTV(t *testing.T) {
 
 	tvTMDB := &trailingNumberTMDBStub{}
 	tvPlanner := &Planner{ctx: context.Background(), tmdb: tvTMDB, log: func(string) {}}
-	tvResult, err := tvPlanner.matchTMDBForGroup(groupKey{mediaKind: "tv", title: "测试剧2"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tvResult := tvPlanner.matchTMDBForGroup(groupKey{mediaKind: "tv", title: "测试剧2"}, nil)
 	if tvResult.tmdbID != "3001" {
 		t.Fatalf("电视剧应保留尾数字季号回退，实际 tmdb id=%q", tvResult.tmdbID)
 	}
-	if season, ok := tvResult.inferredSeason.(int); !ok || season != 2 {
+	if season := tvResult.inferredSeason; season == nil || *season != 2 {
 		t.Fatalf("电视剧尾数字应推断为第 2 季，实际=%v", tvResult.inferredSeason)
 	}
 }
@@ -222,23 +219,20 @@ func TestMatchTMDBForGroupUsesExplicitSeasonAndSeasonYear(t *testing.T) {
 		ctx: context.Background(), tmdb: tmdb, log: func(string) {},
 		tvSeasonsCache: make(map[string][]map[string]any),
 	}
-	result, err := p.matchTMDBForGroup(groupKey{
+	result := p.matchTMDBForGroup(groupKey{
 		mediaKind: "tv", title: "我叫赵甲第", dirName: "我叫赵甲第 (2025)",
 		year: year, hasYear: true,
 	}, []batchEntry{{
 		item:       domain.FileItem{ID: "e1", Name: "我叫赵甲第2.2025.S02E01.1080p.WEB-DL.H264.AAC5.1.mkv"},
 		fileParsed: rules.ParsedMedia{Title: "我叫赵甲第2", Year: &year, Season: &season, Episode: intPtr(1), Type: "episode"},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if result.tmdbID != "196615" {
 		t.Fatalf("应根据 Season 02 (2025) 命中原剧 tmdb-196615，实际=%+v", result)
 	}
 	if result.year == nil || *result.year != 2022 {
 		t.Fatalf("整剧目录应使用首播年份 2022，实际=%v", result.year)
 	}
-	if got, ok := result.inferredSeason.(int); !ok || got != 2 {
+	if got := result.inferredSeason; got == nil || *got != 2 {
 		t.Fatalf("应保留第 2 季，实际=%v", result.inferredSeason)
 	}
 	for _, query := range tmdb.queries {
@@ -255,16 +249,13 @@ func TestMatchTMDBForGroupDoesNotFallbackWhenSeasonEvidenceConflicts(t *testing.
 		ctx: context.Background(), tmdb: &noVerifiedSeasonTMDBStub{}, log: func(string) {},
 		tvSeasonsCache: make(map[string][]map[string]any),
 	}
-	result, err := p.matchTMDBForGroup(groupKey{
+	result := p.matchTMDBForGroup(groupKey{
 		mediaKind: "tv", title: "我叫赵甲第", dirName: "我叫赵甲第 (2025)",
 		year: year, hasYear: true,
 	}, []batchEntry{{
 		item:       domain.FileItem{ID: "e1", Name: "我叫赵甲第2.2025.S02E01.mkv"},
 		fileParsed: rules.ParsedMedia{Season: &season, Episode: intPtr(1), Type: "episode"},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if result.tmdbID != "" {
 		t.Fatalf("所有候选都没有 Season 02 (2025) 时应留待人工匹配，不应仅凭同年命中: %+v", result)
 	}

@@ -40,7 +40,7 @@ func TestDoOnceRefreshesOnHTTP400TokenInvalid(t *testing.T) {
 	c.codeBase = server.URL
 
 	var out map[string]any
-	if err := c.do(context.Background(), "GET", "/file", url.Values{}, &out); err != nil {
+	if err := c.get(context.Background(), "/file", url.Values{}, &out); err != nil {
 		t.Fatalf("400+token失效应刷新后成功，实际 err=%v", err)
 	}
 	if fileCalls.Load() != 2 {
@@ -76,7 +76,7 @@ func TestDoOnceHTTP400NonTokenErrorDoesNotRefresh(t *testing.T) {
 	c.apiBase = server.URL
 	c.codeBase = server.URL
 
-	err := c.do(context.Background(), "GET", "/file", url.Values{}, nil)
+	err := c.get(context.Background(), "/file", url.Values{}, nil)
 	if err == nil {
 		t.Fatal("非 token 失效的 400 应报错")
 	}
@@ -112,7 +112,7 @@ func TestDoOnceRefreshFailureBecomesAuthExpired(t *testing.T) {
 	c.apiBase = server.URL
 	c.codeBase = server.URL
 
-	err := c.do(context.Background(), "GET", "/file", url.Values{}, nil)
+	err := c.get(context.Background(), "/file", url.Values{}, nil)
 	if err == nil {
 		t.Fatal("refresh 也失效时应报错")
 	}

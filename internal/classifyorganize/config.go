@@ -114,22 +114,23 @@ func (s *Service) Config() Config {
 	return cfg
 }
 
-// enabledConfig 为一次分类操作读取并校验一次配置，避免 Available、Config、
-// findTemplate 反复解析同一份设置。
-func (s *Service) enabledConfig() (Config, Template, bool) {
+func (s *Service) enabledTemplate() (Template, bool) {
 	if s == nil || s.settings == nil || !s.settings.Bool(settings.KeyMOClassificationEnabled) {
-		return Config{}, Template{}, false
+		return Template{}, false
 	}
 	cfg := s.loadConfig()
-	cfg.Enabled = true
-	tpl, ok := findTemplate(cfg, cfg.SelectedTemplate)
-	return cfg, tpl, ok
+	for _, tpl := range cfg.Templates {
+		if tpl.Kind == cfg.SelectedTemplate {
+			return tpl, true
+		}
+	}
+	return Template{}, false
 }
 
 // RootDirectories 返回当前模板在指定媒体类型下可能产生的一级目录。
 // 这里只暴露路径语义，避免自动联动重复解析分类配置。
 func (s *Service) RootDirectories(mediaType string) []string {
-	_, tpl, ok := s.enabledConfig()
+	tpl, ok := s.enabledTemplate()
 	if !ok {
 		return nil
 	}

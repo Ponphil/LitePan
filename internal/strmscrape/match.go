@@ -184,13 +184,7 @@ func pickTMDBScrapeMatch(results []map[string]any, year *int, mediaType, title s
 	return nil, false
 }
 
-func (s *Service) writeMatched(ctx context.Context, client *tmdb.Client, g workGroup, info tmdbInfo, overwrite bool) error {
-	_, err := s.writeMatchedOpts(ctx, client, g, info, overwrite, s.GetSettings().EpisodeInfo)
-	return err
-}
-
-func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g workGroup, info tmdbInfo, overwrite, withTVExtras bool) (epTMDB int, err error) {
-	cfg := s.GetSettings()
+func (s *Service) writeMatched(ctx context.Context, client *tmdb.Client, g workGroup, info tmdbInfo, overwrite bool, cfg Settings) (err error) {
 	mediaType := info.MediaType
 	if mediaType == "" {
 		mediaType = inferMediaType(g)
@@ -199,22 +193,22 @@ func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g w
 	if cfg.Fanart || cfg.Actors || cfg.ClearLogo {
 		info, err = enrichTMDBExtras(ctx, client, info, cfg)
 		if err != nil {
-			return 0, err
+			return err
 		}
 	}
-	epTMDB = 0
-	if withTVExtras {
+	epTMDB := 0
+	if cfg.EpisodeInfo {
 		epTMDB = info.EpisodeCount
 	}
 	var seasons *tvSeasonData
-	if withTVExtras && mediaType == MediaTypeTV && g.flatFile == "" && strings.TrimSpace(info.TMDBID) != "" {
+	if cfg.EpisodeInfo && mediaType == MediaTypeTV && g.flatFile == "" && strings.TrimSpace(info.TMDBID) != "" {
 		seasons = &tvSeasonData{client: client, tmdbID: info.TMDBID}
 		if n := tmdbEpisodeCountForLocalSeasons(ctx, seasons, g); n > 0 {
 			epTMDB = n
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return err
 	}
 	epLocal, _ := countTVEpisodeProgress(g)
 	if err := writePendingState(g, scrapeState{
@@ -222,7 +216,7 @@ func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g w
 		EpLocal: epLocal,
 		EpTMDB:  epTMDB,
 	}); err != nil {
-		return 0, err
+		return err
 	}
 	nfo, poster := workMetaPaths(g, mediaType)
 	out := scrapeOutput{Service: s, writes: scrapeWrites{}}
@@ -237,7 +231,7 @@ func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g w
 	actorSkipped := false
 	if data := readStandardNFO(nfo, overwrite); data == nil {
 		if err := out.writes.writeWorkNFO(nfo, mediaType, info, actors); err != nil {
-			return 0, err
+			return err
 		}
 	} else {
 		if !cfg.Actors || nfoHasActors(data) {
@@ -251,7 +245,7 @@ func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g w
 			// 只更新内容未变的已登记文件，不接管用户自己的 NFO。
 			owned, err := repo.list(ctx)
 			if err != nil {
-				return 0, err
+				return err
 			}
 			var writes scrapeWrites
 			if digest := owned[nfo]; digest != "" && digest == fmt.Sprintf("%x", sha256.Sum256(data)) {
@@ -259,7 +253,7 @@ func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g w
 			}
 			if err := writes.patchWorkNFO(nfo, data, actors, ratings); err != nil {
 				if ratings != nil {
-					return 0, err
+					return err
 				}
 				actorSkipped = true
 				if s.log != nil {
@@ -271,41 +265,38 @@ func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g w
 	if (overwrite || !fileExists(poster)) && strings.TrimSpace(info.PosterPath) != "" {
 		data, err := client.DownloadImage(ctx, info.PosterPath, "original")
 		if err != nil {
-			return 0, err
+			return err
 		}
 		if err := out.writes.write(poster, data); err != nil {
-			return 0, err
+			return err
 		}
 	}
-	if cfg.Fanart && (overwrite || !workHasFanart(g)) && strings.TrimSpace(info.BackdropPath) != "" {
-		if _, err := out.writeOptionalArtwork(ctx, client, info.BackdropPath, "original", workFanartPath(g), "详情页背景图"); err != nil {
-			return 0, err
+	if cfg.Fanart && (overwrite || !workHasFanart(g)) {
+		if err := out.writeOptionalArtwork(ctx, client, info.BackdropPath, "original", workFanartPath(g), "详情页背景图"); err != nil {
+			return err
 		}
 	}
-	if cfg.ClearLogo && (overwrite || !workHasClearLogo(g)) && strings.TrimSpace(info.LogoPath) != "" {
-		if _, err := out.writeOptionalArtwork(ctx, client, info.LogoPath, "original", workClearLogoPath(g), "影片 Logo"); err != nil {
-			return 0, err
+	if cfg.ClearLogo && (overwrite || !workHasClearLogo(g)) {
+		if err := out.writeOptionalArtwork(ctx, client, info.LogoPath, "original", workClearLogoPath(g), "影片 Logo"); err != nil {
+			return err
 		}
 	}
 	if seasons != nil {
-		if err := out.writeTVExtras(ctx, seasons, g, info.Title, overwrite); err != nil {
-			return epTMDB, fmt.Errorf("补写季/集元数据失败：%w", err)
+		if err := out.writeTVExtras(ctx, seasons, g, info.Title, overwrite, cfg.requestInterval()); err != nil {
+			return fmt.Errorf("补写季/集元数据失败：%w", err)
 		}
 	}
-	// 异步补季/集时由调用方 finalize；此处同步路径直接收尾
-	if !withTVExtras {
-		if info.Doubt {
-			_ = writePendingState(g, scrapeState{Status: PendingDoubt})
-		} else {
-			clearPendingMarker(g)
-		}
-	} else {
+	if cfg.EpisodeInfo {
 		finalizeAfterScrape(g, mediaType, epTMDB, info.Doubt)
+	} else if info.Doubt {
+		_ = writePendingState(g, scrapeState{Status: PendingDoubt})
+	} else {
+		clearPendingMarker(g)
 	}
 	// 记录本次 TMDB 是否根本没有可选资源，避免下一轮再次为同一部作品发请求。
 	syncOptionalAssetState(g, cfg, info, actorSkipped)
 	clearManualComplete(g)
-	return epTMDB, nil
+	return nil
 }
 
 func enrichTMDBExtras(ctx context.Context, client *tmdb.Client, info tmdbInfo, cfg Settings) (tmdbInfo, error) {
@@ -583,8 +574,7 @@ func mustRaw(m map[string]any) json.RawMessage {
 	return b
 }
 
-func (s *Service) newTMDBClient() *tmdb.Client {
-	cfg := s.GetSettings()
+func (s *Service) newTMDBClient(cfg Settings) *tmdb.Client {
 	apiKey := strings.TrimSpace(cfg.TmdbAPIKey)
 	if apiKey == "" {
 		return nil

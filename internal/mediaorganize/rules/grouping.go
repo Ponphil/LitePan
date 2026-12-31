@@ -63,43 +63,22 @@ func GetPromotedMovieParentID(ancestors []Ancestor, movieDirID, scanParentID str
 	return scanParentID
 }
 
-func GetNearestTVDirContext(ancestors []Ancestor) map[string]any {
+// ResolveTVDirSeason 优先使用最近的季目录，特别篇只参考当前作品已取得的季信息。
+func ResolveTVDirSeason(ancestors []Ancestor, tmdbSeasons []map[string]any) *int {
 	for i := len(ancestors) - 1; i >= 0; i-- {
-		dirName := ancestors[i].Name
-		if IsSeasonDirName(dirName) {
-			parsed := NormalizeParsedMedia(ParseDirName(dirName))
-			season := ParseSeasonDirNumber(dirName)
-			out := map[string]any{
-				"kind":     "season",
-				"dir_name": dirName,
-				"season":   season,
-			}
-			if parsed.Year != nil {
-				out["year"] = *parsed.Year
-			}
-			return out
+		name := ancestors[i].Name
+		if season := ParseSeasonDirNumber(name); season != nil {
+			return season
 		}
-		if isSpecialContentDirName(dirName) {
-			parsed := NormalizeParsedMedia(ParseDirName(dirName))
-			out := map[string]any{
-				"kind":     "special",
-				"dir_name": dirName,
-				"title":    parsed.Title,
-			}
-			if parsed.Year != nil {
-				out["year"] = *parsed.Year
-			}
-			return out
+		if isSpecialContentDirName(name) {
+			year := NormalizeParsedMedia(ParseDirName(name)).Year
+			return inferSpecialSeason(year, tmdbSeasons)
 		}
 	}
 	return nil
 }
 
-func InferSeasonFromTMDBSeasons(dirYear *int, dirName string, tmdbSeasons []map[string]any, preferSpecial bool) *int {
-	if len(tmdbSeasons) == 0 {
-		return nil
-	}
-	looksSpecial := preferSpecial || isSpecialContentDirName(dirName)
+func inferSpecialSeason(dirYear *int, tmdbSeasons []map[string]any) *int {
 	bestScore := -1
 	var bestSeason *int
 	for _, item := range tmdbSeasons {
@@ -107,7 +86,6 @@ func InferSeasonFromTMDBSeasons(dirYear *int, dirName string, tmdbSeasons []map[
 		if sn == nil {
 			continue
 		}
-		seasonNum := *sn
 		airDate := strVal(item["air_date"])
 		var seasonYear *int
 		if len(airDate) >= 4 {
@@ -123,15 +101,12 @@ func InferSeasonFromTMDBSeasons(dirYear *int, dirName string, tmdbSeasons []map[
 				score += 4
 			}
 		}
-		if looksSpecial && seasonNum == 0 {
+		if *sn == 0 {
 			score += 8
-		} else if !looksSpecial && seasonNum > 0 {
-			score += 1
 		}
 		if score > bestScore {
 			bestScore = score
-			n := seasonNum
-			bestSeason = &n
+			bestSeason = sn
 		}
 	}
 	if bestScore < 8 {

@@ -148,8 +148,9 @@ func TestPlanDoesNotFetchTVSeasonsWhenTMDBIsDisabledOrUnavailable(t *testing.T) 
 			connectionOK := false
 			tmdb := &mockTMDB{connectionOK: &connectionOK}
 			fs := &mockFS{dirs: map[string][]domain.FileItem{
-				"root": {{ID: "show", Name: "钢铁森林 (2026) {tmdb-281392}", IsDir: true}},
-				"show": {{ID: "season1", Name: "Season 01", IsDir: true}},
+				"root":    {{ID: "show", Name: "钢铁森林 (2026) {tmdb-281392}", IsDir: true}},
+				"show":    {{ID: "season1", Name: "Season 01", IsDir: true}, {ID: "special", Name: "番外篇", IsDir: true}},
+				"special": {{ID: "sp01", Name: "钢铁森林.S00E01.mkv"}},
 				"season1": {{
 					ID:   "ep01",
 					Name: "钢铁森林.S01E01.mkv",

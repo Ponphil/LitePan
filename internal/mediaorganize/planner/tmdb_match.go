@@ -23,7 +23,7 @@ type tmdbMatchResult struct {
 	year           *int
 	raw            map[string]any
 	confidence     float64
-	inferredSeason any
+	inferredSeason *int
 	ambiguous      bool
 	candidates     []tmdbCandidate
 }
@@ -152,22 +152,22 @@ func (p *Planner) matchTaggedTMDB(id, mediaKind string) (tmdbMatchResult, error)
 	return result.tmdbMatchResult, p.checkStop()
 }
 
-func (p *Planner) matchTMDBForGroup(key groupKey, items []batchEntry) (tmdbMatchResult, error) {
+func (p *Planner) matchTMDBForGroup(key groupKey, items []batchEntry) tmdbMatchResult {
 	title := strings.TrimSpace(key.title)
 	if title == "" {
-		return tmdbMatchResult{}, nil
+		return tmdbMatchResult{}
 	}
 	groupMediaType := key.mediaKind
 
-	fileParses := make([]rules.ParsedMedia, len(items))
-	for i, entry := range items {
-		fileParses[i] = entry.fileParsed
-	}
 	var attempts []rules.TMDBMatchAttempt
 	keyYear := key.yearPtr()
 	if groupMediaType == "tv" {
 		attempts = rules.BuildTVShowMatchAttempts(title, keyYear, key.dirName)
 	} else {
+		fileParses := make([]rules.ParsedMedia, len(items))
+		for i, entry := range items {
+			fileParses[i] = entry.fileParsed
+		}
 		attempts = rules.BuildTMDBMatchAttempts(title, keyYear, key.dirName, fileParses)
 	}
 
@@ -178,12 +178,12 @@ func (p *Planner) matchTMDBForGroup(key groupKey, items []batchEntry) (tmdbMatch
 		chosenYear = attempts[0].Year
 	}
 
-	ambiguityTitle := chosenTitle
+	var firstResults []map[string]any
 	if chosenYear == nil {
-		results, err := p.tmdb.Search(p.ctx, ambiguityTitle, nil, groupMediaType)
+		results, err := p.tmdb.Search(p.ctx, chosenTitle, nil, groupMediaType)
 		if err == nil {
-			maps := rules.RawJSONListToMaps(results)
-			if ambiguity := p.detectMultiVersionAmbiguity(maps, ambiguityTitle, groupMediaType); len(ambiguity) > 0 {
+			firstResults = rules.RawJSONListToMaps(results)
+			if ambiguity := p.detectMultiVersionAmbiguity(firstResults, chosenTitle, groupMediaType); len(ambiguity) > 0 {
 				cands := make([]tmdbCandidate, 0, len(ambiguity))
 				for _, hit := range ambiguity {
 					_, ht, _, hy := rules.ExtractTMDBDisplayFields(hit, groupMediaType)
@@ -193,8 +193,8 @@ func (p *Planner) matchTMDBForGroup(key groupKey, items []batchEntry) (tmdbMatch
 					}
 					cands = append(cands, tmdbCandidate{title: ht, year: yearStr})
 				}
-				p.log(fmt.Sprintf("[计划] TMDB「%s」存在多个版本，缺少年份无法精确匹配", ambiguityTitle))
-				return tmdbMatchResult{ambiguous: true, candidates: cands}, nil
+				p.log(fmt.Sprintf("[计划] TMDB「%s」存在多个版本，缺少年份无法精确匹配", chosenTitle))
+				return tmdbMatchResult{ambiguous: true, candidates: cands}
 			}
 		}
 	}
@@ -209,11 +209,11 @@ func (p *Planner) matchTMDBForGroup(key groupKey, items []batchEntry) (tmdbMatch
 			selected, err = p.matchTVBySeasonYear(attempts, *season, *keyYear)
 			if err != nil {
 				p.log(fmt.Sprintf("[计划] TMDB 季度校验异常 %s: %v", title, err))
-				return tmdbMatchResult{}, nil
+				return tmdbMatchResult{}
 			}
 			if selected == nil {
 				p.log(fmt.Sprintf("[计划] TMDB 未找到标题、第 %d 季与 %d 年同时匹配的剧集，留待 AI/手动匹配", *season, *keyYear))
-				return tmdbMatchResult{}, nil
+				return tmdbMatchResult{}
 			}
 			inferredSeason = season
 			seasonAwareMatched = true
@@ -222,14 +222,20 @@ func (p *Planner) matchTMDBForGroup(key groupKey, items []batchEntry) (tmdbMatch
 		}
 	}
 
-	for _, attempt := range attempts {
+	for i, attempt := range attempts {
 		if selected != nil {
 			break
 		}
-		hit, err := p.tmdbTryMatch(attempt.Title, attempt.Year, groupMediaType)
-		if err != nil {
-			p.log(fmt.Sprintf("[计划] TMDB 查询异常 %s: %v", title, err))
-			break
+		var hit map[string]any
+		if i == 0 && firstResults != nil {
+			hit = rules.PickTMDBSearchMatchForYear(firstResults, nil, groupMediaType, attempt.Title)
+		} else {
+			var err error
+			hit, err = p.tmdbTryMatch(attempt.Title, attempt.Year, groupMediaType)
+			if err != nil {
+				p.log(fmt.Sprintf("[计划] TMDB 查询异常 %s: %v", title, err))
+				break
+			}
 		}
 		if hit == nil {
 			continue
@@ -244,7 +250,7 @@ func (p *Planner) matchTMDBForGroup(key groupKey, items []batchEntry) (tmdbMatch
 	if selected == nil && groupMediaType == "tv" {
 		for _, attempt := range attempts {
 			stripped, trailing := rules.StripTrailingNumber(attempt.Title)
-			if stripped == "" || stripped == attempt.Title {
+			if trailing == nil {
 				continue
 			}
 			hit, err := p.tmdbTryMatch(stripped, attempt.Year, groupMediaType)
@@ -258,10 +264,10 @@ func (p *Planner) matchTMDBForGroup(key groupKey, items []batchEntry) (tmdbMatch
 			selected = hit
 			chosenTitle = stripped
 			chosenYear = attempt.Year
-			if trailing != nil && *trailing >= 1 && *trailing <= 50 {
+			if *trailing >= 1 && *trailing <= 50 {
 				inferredSeason = trailing
 			}
-			p.log(fmt.Sprintf("[计划] TMDB 模糊匹配（剥离尾数字 %d）: %s -> %s", derefInt(trailing), attempt.Title, stripped))
+			p.log(fmt.Sprintf("[计划] TMDB 模糊匹配（剥离尾数字 %d）: %s -> %s", *trailing, attempt.Title, stripped))
 			break
 		}
 	}
@@ -270,7 +276,7 @@ func (p *Planner) matchTMDBForGroup(key groupKey, items []batchEntry) (tmdbMatch
 
 	if selected == nil {
 		p.log(fmt.Sprintf("[计划] TMDB 未找到: %s (%v)，使用 guessit 识别结果", chosenTitle, chosenYear))
-		return tmdbMatchResult{}, nil
+		return tmdbMatchResult{}
 	}
 
 	tmdbID, tmdbTitle, tmdbOriginal, tmdbYear := rules.ExtractTMDBDisplayFields(selected, groupMediaType)
@@ -321,10 +327,8 @@ func (p *Planner) matchTMDBForGroup(key groupKey, items []batchEntry) (tmdbMatch
 			inferredSeason = dirParsed.Season
 		}
 	}
-	if inferredSeason != nil {
-		out.inferredSeason = *inferredSeason
-	}
-	return out, nil
+	out.inferredSeason = inferredSeason
+	return out
 }
 
 // explicitLaterTVSeason 只在文件或目录明确表达第二季及以后时启用季度年份匹配。
@@ -398,11 +402,7 @@ func (p *Planner) matchTVBySeasonYear(attempts []rules.TMDBMatchAttempt, season,
 			if !rules.IsTMDBTitleCompatible(query, title, original) {
 				continue
 			}
-			seasons, err := p.getTVSeasons(id)
-			if err != nil {
-				return nil, err
-			}
-			if tvSeasonAiredInYear(seasons, season, seasonYear) {
+			if tvSeasonAiredInYear(p.getTVSeasons(id), season, seasonYear) {
 				matches[id] = candidate
 			}
 		}
@@ -439,21 +439,14 @@ func (p *Planner) tmdbTryMatch(title string, year *int, mediaType string) (map[s
 	}
 	maps := rules.RawJSONListToMaps(results)
 	selected := rules.PickTMDBSearchMatchForYear(maps, year, mediaType, title)
-	if selected != nil {
+	if selected != nil || year == nil {
 		return selected, nil
 	}
-	if year != nil {
-		resultsNoYear, err := p.tmdb.Search(p.ctx, title, nil, mediaType)
-		if err != nil {
-			return nil, err
-		}
-		mapsNoYear := rules.RawJSONListToMaps(resultsNoYear)
-		if selected2 := rules.PickTMDBSearchMatchForYear(mapsNoYear, year, mediaType, title); selected2 != nil {
-			return selected2, nil
-		}
-		return nil, nil
+	results, err = p.tmdb.Search(p.ctx, title, nil, mediaType)
+	if err != nil {
+		return nil, err
 	}
-	return nil, nil
+	return rules.PickTMDBSearchMatchForYear(rules.RawJSONListToMaps(results), year, mediaType, title), nil
 }
 
 func (p *Planner) detectMultiVersionAmbiguity(results []map[string]any, queryTitle, groupMediaType string) []map[string]any {
@@ -484,10 +477,9 @@ func (p *Planner) detectMultiVersionAmbiguity(results []map[string]any, queryTit
 	return nil
 }
 
-func (p *Planner) getTVSeasons(tmdbID string) ([]map[string]any, error) {
-	key := tmdbID
-	if cached, ok := p.tvSeasonsCache[key]; ok {
-		return cached, nil
+func (p *Planner) getTVSeasons(tmdbID string) []map[string]any {
+	if cached, ok := p.tvSeasonsCache[tmdbID]; ok {
+		return cached
 	}
 	detail := p.tmdbLookupCache[tmdbLookupKey{id: tmdbID, mediaType: "tv"}]
 	if entries, ok := detail.raw["seasons"].([]any); ok {
@@ -497,20 +489,20 @@ func (p *Planner) getTVSeasons(tmdbID string) ([]map[string]any, error) {
 				seasons = append(seasons, season)
 			}
 		}
-		p.tvSeasonsCache[key] = seasons
-		return seasons, nil
+		p.tvSeasonsCache[tmdbID] = seasons
+		return seasons
 	}
 	raw, err := p.tmdb.FetchTVSeasons(p.ctx, tmdbID)
 	if err != nil {
 		p.log(fmt.Sprintf("[计划] TMDB 季信息获取失败 tmdb-%s: %v", tmdbID, err))
 		empty := []map[string]any{}
-		p.tvSeasonsCache[key] = empty
-		return empty, nil
+		p.tvSeasonsCache[tmdbID] = empty
+		return empty
 	}
 	seasons := rules.RawJSONListToMaps(raw)
 	p.sleepTMDB()
-	p.tvSeasonsCache[key] = seasons
-	return seasons, nil
+	p.tvSeasonsCache[tmdbID] = seasons
+	return seasons
 }
 
 func (p *Planner) sleepTMDB() {
@@ -520,11 +512,4 @@ func (p *Planner) sleepTMDB() {
 		case <-time.After(p.tmdbInterval):
 		}
 	}
-}
-
-func derefInt(v *int) int {
-	if v == nil {
-		return 0
-	}
-	return *v
 }

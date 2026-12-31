@@ -186,17 +186,13 @@ func sharedMediaImageExtension(ext string) bool {
 	return false
 }
 
-func hasSharedMediaImageName(name string) (stem string, ok bool) {
-	dot := strings.LastIndex(name, ".")
-	if dot <= 0 {
-		return "", false
+func hasSharedMediaImageName(name string) bool {
+	dot := strings.LastIndexByte(name, '.')
+	if dot <= 0 || !sharedMediaImageExtension(name[dot+1:]) {
+		return false
 	}
-	ext := name[dot+1:]
-	stem = name[:dot]
-	if !sharedMediaImageExtension(ext) {
-		return "", false
-	}
-	return stem, sharedMediaImageStem(stem) || seasonPosterName.MatchString(stem)
+	stem := name[:dot]
+	return sharedMediaImageStem(stem) || seasonPosterName.MatchString(stem)
 }
 
 // IsSharedMediaSidecarName 是 STRM 目录清理与作品级元数据跟随共用的名字白名单。
@@ -205,16 +201,11 @@ func IsSharedMediaSidecarName(name string) bool {
 	if name == "movie.nfo" || name == "tvshow.nfo" || name == "season.nfo" {
 		return true
 	}
-	_, ok := hasSharedMediaImageName(name)
-	return ok
+	return hasSharedMediaImageName(name)
 }
 
 // IsTVShowRootMetadataName 只认电视剧作品根可识别的本地元数据，不按扩展名泛化。
 func IsTVShowRootMetadataName(name string) bool {
 	name = strings.ToLower(name)
-	if name == "tvshow.nfo" {
-		return true
-	}
-	_, ok := hasSharedMediaImageName(name)
-	return ok
+	return name == "tvshow.nfo" || hasSharedMediaImageName(name)
 }

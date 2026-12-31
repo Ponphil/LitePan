@@ -13,6 +13,7 @@ import (
 
 	"litepan/internal/domain"
 	"litepan/internal/eventbus"
+	"litepan/internal/mediaorganize/tmdb"
 	"litepan/internal/settings"
 	"litepan/internal/startupwait"
 	"litepan/internal/strm"
@@ -206,15 +207,19 @@ func (s *Service) startAsyncOperation(taskID int64, total int, message, doneMess
 	return nil
 }
 
-// overwriteForMatch：换 TMDB ID 一律覆盖；同 ID 跟随全局写入策略。
-func (s *Service) overwriteForMatch(sameID bool) bool {
-	if !sameID {
-		return true
+func (cfg Settings) requestInterval() time.Duration {
+	interval := time.Duration(cfg.TmdbRequestIntervalMS) * time.Millisecond
+	if interval < 200*time.Millisecond {
+		return 300 * time.Millisecond
 	}
-	return normalizeWriteMode(s.GetSettings().WriteMode) == WriteModeOverwrite
+	return interval
 }
 
-// Rematch 对同 ID 沿用写入策略，换 ID 时强制覆盖并统一走 writeMatchedOpts。
+// 换 TMDB ID 一律覆盖，同 ID 跟随写入策略。
+func (cfg Settings) overwriteForMatch(sameID bool) bool {
+	return !sameID || normalizeWriteMode(cfg.WriteMode) == WriteModeOverwrite
+}
+
 func (s *Service) Rematch(ctx context.Context, req RematchRequest) (*Item, bool, error) {
 	if req.StrmTaskID <= 0 || strings.TrimSpace(req.ItemID) == "" || strings.TrimSpace(req.TMDBID) == "" {
 		return nil, false, domain.Errorf(domain.CodeValidation, "参数不完整")
@@ -228,8 +233,10 @@ func (s *Service) Rematch(ctx context.Context, req RematchRequest) (*Item, bool,
 		mediaType = resolveWorkMediaType(g)
 	}
 	sameID := workTMDBIDMatches(g, mediaType, req.TMDBID)
-	overwrite := s.overwriteForMatch(sameID)
-	if s.newTMDBClient() == nil {
+	req.MediaType = mediaType
+	cfg := s.GetSettings()
+	client := s.newTMDBClient(cfg)
+	if client == nil {
 		return nil, false, domain.Errorf(domain.CodeValidation, "未配置 TMDB API Key")
 	}
 	display := strings.TrimSpace(req.Title)
@@ -241,7 +248,7 @@ func (s *Service) Rematch(ctx context.Context, req RematchRequest) (*Item, bool,
 		s.setProgress(func(p *Progress) {
 			p.CurrentItemID = req.ItemID
 		})
-		updated, applyErr := s.applyRematch(runCtx, req, root, g, mediaType, overwrite)
+		updated, applyErr := s.applyRematch(runCtx, req, root, g, client, cfg, cfg.overwriteForMatch(sameID))
 		if applyErr != nil {
 			s.setProgress(func(p *Progress) {
 				p.Done = 1
@@ -266,11 +273,8 @@ func (s *Service) Rematch(ctx context.Context, req RematchRequest) (*Item, bool,
 	return &current, true, nil
 }
 
-func (s *Service) applyRematch(ctx context.Context, req RematchRequest, root string, g workGroup, mediaType string, overwrite bool) (*Item, error) {
-	client := s.newTMDBClient()
-	if client == nil {
-		return nil, domain.Errorf(domain.CodeValidation, "未配置 TMDB API Key")
-	}
+func (s *Service) applyRematch(ctx context.Context, req RematchRequest, root string, g workGroup, client *tmdb.Client, cfg Settings, overwrite bool) (*Item, error) {
+	mediaType := req.MediaType
 	scrapeCtx, cancel := context.WithTimeout(ctx, 45*time.Minute)
 	defer cancel()
 	raw, err := client.Lookup(scrapeCtx, req.TMDBID, mediaType)
@@ -288,8 +292,7 @@ func (s *Service) applyRematch(ctx context.Context, req RematchRequest, root str
 		info.Year = req.Year
 	}
 	info.Doubt = false // 用户手动选定，不再存疑
-	_, err = s.writeMatchedOpts(scrapeCtx, client, g, info, overwrite, s.GetSettings().EpisodeInfo)
-	if err != nil {
+	if err := s.writeMatched(scrapeCtx, client, g, info, overwrite, cfg); err != nil {
 		return nil, err
 	}
 	if mediaType == MediaTypeMovie && g.flatFile == "" {
@@ -304,7 +307,6 @@ func (s *Service) applyRematch(ctx context.Context, req RematchRequest, root str
 			}
 		}
 	}
-	clearManualComplete(g)
 	s.upsertIndexItem(scrapeCtx, req.StrmTaskID, root, g)
 	item := buildItem(req.StrmTaskID, root, g)
 	return &item, nil
@@ -365,7 +367,7 @@ func (s *Service) MarkNormal(ctx context.Context, req MarkNormalRequest) (*Item,
 	return &item, nil
 }
 
-// Rescrape 沿用原 TMDB ID，走与「开始刮削」相同的 writeMatchedOpts。
+// Rescrape 沿用原 TMDB ID。
 func (s *Service) Rescrape(ctx context.Context, req RescrapeRequest) (*Item, bool, error) {
 	if req.StrmTaskID <= 0 || strings.TrimSpace(req.ItemID) == "" {
 		return nil, false, domain.Errorf(domain.CodeValidation, "参数不完整")
@@ -390,8 +392,9 @@ func (s *Service) Rescrape(ctx context.Context, req RescrapeRequest) (*Item, boo
 		display = workDisplayName(g)
 	}
 	current := buildItem(req.StrmTaskID, root, g)
-	overwrite := s.overwriteForMatch(true)
-	if s.newTMDBClient() == nil {
+	cfg := s.GetSettings()
+	client := s.newTMDBClient(cfg)
+	if client == nil {
 		return nil, false, domain.Errorf(domain.CodeValidation, "未配置 TMDB API Key")
 	}
 	err = s.startAsyncOperation(req.StrmTaskID, 1, "正在重新刮削："+display, "已重新刮削："+display, "STRM 重新刮削失败", func(runCtx context.Context) error {
@@ -405,7 +408,7 @@ func (s *Service) Rescrape(ctx context.Context, req RescrapeRequest) (*Item, boo
 			MediaType:  mediaType,
 			Title:      meta.Title,
 			Year:       meta.Year,
-		}, root, g, mediaType, overwrite)
+		}, root, g, client, cfg, cfg.overwriteForMatch(true))
 		if applyErr != nil {
 			s.setProgress(func(p *Progress) {
 				p.Done = 1
@@ -487,7 +490,7 @@ func (s *Service) run(ctx context.Context, req RunRequest) error {
 	if strings.TrimSpace(req.WriteMode) != "" {
 		mode = normalizeWriteMode(req.WriteMode)
 	}
-	client := s.newTMDBClient()
+	client := s.newTMDBClient(cfg)
 	if client == nil {
 		return domain.Errorf(domain.CodeValidation, "未配置 TMDB API Key，请先在设置中填写")
 	}
@@ -531,11 +534,7 @@ func (s *Service) run(ctx context.Context, req RunRequest) error {
 		p.Error = ""
 	})
 
-	interval := time.Duration(cfg.TmdbRequestIntervalMS) * time.Millisecond
-	if interval < 200*time.Millisecond {
-		interval = 300 * time.Millisecond
-	}
-
+	interval := cfg.requestInterval()
 	for i, g := range works {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -587,7 +586,7 @@ func (s *Service) run(ctx context.Context, req RunRequest) error {
 		s.setProgress(func(p *Progress) {
 			p.Message = "正在刮削：" + title
 		})
-		if err := s.writeMatched(ctx, client, g, *info, mode == WriteModeOverwrite); err != nil {
+		if err := s.writeMatched(ctx, client, g, *info, mode == WriteModeOverwrite, cfg); err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
 			}

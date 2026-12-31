@@ -384,12 +384,12 @@ func TestMissingTMDBArtworkSkipsDownloadAndWarning(t *testing.T) {
 				t.Fatalf("未提供图片时应解析为空路径：%+v", detail)
 			}
 			var logs bytes.Buffer
-			svc := scrapeOutput{Service: &Service{log: slog.New(slog.NewTextHandler(&logs, nil))}}
+			svc := scrapeOutput{Service: &Service{log: slog.New(slog.NewTextHandler(&logs, nil))}, writes: scrapeWrites{}}
 			calls := 0
 			out := filepath.Join(t.TempDir(), "episode-thumb.jpg")
-			written, err := svc.writeOptionalArtwork(context.Background(), stubImageDownloader{calls: &calls, err: errors.New("不应调用下载")}, detail.Episodes[0].StillPath, "w500", out, "S01E03 缩略图")
-			if err != nil || written || calls != 0 || logs.Len() != 0 {
-				t.Fatalf("缺图应静默跳过：written=%v err=%v calls=%d logs=%s", written, err, calls, logs.String())
+			err = svc.writeOptionalArtwork(context.Background(), stubImageDownloader{calls: &calls, err: errors.New("不应调用下载")}, detail.Episodes[0].StillPath, "w500", out, "S01E03 缩略图")
+			if err != nil || len(svc.writes) != 0 || calls != 0 || logs.Len() != 0 {
+				t.Fatalf("缺图应静默跳过：writes=%v err=%v calls=%d logs=%s", svc.writes, err, calls, logs.String())
 			}
 			if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("缺图不应写入文件：%v", err)
@@ -400,15 +400,15 @@ func TestMissingTMDBArtworkSkipsDownloadAndWarning(t *testing.T) {
 
 func TestWriteOptionalArtworkSkipsDownloadFailure(t *testing.T) {
 	var logs bytes.Buffer
-	svc := scrapeOutput{Service: &Service{log: slog.New(slog.NewTextHandler(&logs, nil))}}
+	svc := scrapeOutput{Service: &Service{log: slog.New(slog.NewTextHandler(&logs, nil))}, writes: scrapeWrites{}}
 	out := filepath.Join(t.TempDir(), "episode-thumb.jpg")
 
-	written, err := svc.writeOptionalArtwork(context.Background(), stubImageDownloader{err: fmt.Errorf("图片 404")}, "/missing.jpg", "w500", out, "S01E275 缩略图")
+	err := svc.writeOptionalArtwork(context.Background(), stubImageDownloader{err: fmt.Errorf("图片 404")}, "/missing.jpg", "w500", out, "S01E275 缩略图")
 	if err != nil {
 		t.Fatalf("可选图片下载失败不应中断刮削，err=%v", err)
 	}
-	if written {
-		t.Fatal("下载失败不应报告已写入")
+	if len(svc.writes) != 0 {
+		t.Fatal("下载失败不应登记刮削产物")
 	}
 	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("下载失败后不应生成图片，err=%v", err)
@@ -425,7 +425,7 @@ func TestWriteOptionalArtworkPreservesWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := scrapeOutput{}
-	_, err := svc.writeOptionalArtwork(context.Background(), stubImageDownloader{data: []byte("image")}, "/ok.jpg", "w500", filepath.Join(notDir, "thumb.jpg"), "S01E275 缩略图")
+	err := svc.writeOptionalArtwork(context.Background(), stubImageDownloader{data: []byte("image")}, "/ok.jpg", "w500", filepath.Join(notDir, "thumb.jpg"), "S01E275 缩略图")
 	if err == nil || !strings.Contains(err.Error(), "写入S01E275 缩略图") {
 		t.Fatalf("本地写入失败必须保留，err=%v", err)
 	}
@@ -435,7 +435,7 @@ func TestWriteOptionalArtworkPreservesCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	svc := scrapeOutput{}
-	_, err := svc.writeOptionalArtwork(ctx, stubImageDownloader{err: fmt.Errorf("请求失败")}, "/cancel.jpg", "w500", filepath.Join(t.TempDir(), "thumb.jpg"), "S01E275 缩略图")
+	err := svc.writeOptionalArtwork(ctx, stubImageDownloader{err: fmt.Errorf("请求失败")}, "/cancel.jpg", "w500", filepath.Join(t.TempDir(), "thumb.jpg"), "S01E275 缩略图")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("任务取消不能被降级为警告，err=%v", err)
 	}

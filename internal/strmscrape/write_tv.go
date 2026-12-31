@@ -42,15 +42,15 @@ type scrapeOutput struct {
 }
 
 // writeOptionalArtwork 将图片下载故障降为警告，但保留取消和本地写入错误。
-func (s scrapeOutput) writeOptionalArtwork(ctx context.Context, client tmdbImageDownloader, imagePath, size, outputPath, label string) (bool, error) {
+func (s scrapeOutput) writeOptionalArtwork(ctx context.Context, client tmdbImageDownloader, imagePath, size, outputPath, label string) error {
 	imagePath = strings.TrimSpace(imagePath)
 	if imagePath == "" {
-		return false, nil
+		return nil
 	}
 	data, err := client.DownloadImage(ctx, imagePath, size)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return false, ctxErr
+			return ctxErr
 		}
 		if s.Service != nil && s.log != nil {
 			s.log.Warn("STRM 刮削可选图片下载失败，已跳过",
@@ -59,12 +59,12 @@ func (s scrapeOutput) writeOptionalArtwork(ctx context.Context, client tmdbImage
 				"error", err.Error(),
 			)
 		}
-		return false, nil
+		return nil
 	}
 	if err := s.writes.write(outputPath, data); err != nil {
-		return false, fmt.Errorf("写入%s：%w", label, err)
+		return fmt.Errorf("写入%s：%w", label, err)
 	}
-	return true, nil
+	return nil
 }
 
 // tvSeasonData 仅复用本次刮削中成功取回的季数据。
@@ -106,11 +106,7 @@ func (d *tvSeasonData) seasonDetail(ctx context.Context, season int) (*tmdbSeaso
 	return detail, err
 }
 
-func (s scrapeOutput) writeTVExtras(ctx context.Context, data *tvSeasonData, g workGroup, title string, overwrite bool) error {
-	interval := time.Duration(s.GetSettings().TmdbRequestIntervalMS) * time.Millisecond
-	if interval < 200*time.Millisecond {
-		interval = 300 * time.Millisecond
-	}
+func (s scrapeOutput) writeTVExtras(ctx context.Context, data *tvSeasonData, g workGroup, title string, overwrite bool, interval time.Duration) error {
 	seasonDirs := g.seasonDirs()
 	if err := s.writeSeasonPosters(ctx, data, g, overwrite, seasonDirs); err != nil {
 		return err
@@ -188,7 +184,7 @@ func (s scrapeOutput) writeSeasonMetadata(ctx context.Context, client *tmdb.Clie
 	}
 	seasonPoster := filepath.Join(seasonDir, "poster.jpg")
 	if (overwrite || !fileExists(seasonPoster)) && detail.PosterPath != "" {
-		if _, err := s.writeOptionalArtwork(ctx, client, detail.PosterPath, "original", seasonPoster, fmt.Sprintf("第 %d 季目录海报", season)); err != nil {
+		if err := s.writeOptionalArtwork(ctx, client, detail.PosterPath, "original", seasonPoster, fmt.Sprintf("第 %d 季目录海报", season)); err != nil {
 			return err
 		}
 	}
@@ -230,7 +226,7 @@ func (s scrapeOutput) writeSeasonEpisodes(
 		}
 		thumb := stem + "-thumb.jpg"
 		if (overwrite || !fileExists(thumb)) && ep.StillPath != "" {
-			if _, err := s.writeOptionalArtwork(ctx, client, ep.StillPath, "w500", thumb, fmt.Sprintf("S%02dE%02d 缩略图", season, ep.EpisodeNumber)); err != nil {
+			if err := s.writeOptionalArtwork(ctx, client, ep.StillPath, "w500", thumb, fmt.Sprintf("S%02dE%02d 缩略图", season, ep.EpisodeNumber)); err != nil {
 				return err
 			}
 			if !startupwait.Delay(ctx, interval) {
@@ -276,7 +272,7 @@ func (s scrapeOutput) writeSeasonPosters(ctx context.Context, data *tvSeasonData
 		if !overwrite && fileExists(out) {
 			continue
 		}
-		if _, err := s.writeOptionalArtwork(ctx, data.client, posterPath, "original", out, fmt.Sprintf("第 %d 季海报", season)); err != nil {
+		if err := s.writeOptionalArtwork(ctx, data.client, posterPath, "original", out, fmt.Sprintf("第 %d 季海报", season)); err != nil {
 			return err
 		}
 	}

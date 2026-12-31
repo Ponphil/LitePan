@@ -732,10 +732,6 @@ func (s *Service) resolveConfig(id string) (Config, error) {
 	return Config{}, domain.Errorf(domain.CodeValidation, "请先配置 Emby/Jellyfin")
 }
 
-func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
-	s.handleConfig("", w, r)
-}
-
 func (s *Service) handleConfig(configID string, w http.ResponseWriter, r *http.Request) {
 	cfg, err := s.resolveConfig(configID)
 	if err != nil {

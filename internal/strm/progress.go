@@ -146,41 +146,24 @@ func (s *Service) TaskListMeta(taskID int64, dbStatus string) TaskListMeta {
 	return meta
 }
 
-func reportScanProgress(r ScanProgressReporter, phase string, dirDelta, fileDelta int, label string) {
+func reportScanProgress(r ScanProgressReporter, dirDelta, fileDelta int, relDirs []string) {
 	if r == nil {
 		return
 	}
 	r(ScanProgressUpdate{
-		Phase:         phase,
+		Phase:         ScanPhaseScan,
 		DirDelta:      dirDelta,
 		FileDelta:     fileDelta,
-		Label:         label,
+		Label:         dirProgressLabel(relDirs),
 		MetadataTotal: metadataProgressUnset,
 		MetadataDone:  metadataProgressUnset,
 	})
 }
 
-func reportMetadataProgress(r ScanProgressReporter, done, total int, label string) {
-	reportMetadataActionProgress(r, ScanPhaseMetadata, done, total, label)
-}
-
 func reportMetadataActionProgress(r ScanProgressReporter, phase string, done, total int, label string) {
-	if r == nil {
-		return
+	if r != nil {
+		r(ScanProgressUpdate{Phase: phase, Label: label, MetadataTotal: total, MetadataDone: done})
 	}
-	u := ScanProgressUpdate{
-		Phase:         phase,
-		Label:         label,
-		MetadataTotal: metadataProgressUnset,
-		MetadataDone:  metadataProgressUnset,
-	}
-	if total >= 0 {
-		u.MetadataTotal = total
-	}
-	if done >= 0 {
-		u.MetadataDone = done
-	}
-	r(u)
 }
 
 func dirProgressLabel(relDirs []string) string {
