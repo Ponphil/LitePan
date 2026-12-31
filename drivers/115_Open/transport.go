@@ -145,8 +145,13 @@ func (d *Driver) rawRequest(ctx context.Context, method, path, token string, que
 		var env apiEnvelope
 		switch resp.StatusCode {
 		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden:
-			if json.Unmarshal(data, &env) == nil && isRejectedAccessTokenCode(env.Code) {
-				return mapResponseError(env.Code, env.Message)
+			if json.Unmarshal(data, &env) == nil {
+				if err := temporaryAPIError(env.Code); err != nil {
+					return err
+				}
+				if isRejectedAccessTokenCode(env.Code) {
+					return mapResponseError(env.Code, env.Message)
+				}
 			}
 		}
 		if resp.StatusCode == http.StatusUnauthorized {
@@ -270,7 +275,22 @@ func isRejectedAccessTokenCode(code int64) bool {
 	return code == 40140125 || code == 40140126
 }
 
+// 这几个 401 开头的业务码即便随 HTTP 401 返回，也不能触发令牌刷新。
+func temporaryAPIError(code int64) error {
+	switch code {
+	case 40140117:
+		return domain.Errorf(domain.CodeRateLimited, "115 API 访问过于频繁(%d)", code)
+	case 40140121, 40110000:
+		return domain.Errorf(domain.CodeDriverError, "115 API 暂时不可用(%d)，请稍后重试", code)
+	default:
+		return nil
+	}
+}
+
 func mapResponseError(code int64, msg string) error {
+	if err := temporaryAPIError(code); err != nil {
+		return err
+	}
 	if msg == "" {
 		msg = "Unknown error"
 	}

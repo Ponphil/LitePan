@@ -147,6 +147,58 @@ func Test115OpenRefreshErrors(t *testing.T) {
 	}
 }
 
+func new115OpenSession(t *testing.T, st *domain.AuthState) (driver.Driver, *Gate, *fakeAuthRepo) {
+	t.Helper()
+	accounts := &fakeAccountRepo{accounts: map[int64]*domain.Account{1: {ID: 1, DriverType: "115_open", IsActive: true}}}
+	repo := &fakeAuthRepo{states: map[int64]*domain.AuthState{1: st}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mgr := driver.NewManager(accounts, repo, nil, log)
+	t.Cleanup(func() { mgr.Close(t.Context()) })
+	svc := NewService(Options{Accounts: accounts, AuthStates: repo, Drivers: mgr, Log: log})
+	drv, err := mgr.Get(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return drv, svc.Gate(), repo
+}
+
+func Test115OpenTemporaryAPIErrors(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		want domain.ErrorCode
+	}{
+		{40140117, domain.CodeRateLimited},
+		{40140121, domain.CodeDriverError},
+		{40110000, domain.CodeDriverError},
+	} {
+		for _, status := range []int{200, 400, 401, 403} {
+			t.Run(fmt.Sprintf("%d/HTTP%d", tc.code, status), func(t *testing.T) {
+				var requests atomic.Int32
+				mock115Open(t, func(w http.ResponseWriter, r *http.Request) {
+					requests.Add(1)
+					if r.URL.Path != "/open/ufile/files" {
+						t.Errorf("意外请求 %s", r.URL.Path)
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					w.WriteHeader(status)
+					fmt.Fprintf(w, `{"state":false,"code":%d}`, tc.code)
+				})
+				ctx := t.Context()
+				st := &domain.AuthState{AccountID: 1, Status: domain.AuthActive, AccessToken: "old-access", RefreshToken: "old-refresh"}
+				drv, gate, repo := new115OpenSession(t, st)
+				err := WithRetry(ctx, gate, 1, func() error { return drv.Ping(ctx) })
+				if ae, ok := domain.AsAppError(err); !ok || ae.Code != tc.want || requests.Load() != 1 {
+					t.Errorf("错误=%v，期望=%s，请求 %d 次", err, tc.want, requests.Load())
+				}
+				if saved, err := repo.Get(ctx, 1); err != nil || *saved != *st {
+					t.Fatalf("临时错误不应改变认证状态：%+v, %v", saved, err)
+				}
+			})
+		}
+	}
+}
+
 func Test115OpenRejectedAccessToken(t *testing.T) {
 	for _, tc := range []struct {
 		name, newToken   string
@@ -191,19 +243,9 @@ func Test115OpenRejectedAccessToken(t *testing.T) {
 					w.WriteHeader(http.StatusNotFound)
 				}
 			})
-			ctx := context.Background()
-			now := time.Now()
-			accounts := &fakeAccountRepo{accounts: map[int64]*domain.Account{1: {ID: 1, DriverType: "115_open", IsActive: true}}}
-			st := &domain.AuthState{AccountID: 1, Status: domain.AuthActive, AccessToken: "old-access", RefreshToken: "old-refresh", LastRefreshAt: now}
-			repo := &fakeAuthRepo{states: map[int64]*domain.AuthState{1: st}}
-			log := slog.New(slog.NewTextHandler(io.Discard, nil))
-			mgr := driver.NewManager(accounts, repo, nil, log)
-			defer mgr.Close(ctx)
-			svc := NewService(Options{Accounts: accounts, AuthStates: repo, Drivers: mgr, Log: log, Now: func() time.Time { return now }})
-			drv, err := mgr.Get(ctx, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
+			ctx := t.Context()
+			st := &domain.AuthState{AccountID: 1, Status: domain.AuthActive, AccessToken: "old-access", RefreshToken: "old-refresh", LastRefreshAt: time.Now()}
+			drv, gate, repo := new115OpenSession(t, st)
 			wantRefreshes := int32(1)
 			if tc.saved {
 				updated := *st
@@ -213,7 +255,7 @@ func Test115OpenRejectedAccessToken(t *testing.T) {
 				}
 				wantRefreshes = 0
 			}
-			err = WithRetry(ctx, svc.Gate(), 1, func() error { return drv.Ping(ctx) })
+			err := WithRetry(ctx, gate, 1, func() error { return drv.Ping(ctx) })
 			wantNewRequests := int32(1)
 			if tc.newToken == "old-access" {
 				wantNewRequests = 0
