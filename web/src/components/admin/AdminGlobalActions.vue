@@ -6,7 +6,6 @@ import {
   getThemePref,
   getThemeToggleTitle,
   setThemePref,
-  supportsThemeToggle,
   type ThemePref,
 } from "@/utils/theme";
 
@@ -21,7 +20,6 @@ const emit = defineEmits<{ goHome: [] }>();
 
 const theme = ref<ThemePref>(getThemePref());
 const themeToggleTitle = computed(() => getThemeToggleTitle(theme.value));
-const showThemeToggle = computed(() => supportsThemeToggle());
 
 function toggleTheme() {
   theme.value = getNextThemePref(theme.value);
@@ -32,7 +30,6 @@ function toggleTheme() {
 <template>
   <div class="global-actions" aria-label="全局操作区">
     <button
-      v-if="showThemeToggle"
       class="icon-btn"
       type="button"
       :title="themeToggleTitle"

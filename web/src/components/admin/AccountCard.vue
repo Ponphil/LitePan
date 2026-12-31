@@ -270,21 +270,4 @@ function onMenuSelect(key: string) {
   line-height: 1;
   transform: translateY(-1px);
 }
-
-:root[data-skin="brutal"] .acc-card__menu-btn {
-  border-radius: 0;
-}
-
-:root[data-skin="brutal"] .acc-card__menu-btn:hover {
-  background: var(--brutal-yellow);
-  color: var(--brutal-ink);
-}
-
-:root[data-skin="brutal"] .acc-card__default-tag {
-  border-radius: 0;
-}
-
-:root[data-skin="brutal"] .acc-card__status-pill {
-  border-radius: 0;
-}
 </style>

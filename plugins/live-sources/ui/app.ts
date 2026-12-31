@@ -40,7 +40,6 @@ const SUBSCRIPTION_GLYPH = `<svg viewBox="0 0 16 16" fill="none"><rect x="2.3" y
   document.documentElement.dataset.theme = queryTheme === "dark" || queryTheme === "light"
     ? queryTheme
     : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-  document.documentElement.dataset.skin = params.get("skin") === "brutal" ? "brutal" : "default";
   try {
     if (window.parent !== window) {
       const parentRoot = window.parent.document.documentElement;
@@ -48,13 +47,8 @@ const SUBSCRIPTION_GLYPH = `<svg viewBox="0 0 16 16" fill="none"><rect x="2.3" y
         const theme = parentRoot.dataset.theme;
         if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
       };
-      const syncSkin = () => {
-        document.documentElement.dataset.skin = parentRoot.dataset.skin === "brutal" ? "brutal" : "default";
-      };
       syncTheme();
-      syncSkin();
       new MutationObserver(syncTheme).observe(parentRoot, {attributes: true, attributeFilter: ["data-theme"]});
-      new MutationObserver(syncSkin).observe(parentRoot, {attributes: true, attributeFilter: ["data-skin"]});
     }
   } catch { /* cross-origin embed: keep query/system theme */ }
 })();

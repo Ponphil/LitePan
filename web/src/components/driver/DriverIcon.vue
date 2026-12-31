@@ -52,8 +52,4 @@ const initial = computed(() => props.name.trim().charAt(0).toUpperCase() || "?")
   color: #fff;
   font-weight: 700;
 }
-
-:root[data-skin="brutal"] .driver-icon {
-  border-radius: 0;
-}
 </style>

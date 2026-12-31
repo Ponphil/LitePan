@@ -200,28 +200,3 @@
   }
 
 }
-
-/* 野兽派主题：确认/说明弹窗及其内容块保持直角。 */
-:root[data-skin="brutal"] .confirm-modal,
-:root[data-skin="brutal"] .confirm-modal__head,
-:root[data-skin="brutal"] .modal-close,
-:root[data-skin="brutal"] .confirm-modal__flat-icon,
-:root[data-skin="brutal"] .confirm-modal__flat-icon::before,
-:root[data-skin="brutal"] .confirm-modal__btn {
-  border-radius: 0 !important;
-}
-
-:root[data-skin="brutal"] .confirm-modal {
-  border: var(--brutal-bw) solid var(--brutal-ink);
-  box-shadow: var(--shadow-pop);
-}
-
-:root[data-skin="brutal"] .confirm-modal__head {
-  background: var(--brutal-yellow);
-  border-bottom: var(--brutal-bw) solid var(--brutal-ink);
-}
-
-:root[data-skin="brutal"] .modal-close:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--brutal-yellow) 58%, transparent);
-  color: var(--brutal-ink);
-}

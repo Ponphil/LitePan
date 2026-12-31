@@ -151,15 +151,4 @@ const content = computed(() => NOTICE_CONTENT[props.kind]);
     transform: rotate(90deg);
   }
 }
-
-:global(:root[data-skin="brutal"]) .confirm-flow-notice__card,
-:global(:root[data-skin="brutal"]) .confirm-flow-notice__node,
-:global(:root[data-skin="brutal"]) .confirm-flow-notice__tip-bar {
-  border-radius: 0 !important;
-}
-
-:global(:root[data-skin="brutal"]) .confirm-flow-notice__card,
-:global(:root[data-skin="brutal"]) .confirm-flow-notice__node {
-  border: var(--brutal-bw) solid var(--brutal-ink);
-}
 </style>

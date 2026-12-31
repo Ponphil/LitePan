@@ -1739,36 +1739,8 @@ onUnmounted(() => {
     linear-gradient(180deg, color-mix(in srgb, var(--surface) 92%, #1f2937), var(--surface));
   border-color: color-mix(in srgb, var(--border) 80%, #fff);
   box-shadow: 0 18px 42px rgba(0,0,0,.42), 0 2px 8px rgba(0,0,0,.24);
-}:global(:root[data-skin="brutal"]) .ct-settings-dropdown-portal {
-  border: var(--brutal-bw) solid var(--brutal-ink);
-  border-radius: 0;
-  background: #fff;
-  color: var(--brutal-ink);
-  box-shadow: 4px 4px 0 var(--brutal-ink);
-}:global(:root[data-skin="brutal"]) .ct-settings-label,
-:global(:root[data-skin="brutal"]) .ct-settings-fallback-hint {
-  color: var(--brutal-ink);
-}:global(:root[data-skin="brutal"]) .ct-settings-seg {
-  border: var(--brutal-bw) solid var(--brutal-ink);
-  border-radius: 0;
-  background: var(--brutal-ink);
-  padding: 0;
-  gap: 0;
-}:global(:root[data-skin="brutal"]) .ct-settings-opt {
-  border-radius: 0;
-  color: var(--brutal-yellow);
-  font-weight: 800;
-  box-shadow: none;
-}:global(:root[data-skin="brutal"]) .ct-settings-opt + .ct-settings-opt {
-  border-left: var(--brutal-bw) solid var(--brutal-ink);
-}:global(:root[data-skin="brutal"]) .ct-settings-opt:hover:not(.active) {
-  background: color-mix(in srgb, #fff 12%, var(--brutal-ink));
-  color: var(--brutal-yellow);
-}:global(:root[data-skin="brutal"]) .ct-settings-opt.active {
-  background: var(--brutal-yellow);
-  color: var(--brutal-ink);
-  box-shadow: none;
-}.route-state {
+}
+.route-state {
   flex: 1;
   min-height: 0;
   display: flex;

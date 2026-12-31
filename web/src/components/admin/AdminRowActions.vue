@@ -211,19 +211,4 @@ onBeforeUnmount(() => {
     display: inline-flex;
   }
 }
-
-:global([data-skin="brutal"]) .admin-row-actions__trigger,
-:global([data-skin="brutal"]) .admin-row-actions__menu {
-  border: var(--brutal-border-width, 2px) solid var(--text-main);
-  border-radius: 0;
-  box-shadow: var(--brutal-shadow, 3px 3px 0 var(--text-main));
-}
-
-:global([data-skin="brutal"]) .admin-row-actions__trigger span {
-  border-radius: 0;
-}
-
-:global([data-skin="brutal"]) :slotted(.admin-row-actions__item) {
-  border-radius: 0;
-}
 </style>

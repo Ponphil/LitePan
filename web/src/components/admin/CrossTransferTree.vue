@@ -123,16 +123,4 @@ const statusText = (n: CrossTransferTreeNode) => {
 .tag.skipped { color: #64748b; background: #e2e8f0; }
 .tag.error { color: #dc2626; background: #fee2e2; }
 .tag.pending { color: #64748b; background: #f1f5f9; }
-
-:global(:root[data-skin="brutal"] .cross-transfer) .tnode,
-:global(:root[data-skin="brutal"] .cross-transfer) .t-ic,
-:global(:root[data-skin="brutal"] .cross-transfer) .folder-count,
-:global(:root[data-skin="brutal"] .cross-transfer) .tag {
-  border-radius: 0;
-}
-
-:global(:root[data-skin="brutal"] .cross-transfer) .tag {
-  border: 1px solid var(--brutal-ink);
-  color: var(--brutal-ink);
-}
 </style>

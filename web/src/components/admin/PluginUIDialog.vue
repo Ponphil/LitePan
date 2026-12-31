@@ -53,11 +53,8 @@ const frameSrc = computed(() => {
   const plugin = props.plugin;
   if (!token.value || !plugin?.id || !plugin.ui) return "";
   const path = plugin.ui.split("/").map(encodeURIComponent).join("/");
-  const query = new URLSearchParams({
-    theme: document.documentElement.dataset.theme === "dark" ? "dark" : "light",
-    skin: document.documentElement.dataset.skin === "brutal" ? "brutal" : "default",
-  });
-  return `/api/admin/plugins/${encodeURIComponent(plugin.id)}/ui-assets/${path}?${query.toString()}`;
+  const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  return `/api/admin/plugins/${encodeURIComponent(plugin.id)}/ui-assets/${path}?theme=${theme}`;
 });
 
 async function prepareSession() {

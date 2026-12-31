@@ -165,13 +165,4 @@ function accountColor(account: Account): string {
     display: none;
   }
 }
-
-:global(:root[data-skin="brutal"]) .floating-switcher {
-  border-radius: 0;
-}
-
-:global(:root[data-skin="brutal"]) .floating-switcher__btn,
-:global(:root[data-skin="brutal"]) .floating-switcher__logo {
-  border-radius: 0;
-}
 </style>

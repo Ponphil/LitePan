@@ -1,13 +1,11 @@
 import "@/styles/tokens.css";
 import "@/styles/base.css";
 import "@/styles/buttons.css";
-import "@/styles/skins/brutal.css";
 import "./page.css";
 import { hostToast, notifyHostHeight, notifyHostReady, pickFile, requestHostAPI, requestHostTool, setHostBusy, type FilePick, type HostToolResult } from "../../../internal/bridge";
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get("theme") === "dark" ? "dark" : "light";
-document.documentElement.dataset.skin = params.get("skin") === "brutal" ? "brutal" : "default";
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);

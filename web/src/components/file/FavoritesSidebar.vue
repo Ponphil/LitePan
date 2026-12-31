@@ -564,47 +564,10 @@ function handleDrop(event: DragEvent, item: BrowserFavoriteItem) {
   background: color-mix(in srgb, var(--surface) 86%, var(--brand));
 }
 
-:root[data-skin="brutal"] .favorites-sidebar {
-  border-right: var(--brutal-bw) solid var(--brutal-ink);
-}
-
-:root[data-skin="brutal"] .favorites-sidebar__head {
-  position: static;
-}
-
-:root[data-skin="brutal"] .favorites-sidebar__table th {
-  border-bottom: var(--brutal-bw) solid var(--brutal-ink);
-}
-
-:root[data-skin="brutal"] .favorites-sidebar__row:not(.editing):hover .favorites-sidebar__cell,
-:root[data-skin="brutal"] .favorites-sidebar__row.active .favorites-sidebar__cell {
-  background: #fff;
-}
-
-:root[data-skin="brutal"] .favorites-sidebar__row:not(.editing):hover .favorites-sidebar__cell {
-  border-left-color: var(--brutal-ink);
-}
-
-:root[data-skin="brutal"] .favorites-sidebar__action {
-  border: var(--brutal-bw) solid var(--brutal-ink);
-  background: #fff;
-  box-shadow: none;
-}
-
-:root[data-skin="brutal"] .favorites-sidebar__action:hover:not(:disabled) {
-  background: var(--brutal-yellow);
-  border-color: var(--brutal-ink);
-  color: var(--brutal-ink);
-}
-
 @media (max-width: 1100px) {
   .favorites-sidebar {
     border-right: none;
     border-bottom: 1px solid var(--border-soft);
-  }
-
-  :root[data-skin="brutal"] .favorites-sidebar {
-    border-bottom: var(--brutal-bw) solid var(--brutal-ink);
   }
 }
 </style>

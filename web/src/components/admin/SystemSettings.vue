@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from "vue";
 import {
   fetchSystemConfig,
   updateCredentials,
@@ -35,7 +35,6 @@ import ApiKeySettings from "@/components/admin/ApiKeySettings.vue";
 import SvgIcon from "@/components/icons/SvgIcon.vue";
 import TwoFactorSettings from "@/components/admin/TwoFactorSettings.vue";
 import { isCacheSettingKey } from "@/constants/cacheSettings";
-import { getSkinPref, previewSkin, restoreSavedSkin, setSkinPref, type SkinPref } from "@/utils/theme";
 
 const BackupRestorePanel = defineAsyncComponent(() => import("@/components/admin/BackupRestorePanel.vue"));
 
@@ -60,30 +59,6 @@ const TASK_PANEL_SETTING_KEYS = new Set([
   "builtin_offline_max_speed_mb",
   "builtin_offline_bt_port",
 ]);
-
-const SKIN_OPTIONS: { id: SkinPref; label: string; desc: string }[] = [
-  { id: "default", label: "经典主题", desc: "现行品牌风格，支持深色模式与顶栏光效。" },
-  { id: "brutal", label: "野兽风格", desc: "粗黑边 + 硬阴影 + 直角的高对比风格，不随深色模式变化。" },
-];
-const skinDraft = ref<SkinPref>(getSkinPref());
-const skinSaved = ref<SkinPref>(getSkinPref());
-
-function changeSkin(id: SkinPref) {
-  skinDraft.value = id;
-  previewSkin(id);
-}
-
-function commitSkinDraft() {
-  if (skinDraft.value === skinSaved.value) return;
-  setSkinPref(skinDraft.value);
-  skinSaved.value = skinDraft.value;
-}
-
-function revertSkinDraft() {
-  if (skinDraft.value === skinSaved.value) return;
-  skinDraft.value = skinSaved.value;
-  restoreSavedSkin();
-}
 
 const ACCENTS = ["var(--brand)", "#f59e0b", "#10b981", "#6366f1", "#ec4899"];
 
@@ -184,8 +159,7 @@ const homepageDirty = computed(
     homepageForm.compact_home_enabled !== homepageOriginal.compact_home_enabled ||
     homepageForm.admin_home_return_mode !== homepageOriginal.admin_home_return_mode ||
     homepageForm.header_effects_enabled !== homepageOriginal.header_effects_enabled ||
-    homepageForm.index_strm_auto_detect_enabled !== homepageOriginal.index_strm_auto_detect_enabled ||
-    skinDraft.value !== skinSaved.value,
+    homepageForm.index_strm_auto_detect_enabled !== homepageOriginal.index_strm_auto_detect_enabled,
 );
 
 const servicesDirty = computed(() => systemChangedCount.value > 0);
@@ -200,7 +174,6 @@ function revertSecurityDraft() {
 
 function revertHomepageDraft() {
   Object.assign(homepageForm, homepageOriginal);
-  revertSkinDraft();
 }
 
 function revertServicesDraft() {
@@ -373,9 +346,6 @@ watch(
     }
   },
 );
-onBeforeUnmount(() => {
-  revertSkinDraft();
-});
 
 async function saveSecurity() {
   if (!systemConfigLoaded.value) {
@@ -429,7 +399,6 @@ async function saveHomepage() {
       index_strm_auto_detect_enabled: homepageForm.index_strm_auto_detect_enabled,
     });
     localStorage.setItem("litepan:index:compact-home-enabled", homepageForm.compact_home_enabled ? "1" : "0");
-    commitSkinDraft();
     await loadSystemConfig();
     await auth.load();
     emit("admin-ui-updated");
@@ -675,27 +644,6 @@ async function submit() {
               label="简约首页"
               off-label="关闭"
               on-label="开启"
-            />
-          </template>
-        </SettingsRow>
-
-        <SettingsRow :show-changed-badge="true" :changed="skinDraft !== skinSaved">
-          <template #info>
-            <div class="settings-row__label">
-              <span>主题风格</span>
-              <SettingsHelpTooltip title="主题风格说明">
-                <p>切换整站视觉风格，保存后生效并记忆在本机。</p>
-                <p><strong>经典主题</strong>：现行品牌风格，支持深色模式与顶栏光效。</p>
-                <p><strong>野兽风格</strong>：粗黑边 + 硬阴影 + 直角的高对比风格，不随深色模式变化。</p>
-              </SettingsHelpTooltip>
-            </div>
-          </template>
-          <template #control>
-            <SettingsSegment
-              :model-value="skinDraft"
-              label="主题风格"
-              :options="SKIN_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label }))"
-              @update:model-value="changeSkin($event as SkinPref)"
             />
           </template>
         </SettingsRow>
@@ -1037,11 +985,5 @@ async function submit() {
     grid-column: 1 / -1;
     width: 100%;
   }
-}
-
-:global([data-skin="brutal"]) .bootstrap-restore-card {
-  border: var(--brutal-border-width, 2px) solid var(--text);
-  border-radius: 0;
-  box-shadow: var(--brutal-shadow, 3px 3px 0 var(--text));
 }
 </style>

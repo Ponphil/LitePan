@@ -13,7 +13,6 @@ import "./styles/file-toolbar.css";
 import "./styles/dropdown-menu.css";
 import "./styles/confirm-modal.css";
 import "./styles/dust-removal.css";
-import "./styles/skins/brutal.css";
 
 initTheme();
 

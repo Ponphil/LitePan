@@ -506,12 +506,6 @@ function handleClose() {
   font-weight: 700;
 }
 
-:global(:root[data-skin="brutal"]) .name-align__tag,
-:global(:root[data-skin="brutal"]) .name-align__remove,
-:global(:root[data-skin="brutal"]) .name-align__btn {
-  border-radius: 0;
-}
-
 @media (max-width: 768px) {
   .name-align__title-wrap {
     flex-direction: column;

@@ -1,4 +1,4 @@
-/* 全局视觉令牌，主题和皮肤只覆盖变量值。 */
+/* 全局视觉令牌，深色主题只覆盖变量值。 */
 :root {
   --brand-start: #4c74df;
   --brand-end: #02a6f0;
@@ -133,73 +133,4 @@
 
 
   color-scheme: dark;
-}
-
-/* 野兽派皮肤独立于主题并通过源码顺序覆盖暗色变量。 */
-:root[data-skin="brutal"] {
-  --brand-start: #4c74df;
-  --brand-end: #02a6f0;
-  --brand-gradient: linear-gradient(135deg, var(--brand-start), var(--brand-end));
-  --brand-gradient-h: linear-gradient(90deg, var(--brand-start), var(--brand-end));
-  --brand-gradient-h-hover: linear-gradient(90deg, #3b5bdb, #1e88e5);
-  --brand: #4c74df;
-  --brand-strong: #111111;
-
-  --bg: #f4f1e8;
-  --surface: #ffffff;
-  --surface-muted: #fbf7ea;
-  --surface-sunken: #f4f1e8;
-
-  --text: #111111;
-  --text-regular: #111111;
-  --text-muted: #4b4b4b;
-  --text-on-brand: #ffffff;
-
-  --border: #111111;
-  --border-soft: #111111;
-
-  --success: #2fae66;
-  --warning: #e8a000;
-  --danger: #e23b3b;
-  --info: #4c74df;
-  --info-soft: #e6f0ff;
-
-  --radius-xs: 0px;
-  --radius-sm: 0px;
-  --radius-control: 0px;
-  --radius-card: 0px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
-  --radius-xl: 0px;
-  --radius-pill: 0px;
-
-  --shadow-card: 5px 5px 0 #111111;
-  --shadow-soft: 3px 3px 0 #111111;
-  --shadow-pop: 7px 7px 0 #111111;
-  --shadow-brand: 4px 4px 0 #111111;
-
-  --brutal-ink: #111111;
-  --brutal-yellow: #ffd23f;
-  --brutal-blue: #e6f0ff;
-  --brutal-green: #37d67a;
-
-  --admin-sidebar-bg: linear-gradient(180deg, var(--brand-start), var(--brand-end));
-  --admin-sidebar-border: #111111;
-  --admin-sidebar-shadow: none;
-  --admin-nav-hover-bg: rgba(255, 255, 255, 0.18);
-  --admin-nav-active-bg: #fff;
-  --admin-nav-active-color: var(--brand);
-  --admin-nav-active-shadow: none;
-  --admin-footer-border: rgba(255, 255, 255, 0.3);
-
-  --panel-head-bg: var(--brutal-yellow);
-  --overlay-scrim: rgba(17, 17, 17, 0.45);
-  --surface-hover: #fbf7ea;
-  --accent-soft: var(--brutal-yellow);
-  --accent-text: #111111;
-  --tab-active-bg: #111111;
-  --tab-active-border: #111111;
-
-
-  color-scheme: light;
 }

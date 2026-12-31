@@ -101,12 +101,11 @@
     } from "../../internal/bridge";
 
     (() => {
-      // 宿主通过 ?theme= 与 ?skin= 传当前外观；同源时跟随宿主变化，无需重开弹窗。
+      // 宿主通过 ?theme= 传递主题；同源时跟随宿主变化，无需重开弹窗。
       const appearance = new URLSearchParams(location.search);
       const queryTheme = appearance.get('theme');
       if (queryTheme === 'dark' || queryTheme === 'light') document.documentElement.dataset.theme = queryTheme;
       else document.documentElement.dataset.theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
-      document.documentElement.dataset.skin = appearance.get('skin') === 'brutal' ? 'brutal' : 'default';
       try {
         if (window.parent !== window) {
           const parentRoot = window.parent.document.documentElement;
@@ -114,13 +113,8 @@
             const theme = parentRoot.dataset.theme;
             if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
           };
-          const syncSkin = () => {
-            document.documentElement.dataset.skin = parentRoot.dataset.skin === 'brutal' ? 'brutal' : 'default';
-          };
           syncTheme();
-          syncSkin();
           new MutationObserver(syncTheme).observe(parentRoot, { attributes: true, attributeFilter: ['data-theme'] });
-          new MutationObserver(syncSkin).observe(parentRoot, { attributes: true, attributeFilter: ['data-skin'] });
         }
       } catch (error) { /* cross-origin embed: fall back to query/system theme */ }
       const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };

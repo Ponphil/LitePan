@@ -518,47 +518,6 @@
   text-align: center;
 }
 
-/* ---------- 野兽派皮肤 ---------- */
-:root[data-skin="brutal"] .logs-seg__btn--on {
-  background: var(--brand);
-  color: var(--text-on-brand);
-  box-shadow: none;
-}
-
-:root[data-skin="brutal"] .logs-seg__btn--on .logs-seg__count {
-  color: var(--text-on-brand);
-}
-
-:root[data-skin="brutal"] .logs-search,
-:root[data-skin="brutal"] .logs-select .select__trigger {
-  border: 1px solid var(--brutal-ink);
-  box-shadow: none;
-}
-
-:root[data-skin="brutal"] .logs-search:focus-within,
-:root[data-skin="brutal"] .logs-select .select--open .select__trigger {
-  border-color: var(--brand);
-  box-shadow: 4px 4px 0 color-mix(in srgb, var(--brand) 55%, var(--brutal-ink));
-}
-
-:root[data-skin="brutal"] .logs-action-btn {
-  border-color: var(--brutal-ink);
-}
-
-:root[data-skin="brutal"] .logs-action-btn:hover:not(:disabled) {
-  background: var(--brand);
-  color: var(--text-on-brand);
-}
-
-:root[data-skin="brutal"] .logs-pagination__button {
-  border-color: var(--brutal-ink);
-  box-shadow: 3px 3px 0 var(--brutal-ink);
-}
-
-:root[data-skin="brutal"] .logs-pagination__button:disabled {
-  box-shadow: none;
-}
-
 /* ---------- 窄屏 ---------- */
 @media (max-width: 1180px) {
   .logs-search {

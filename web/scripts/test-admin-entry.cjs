@@ -19,6 +19,26 @@ async function checkGuestRedirect(browser, origin) {
   await page.close();
 }
 
+async function checkThemeUpgrade(page) {
+  await page.evaluate(() => {
+    localStorage.setItem("litepan_skin", "brutal");
+    localStorage.setItem("litepan_theme", "dark");
+  });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.reload();
+  const toggle = page.getByRole("button", { name: /点击切换主题/ });
+  await toggle.waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-skin"), null);
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+  await toggle.click();
+  assert.equal(await page.evaluate(() => localStorage.getItem("litepan_theme")), "auto");
+  await page.locator('html[data-theme="light"]').waitFor();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.locator('html[data-theme="dark"]').waitFor();
+  await toggle.click();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+}
+
 async function checkOverview(page, origin) {
   const url = origin + "/api/admin/overview";
   const now = Date.now();
@@ -287,6 +307,7 @@ async function main() {
         assert.equal(query.get("page"), "settings");
         assert.equal(query.get("tab"), "security");
       } else {
+        await checkThemeUpgrade(page);
         await checkOverview(page, origin);
         await checkScrapeDetail(page, origin);
         await checkHiddenScrape(page, origin);

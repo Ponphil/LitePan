@@ -1183,9 +1183,4 @@ onActivated(() => {
   .backup-wizard__footer { flex-direction: column; }
   .backup-wizard__buttons { width: 100%; }
 }
-
-:global([data-skin="brutal"]) .backup-ledger,
-:global([data-skin="brutal"]) .restore-status,
-:global([data-skin="brutal"]) .selected-backup-file,
-:global([data-skin="brutal"]) .restore-option { border: var(--brutal-border-width, 2px) solid var(--text); border-radius: 0; box-shadow: var(--brutal-shadow, 3px 3px 0 var(--text)); }
 </style>
