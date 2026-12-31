@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"litepan/internal/httpx"
 )
 
 func TestDefaultURLUsesNewAnnouncementFile(t *testing.T) {
@@ -189,6 +191,9 @@ func TestFetchFromRemoteAndCache(t *testing.T) {
 	var hits atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
+		if got := r.UserAgent(); got != httpx.DefaultUserAgent {
+			t.Errorf("公告请求 User-Agent = %q，期望 %q", got, httpx.DefaultUserAgent)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{
 			"notice_version":"2026-12-27-1",

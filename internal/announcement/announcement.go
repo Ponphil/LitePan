@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"litepan/internal/httpx"
 )
 
 // DefaultURL 是公告文件地址。旧 announcement.json 继续供旧版客户端读取。
@@ -124,7 +126,7 @@ func (s *Service) fetchBody(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "LitePan/1.0")
+	req.Header.Set("User-Agent", httpx.DefaultUserAgent)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, err

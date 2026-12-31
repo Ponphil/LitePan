@@ -104,9 +104,14 @@ year, month, day = (int(value) for value in sys.argv[2].split("-"))
 dev_platform = sys.argv[3]
 manifest = json.loads((staging / "manifest.json").read_text())
 plugin, version = manifest["id"], manifest["version"]
-if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,63}", plugin) or not re.fullmatch(r"[0-9]+\.[0-9]+(\.[0-9]+)?", version):
+minimum = manifest.get("min_host_version", "").removeprefix("v")
+version_pattern = r"[0-9]+\.[0-9]+(\.[0-9]+)?"
+if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,63}", plugin) or not re.fullmatch(version_pattern, version):
     raise SystemExit("插件 ID 或版本号不合法")
-directory = pathlib.Path("dist") / version
+if minimum and not re.fullmatch(version_pattern, minimum):
+    raise SystemExit("主程序最低版本号不合法")
+folder = f"v{version}插件(需主程序v{minimum}版本及以上)" if minimum else version
+directory = pathlib.Path("dist") / folder
 name = f"{plugin}-{version}"
 if dev_platform:
     directory /= "dev"
