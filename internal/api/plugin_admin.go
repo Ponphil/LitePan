@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -70,6 +71,29 @@ type pluginListResponse struct {
 	Permissions     map[string]string `json:"permissions"`
 }
 
+func withPluginLogoURL(view plugin.View) plugin.View {
+	if view.Logo != "" {
+		// 升级保留安装时间，同版本重装则会改变安装时间。
+		view.Logo = fmt.Sprintf("/api/admin/plugins/%s/logo?v=%s&t=%d", view.ID, view.Version, view.InstalledAt.UnixNano())
+	}
+	return view
+}
+
+func (h *Handler) pluginLogo(w http.ResponseWriter, r *http.Request) {
+	if !ensureServiceReady(w, h.plugins != nil) {
+		return
+	}
+	data, err := h.plugins.Logo(chi.URLParam(r, "id"), r.URL.Query().Get("v"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	_, _ = w.Write(data)
+}
+
 func (h *Handler) listPlugins(w http.ResponseWriter, r *http.Request) {
 	if h.plugins == nil {
 		writeErr(w, domain.Errorf(domain.CodeNotImplement, "插件服务不可用"))
@@ -86,6 +110,9 @@ func (h *Handler) listPlugins(w http.ResponseWriter, r *http.Request) {
 		}
 		writeOK(w, available)
 		return
+	}
+	for i := range plugins {
+		plugins[i] = withPluginLogoURL(plugins[i])
 	}
 	permissions := make(map[string]string)
 	for _, scope := range plugin.SupportedScopes() {
@@ -150,7 +177,7 @@ func (h *Handler) installPlugin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeOK(w, view)
+	writeOK(w, withPluginLogoURL(view))
 }
 
 func (h *Handler) togglePlugin(w http.ResponseWriter, r *http.Request) {
@@ -163,7 +190,7 @@ func (h *Handler) togglePlugin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeOK(w, view)
+	writeOK(w, withPluginLogoURL(view))
 }
 
 func (h *Handler) uninstallPlugin(w http.ResponseWriter, r *http.Request) {

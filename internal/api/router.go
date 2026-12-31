@@ -287,6 +287,7 @@ func NewRouter(d Deps) http.Handler {
 			r.Route("/admin", func(r chi.Router) {
 				r.Route("/plugins", func(r chi.Router) {
 					r.Get("/", h.listPlugins)
+					r.Get("/{id}/logo", h.pluginLogo)
 					r.Post("/inspect", h.inspectPluginPackage)
 					r.Post("/install", h.installPlugin)
 					r.Post("/{id}/toggle", h.togglePlugin)

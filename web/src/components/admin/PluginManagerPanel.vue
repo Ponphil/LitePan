@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import AppButton from "@/components/base/AppButton.vue";
 import AppModal from "@/components/base/AppModal.vue";
+import BusySpinner from "@/components/base/BusySpinner.vue";
 import ModalCloseButton from "@/components/base/ModalCloseButton.vue";
 import ToolCard from "@/components/admin/ToolCard.vue";
 import PluginToolDialog from "@/components/admin/PluginToolDialog.vue";
@@ -21,14 +22,15 @@ import { toast } from "@/composables/useToast";
 const props = withDefaults(defineProps<{ searchQuery?: string; embedded?: boolean }>(), { searchQuery: "", embedded: false });
 const emit = defineEmits<{ count: [number]; "match-count": [number] }>();
 
-const loading = ref(false);
+const showLoading = ref(false);
 const loadError = ref("");
 const plugins = ref<InstalledPlugin[]>([]);
 const meta = ref<PluginListResponse | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const pendingInstall = ref<PluginStaged | null>(null);
 const upgrading = computed(() => !!pendingInstall.value?.current_version);
-const inspecting = ref(false);
+const inspectingFile = ref("");
+const uploadPercent = ref(0);
 const installing = ref(false);
 const togglingID = ref("");
 const uninstallingID = ref("");
@@ -72,7 +74,7 @@ function permissionLabel(scope: string) {
 }
 
 async function loadPlugins(showError = true) {
-  loading.value = true;
+  const timer = window.setTimeout(() => { showLoading.value = true; }, 150);
   loadError.value = "";
   try {
     const data = await pluginsApi.list();
@@ -83,11 +85,13 @@ async function loadPlugins(showError = true) {
     loadError.value = getApiErrorMessage(e, "加载插件失败");
     if (showError) toast.error(loadError.value);
   } finally {
-    loading.value = false;
+    window.clearTimeout(timer);
+    showLoading.value = false;
   }
 }
 
-onMounted(() => void loadPlugins(false));
+// 在同页内置工具的挂载请求前取列表，避免首屏排队。
+void loadPlugins(false);
 
 function choosePackage() {
   fileInput.value?.click();
@@ -102,13 +106,16 @@ async function handleFile(event: Event) {
     toast.error("请选择 .lpp 插件包");
     return;
   }
-  inspecting.value = true;
+  inspectingFile.value = file.name;
+  uploadPercent.value = 0;
   try {
-    pendingInstall.value = await pluginsApi.inspect(file);
+    pendingInstall.value = await pluginsApi.inspect(file, (percent) => {
+      uploadPercent.value = percent;
+    });
   } catch (e) {
     toast.error(getApiErrorMessage(e, "读取插件包失败"));
   } finally {
-    inspecting.value = false;
+    inspectingFile.value = "";
   }
 }
 
@@ -201,12 +208,15 @@ function closeCustomUI() {
       accept=".lpp"
       @change="handleFile"
     >
-    <p v-if="loading && !plugins.length" class="plugin-manager__state">正在读取插件…</p>
+    <p v-if="showLoading && !meta" class="plugin-manager__state" role="status">
+      <BusySpinner :size="20" color="var(--brand)" />
+      正在加载插件…
+    </p>
     <div v-else-if="loadError && !plugins.length" class="plugin-manager__state plugin-manager__state--error">
       {{ loadError }}
       <AppButton size="sm" variant="secondary" @click="loadPlugins()">重试</AppButton>
     </div>
-    <template v-else>
+    <template v-else-if="meta">
       <div v-if="!embedded && !filtered.length && searchQuery.trim()" class="plugin-manager__state">没有匹配的插件</div>
       <div v-else class="plugin-manager__grid">
         <ToolCard
@@ -275,15 +285,30 @@ function closeCustomUI() {
           </template>
         </ToolCard>
         <button
-          v-if="!searchQuery.trim()"
+          v-if="inspectingFile || !searchQuery.trim()"
           class="plugin-add-card"
           type="button"
-          :disabled="inspecting"
+          :disabled="!!inspectingFile"
           @click="choosePackage"
         >
-          <span class="plugin-add-card__plus">＋</span>
-          <span class="plugin-add-card__label">{{ inspecting ? "正在读取…" : "安装插件" }}</span>
-          <span class="plugin-add-card__desc">通过 .lpp 安装；插件以独立子进程运行，仅能调用清单中声明的宿主 API 权限。</span>
+          <template v-if="inspectingFile">
+            <span class="plugin-add-card__status">
+              <span class="plugin-add-card__file" :title="inspectingFile">{{ inspectingFile }}</span>
+              <span>{{ uploadPercent < 100 ? `${uploadPercent}%` : "校验中…" }}</span>
+            </span>
+            <span class="plugin-add-card__progress" role="progressbar" aria-label="插件包上传进度" :aria-valuenow="uploadPercent">
+              <span class="plugin-add-card__fill" :style="{ width: uploadPercent + '%' }">
+                <span v-if="uploadPercent < 100" class="plugin-add-card__tip" aria-hidden="true">
+                  <i v-for="n in 6" :key="n" />
+                </span>
+              </span>
+            </span>
+          </template>
+          <template v-else>
+            <span class="plugin-add-card__plus">＋</span>
+            <span class="plugin-add-card__label">安装插件</span>
+            <span class="plugin-add-card__desc">通过 .lpp 安装；插件以独立子进程运行，仅能调用清单中声明的宿主 API 权限。</span>
+          </template>
         </button>
       </div>
     </template>
@@ -330,7 +355,8 @@ function closeCustomUI() {
           </template>
           <div class="plugin-install__actions">
             <AppButton v-if="pendingInstall.blocked_reason" type="button" variant="primary" block @click="cancelInstall">知道了</AppButton>
-            <AppButton v-else type="button" variant="primary" block :disabled="installing" @click="confirmInstall">
+            <AppButton v-else type="button" variant="primary" block :disabled="installing" :aria-busy="installing" @click="confirmInstall">
+              <BusySpinner v-if="installing" variant="notch" :size="15" />
               {{ upgrading ? (installing ? "升级中…" : "同意并升级") : (installing ? "安装中…" : "同意并安装") }}
             </AppButton>
           </div>
@@ -407,7 +433,65 @@ function closeCustomUI() {
   border-color: var(--brand);
   color: var(--brand);
 }
-.plugin-add-card:disabled { cursor: wait; opacity: 0.7; }
+.plugin-add-card:disabled { cursor: wait; border-color: transparent; gap: 12px; }
+.plugin-add-card__status,
+.plugin-add-card__progress { width: min(100%, 264px); }
+.plugin-add-card__status {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  color: var(--brand);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.plugin-add-card__file { overflow: hidden; text-overflow: ellipsis; color: var(--text-regular); font-weight: 500; }
+.plugin-add-card__progress {
+  --spark: color-mix(in srgb, var(--brand) 24%, #26c9ff);
+  height: 3px;
+  border-radius: 4px;
+  background: var(--border);
+}
+.plugin-add-card__fill {
+  position: relative;
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--brand), var(--spark));
+  transition: width 0.16s linear;
+}
+.plugin-add-card__tip {
+  position: absolute;
+  right: -2px;
+  top: -1px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--spark);
+  box-shadow: 0 0 8px 2px color-mix(in srgb, var(--spark) 45%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .plugin-add-card__tip i {
+    position: absolute;
+    inset: 1px;
+    border-radius: inherit;
+    background: var(--spark);
+    animation: plugin-spark 1.2s ease-out infinite;
+  }
+  .plugin-add-card__tip i:nth-child(1) { --drift: -22px, -8px; }
+  .plugin-add-card__tip i:nth-child(2) { --drift: -12px, 10px; animation-delay: -0.2s; }
+  .plugin-add-card__tip i:nth-child(3) { --drift: 7px, -7px; animation-delay: -0.4s; }
+  .plugin-add-card__tip i:nth-child(4) { --drift: -28px, 6px; animation-delay: -0.6s; }
+  .plugin-add-card__tip i:nth-child(5) { --drift: -9px, -11px; animation-delay: -0.8s; }
+  .plugin-add-card__tip i:nth-child(6) { --drift: 5px, 8px; animation-delay: -1s; }
+  @keyframes plugin-spark {
+    from { opacity: 0.9; }
+    to { opacity: 0; transform: translate(var(--drift)) scale(0.35); }
+  }
+  .plugin-add-card__progress[aria-valuenow="100"] { animation: plugin-check 0.8s ease-in-out infinite alternate; }
+  @keyframes plugin-check { to { opacity: 0.5; } }
+}
 .plugin-add-card__plus { font-size: 28px; line-height: 1; }
 .plugin-add-card__label { font-weight: 600; }
 .plugin-add-card__desc {

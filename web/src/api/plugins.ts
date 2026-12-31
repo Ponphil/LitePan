@@ -116,10 +116,10 @@ export interface PluginToolResult {
 export const pluginsApi = {
   fileActions: () => http.get<InstalledPlugin[]>("/admin/plugins/?file_actions=1"),
   list: () => http.get<PluginListResponse>("/admin/plugins/"),
-  inspect: (file: File) => {
+  inspect: (file: File, onProgress: (percent: number) => void) => {
     const form = new FormData();
     form.append("file", file, file.name);
-    return http.form<PluginStaged>("/admin/plugins/inspect", form);
+    return http.upload<PluginStaged>("/admin/plugins/inspect", form, onProgress);
   },
   install: (uploadId: string) =>
     http.post<InstalledPlugin>("/admin/plugins/install", { upload_id: uploadId }),

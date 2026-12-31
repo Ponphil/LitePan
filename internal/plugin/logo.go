@@ -11,10 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"litepan/internal/domain"
 )
 
 const (
 	pluginLogoName      = "logo.png"
+	pluginLogoPrefix    = "data:image/png;base64,"
 	maxPluginLogoBytes  = 256 << 10
 	maxPluginLogoPixels = 2048
 )
@@ -33,7 +36,22 @@ func pluginLogoDataURL(raw []byte) (string, error) {
 	if cfg.Width > maxPluginLogoPixels || cfg.Height > maxPluginLogoPixels {
 		return "", fmt.Errorf("logo.png 尺寸不能超过 2048 像素")
 	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(raw), nil
+	return pluginLogoPrefix + base64.StdEncoding.EncodeToString(raw), nil
+}
+
+// 管理页也要显示已停用或不兼容的插件，只读取安装时校验过的图标。
+func (s *Service) Logo(id, version string) ([]byte, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	record := s.installs[id]
+	if record == nil || record.Manifest.Version != version || record.Logo == "" {
+		return nil, domain.Errorf(domain.CodeNotFound, "插件图标不存在")
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(record.Logo, pluginLogoPrefix))
+	if err != nil {
+		return nil, domain.Wrap(domain.CodeInternal, err)
+	}
+	return data, nil
 }
 
 func readPluginLogoFromZip(zr *zip.Reader) (string, error) {

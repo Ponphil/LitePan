@@ -117,16 +117,51 @@ async function request<T>(method: string, path: string, opts: RequestOptions = {
     if (!resp.ok) throw new ApiError(`请求失败 (${resp.status})`, "http_error", resp.status);
     return undefined as T;
   }
+  return unwrap(payload, resp.status, opts.skipAuthRedirect || shouldSkipAuthRedirect(path));
+}
 
+function unwrap<T>(payload: ApiResp<T>, status: number, skipAuthRedirect: boolean): T {
   if (!payload.success) {
     const errorType = payload.error_type || "unknown";
-    maybeRedirectLogin(errorType, resp.status, opts.skipAuthRedirect || shouldSkipAuthRedirect(path));
-    throw new ApiError(payload.message || "请求失败", errorType, resp.status);
+    maybeRedirectLogin(errorType, status, skipAuthRedirect);
+    throw new ApiError(payload.message || "请求失败", errorType, status);
   }
   return payload.data as T;
 }
 
+async function upload<T>(path: string, form: FormData, onProgress: (percent: number) => void): Promise<T> {
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", `/api${path}`);
+  xhr.withCredentials = true;
+  xhr.responseType = "json";
+  await new Promise<void>((resolve, reject) => {
+    // 慢网上传只限制连续无进展的时间，传完后重新计时等待服务端响应。
+    let timer: number;
+    function resetTimeout() {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => xhr.abort(), defaultRequestTimeoutMs);
+    }
+    xhr.upload.onprogress = (event) => {
+      resetTimeout();
+      if (event.lengthComputable) onProgress(Math.floor(event.loaded * 100 / event.total));
+    };
+    xhr.upload.onload = () => {
+      resetTimeout();
+      onProgress(100);
+    };
+    xhr.onload = () => resolve();
+    xhr.onerror = () => reject(new ApiError("网络请求失败，请检查后端是否在运行", "network_error", 0));
+    xhr.onabort = () => reject(new ApiError("请求超时，请稍后重试", "timeout", 0));
+    xhr.onloadend = () => window.clearTimeout(timer);
+    resetTimeout();
+    xhr.send(form);
+  });
+  if (!xhr.response) throw new ApiError(`请求失败 (${xhr.status})`, "http_error", xhr.status);
+  return unwrap<T>(xhr.response, xhr.status, shouldSkipAuthRedirect(path));
+}
+
 export const http = {
+  upload,
   get: <T>(path: string, query?: Query) => request<T>("GET", path, { query }),
   post: <T>(path: string, body?: unknown, query?: Query, signal?: AbortSignal) =>
     request<T>("POST", path, { body, query, signal }),
