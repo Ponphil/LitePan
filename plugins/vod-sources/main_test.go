@@ -481,3 +481,15 @@ func TestIPv4First(t *testing.T) {
 		t.Fatalf("ipv4First = %v", got)
 	}
 }
+
+func TestCleanVirtualNameTruncation(t *testing.T) {
+	prefix := strings.Repeat("影", 79)
+	for _, sep := range []string{" ", "/", "."} {
+		if got := cleanVirtualName(prefix + sep + "作品"); got != prefix {
+			t.Fatalf("截断后保留了无效结尾 %q", got)
+		}
+	}
+	if got := cleanVirtualName("... / "); got != "未命名" {
+		t.Fatalf("空标题应保留占位名，得到 %q", got)
+	}
+}

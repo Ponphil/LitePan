@@ -54,3 +54,19 @@ func TestServeRequestID(t *testing.T) {
 		}
 	}
 }
+
+func TestInputValues(t *testing.T) {
+	for _, input := range []any{42, int64(42), float64(42), json.Number("42"), " 42 "} {
+		if Int64Value(input) != 42 {
+			t.Fatalf("未读到有效数字 %v", input)
+		}
+	}
+	for _, input := range []any{nil, true, "42a", "9223372036854775808", json.Number("1.5")} {
+		if Int64Value(input) != 0 {
+			t.Fatalf("无效输入 %v 不应解析为有效编号", input)
+		}
+	}
+	if TrimmedText(" 片名 ") != "片名" || !BoolValue("True") || !BoolValue(true) || BoolValue("false") {
+		t.Fatal("文本或布尔参数解析错误")
+	}
+}

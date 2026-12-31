@@ -343,45 +343,45 @@ func (s *Service) cleanupAllowed(ctx context.Context, rootName, full string, par
 	return false
 }
 
-func (s *Service) target(ctx context.Context, rootName, relative string, tree bool) (string, string, error) {
+func (s *Service) target(ctx context.Context, rootName, relative string, tree bool) (string, error) {
 	root, err := s.root(rootName)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	if strings.TrimSpace(relative) == "" || filepath.IsAbs(relative) {
-		return "", "", domain.Errorf(domain.CodeValidation, "path 必须是根目录内的相对路径")
+		return "", domain.Errorf(domain.CodeValidation, "path 必须是根目录内的相对路径")
 	}
 	full := filepath.Join(root, filepath.FromSlash(relative))
 	rel, err := filepath.Rel(root, full)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", "", domain.Errorf(domain.CodeValidation, "path 必须位于 root 内")
+		return "", domain.Errorf(domain.CodeValidation, "path 必须位于 root 内")
 	}
 	current := root
 	parts := strings.Split(rel, string(filepath.Separator))
 	if !s.cleanupAllowed(ctx, rootName, full, parts, tree) {
-		return "", "", domain.Errorf(domain.CodePermissionDenied, "目标不在允许清理的范围内")
+		return "", domain.Errorf(domain.CodePermissionDenied, "目标不在允许清理的范围内")
 	}
 	for index, part := range parts {
 		current = filepath.Join(current, part)
 		info, err := os.Lstat(current)
 		if err != nil {
 			if os.IsNotExist(err) {
-				return "", "", domain.Errorf(domain.CodeValidation, "目标不存在或已变化")
+				return "", domain.Errorf(domain.CodeValidation, "目标不存在或已变化")
 			}
-			return "", "", domain.Errorf(domain.CodeInternal, "无法检查目标路径")
+			return "", domain.Errorf(domain.CodeInternal, "无法检查目标路径")
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return "", "", domain.Errorf(domain.CodeValidation, "目标路径包含符号链接")
+			return "", domain.Errorf(domain.CodeValidation, "目标路径包含符号链接")
 		}
 		if index < len(parts)-1 && !info.IsDir() {
-			return "", "", domain.Errorf(domain.CodeValidation, "目标路径中间存在非目录")
+			return "", domain.Errorf(domain.CodeValidation, "目标路径中间存在非目录")
 		}
 	}
-	return root, full, nil
+	return full, nil
 }
 
 func (s *Service) validateTarget(ctx context.Context, rootName, relative string, sizeBytes, modifiedUnixNano int64) (string, os.FileInfo, error) {
-	_, full, err := s.target(ctx, rootName, relative, false)
+	full, err := s.target(ctx, rootName, relative, false)
 	if err != nil {
 		return "", nil, err
 	}
@@ -406,7 +406,7 @@ func (s *Service) validateTarget(ctx context.Context, rootName, relative string,
 }
 
 func (s *Service) validateTreeTarget(ctx context.Context, rootName, relative, fingerprint string, sizeBytes, fileCount, dirCount int64) (string, int64, error) {
-	_, full, err := s.target(ctx, rootName, relative, true)
+	full, err := s.target(ctx, rootName, relative, true)
 	if err != nil {
 		return "", 0, err
 	}

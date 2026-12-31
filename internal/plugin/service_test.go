@@ -64,6 +64,13 @@ func pluginTestScript() string {
 	return "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"type\":\"result\",\"result\":{\"ok\":true,\"title\":\"测试\",\"summary\":\"ok\",\"data\":{\"answer\":42},\"items\":[{\"label\":\"值\",\"value\":\"通过\"}]}}'\n"
 }
 
+func ValidateManifest(manifest Manifest) error {
+	if err := validateManifestFields(manifest); err != nil {
+		return err
+	}
+	return checkCompatibility(manifest)
+}
+
 func TestPluginLifecycleAndScopedToken(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("测试脚本依赖 /bin/sh")

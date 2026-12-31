@@ -50,7 +50,7 @@ func run(env pluginEnv, input map[string]any) (*toolResult, error) {
 	if env.baseURL == "" || env.token == "" {
 		return nil, errors.New("缺少宿主 API 配置")
 	}
-	action := textValue(input["action"])
+	action := pluginrpc.TrimmedText(input["action"])
 	switch action {
 	case "probe":
 		return probeAction(env, input)
@@ -64,7 +64,7 @@ func run(env pluginEnv, input map[string]any) (*toolResult, error) {
 }
 
 func probeAction(env pluginEnv, input map[string]any) (*toolResult, error) {
-	accountID, fileID, err := fileInput(input)
+	accountID, fileID, err := pluginrpc.FileInput(input)
 	if err != nil {
 		return nil, err
 	}
@@ -80,15 +80,15 @@ func probeAction(env pluginEnv, input map[string]any) (*toolResult, error) {
 }
 
 func extractAction(env pluginEnv, input map[string]any) (*toolResult, error) {
-	accountID, fileID, err := fileInput(input)
+	accountID, fileID, err := pluginrpc.FileInput(input)
 	if err != nil {
 		return nil, err
 	}
-	timestampMS, _ := int64Value(input["timestamp_ms"])
+	timestampMS := pluginrpc.Int64Value(input["timestamp_ms"])
 	if timestampMS < 0 {
 		return nil, errors.New("取帧时间不能为负数")
 	}
-	approx := boolValue(input["approx"])
+	approx := pluginrpc.BoolValue(input["approx"])
 	ffmpeg, err := ffmpegrt.Resolve()
 	if err != nil {
 		return nil, err
@@ -115,16 +115,16 @@ func extractAction(env pluginEnv, input map[string]any) (*toolResult, error) {
 }
 
 func savePosterAction(env pluginEnv, input map[string]any) (*toolResult, error) {
-	accountID, _ := int64Value(input["account_id"])
+	accountID := pluginrpc.Int64Value(input["account_id"])
 	if accountID <= 0 {
 		return nil, errors.New("account_id 必须是正整数")
 	}
 	parentID, _ := input["parent_id"].(string)
-	filename := textValue(input["filename"])
+	filename := pluginrpc.TrimmedText(input["filename"])
 	if filename == "" {
 		filename = "poster.jpg"
 	}
-	rawBase64 := textValue(input["data_base64"])
+	rawBase64 := pluginrpc.TrimmedText(input["data_base64"])
 	if comma := strings.IndexByte(rawBase64, ','); strings.HasPrefix(rawBase64, "data:") && comma >= 0 {
 		rawBase64 = rawBase64[comma+1:]
 	}
@@ -133,7 +133,7 @@ func savePosterAction(env pluginEnv, input map[string]any) (*toolResult, error) 
 		return nil, errors.New("海报图片数据无效")
 	}
 	policy := "fail"
-	if boolValue(input["overwrite"]) {
+	if pluginrpc.BoolValue(input["overwrite"]) {
 		policy = "overwrite"
 	}
 	var body bytes.Buffer
@@ -180,53 +180,6 @@ func savePosterAction(env pluginEnv, input map[string]any) (*toolResult, error) 
 		return nil, fmt.Errorf("上传海报失败（HTTP %d）", response.StatusCode)
 	}
 	return &toolResult{OK: true, Title: "视频海报生成", Data: payload.Data}, nil
-}
-
-func fileInput(input map[string]any) (int64, string, error) {
-	accountID, _ := int64Value(input["account_id"])
-	if accountID <= 0 {
-		return 0, "", errors.New("account_id 必须是正整数")
-	}
-	fileID, _ := input["file_id"].(string)
-	if strings.TrimSpace(fileID) == "" {
-		return 0, "", errors.New("缺少 file_id")
-	}
-	return accountID, fileID, nil
-}
-
-func textValue(value any) string {
-	text, _ := value.(string)
-	return strings.TrimSpace(text)
-}
-
-func int64Value(value any) (int64, bool) {
-	switch v := value.(type) {
-	case float64:
-		return int64(v), true
-	case int:
-		return int64(v), true
-	case int64:
-		return v, true
-	case json.Number:
-		n, err := v.Int64()
-		return n, err == nil
-	case string:
-		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-		return n, err == nil
-	default:
-		return 0, false
-	}
-}
-
-func boolValue(value any) bool {
-	switch v := value.(type) {
-	case bool:
-		return v
-	case string:
-		return strings.EqualFold(v, "true")
-	default:
-		return false
-	}
 }
 
 var durationPattern = regexp.MustCompile(`Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)`)

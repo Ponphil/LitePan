@@ -35,10 +35,7 @@ func TestScanLocalSnapshotLogsAndUploadTemps(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	report, err := scanLocalSnapshot(localSnapshot{DataDir: dataDir, UploadActivePaths: []string{active}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	report := scanLocalSnapshot(localSnapshot{DataDir: dataDir, UploadActivePaths: []string{active}})
 	var logs, temps []cleanupItem
 	for _, group := range report.Groups {
 		switch group.Key {
@@ -74,10 +71,7 @@ func TestScanScrapeIndexesOnlyForMissingTasks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	report, err := scanLocalSnapshot(localSnapshot{DataDir: dataDir, StrmTasks: []strmTaskInfo{{ID: 22}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	report := scanLocalSnapshot(localSnapshot{DataDir: dataDir, StrmTasks: []strmTaskInfo{{ID: 22}}})
 	var found []string
 	for _, group := range report.Groups {
 		for _, item := range group.Items {

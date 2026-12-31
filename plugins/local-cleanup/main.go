@@ -194,14 +194,11 @@ func runScan(api *apiClient) (*toolResult, error) {
 	if err := api.getJSON(context.Background(), "/api/open/v1/local-resources", &snapshot); err != nil {
 		return nil, err
 	}
-	report, err := scanLocalSnapshot(snapshot)
-	if err != nil {
-		return nil, err
-	}
+	report := scanLocalSnapshot(snapshot)
 	return &toolResult{OK: true, Title: "垃圾清理", Summary: "本地扫描完成", Items: []any{}, Data: map[string]any{"report": report}}, nil
 }
 
-func scanLocalSnapshot(snapshot localSnapshot) (cleanupScanReport, error) {
+func scanLocalSnapshot(snapshot localSnapshot) cleanupScanReport {
 	now := time.Now().UTC()
 	items := append(scanLogs(snapshot.DataDir), scanUploadTemps(snapshot)...)
 	items = append(items, scanStrm(snapshot)...)
@@ -226,18 +223,17 @@ func scanLocalSnapshot(snapshot localSnapshot) (cleanupScanReport, error) {
 			}
 		}
 	}
-	for index := range groups {
-		if groups[index].Items == nil {
-			groups[index].Items = []cleanupItem{}
-		}
-	}
 	var total int
 	var totalBytes int64
-	for _, group := range groups {
+	for index := range groups {
+		group := &groups[index]
+		if group.Items == nil {
+			group.Items = []cleanupItem{}
+		}
 		total += group.Count
 		totalBytes += group.SizeBytes
 	}
-	return cleanupScanReport{ScanID: newScanID(), ScannedAt: now, ExpiresAt: now.Add(15 * time.Minute), TotalCount: total, TotalSizeBytes: totalBytes, Groups: groups}, nil
+	return cleanupScanReport{ScanID: newScanID(), ScannedAt: now, ExpiresAt: now.Add(15 * time.Minute), TotalCount: total, TotalSizeBytes: totalBytes, Groups: groups}
 }
 
 func scanLogs(dataDir string) []cleanupItem {

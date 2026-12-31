@@ -47,7 +47,7 @@ func run(env pluginEnv, input map[string]any) (*toolResult, error) {
 	if env.rangeGate == nil {
 		env.rangeGate = make(chan struct{}, maxRangeConcurrency)
 	}
-	action := textValue(input["action"])
+	action := pluginrpc.TrimmedText(input["action"])
 	switch action {
 	case "inspect":
 		return inspectAction(ctx, env, input)
@@ -63,7 +63,7 @@ func run(env pluginEnv, input map[string]any) (*toolResult, error) {
 }
 
 func inspectAction(ctx context.Context, env pluginEnv, input map[string]any) (*toolResult, error) {
-	accountID, fileID, err := fileInput(input)
+	accountID, fileID, err := pluginrpc.FileInput(input)
 	if err != nil {
 		return nil, err
 	}
@@ -86,22 +86,22 @@ func inspectAction(ctx context.Context, env pluginEnv, input map[string]any) (*t
 }
 
 func searchAction(ctx context.Context, env pluginEnv, input map[string]any) (*toolResult, error) {
-	accountID, fileID, err := fileInput(input)
+	accountID, fileID, err := pluginrpc.FileInput(input)
 	if err != nil {
 		return nil, err
 	}
-	title := textValue(input["title"])
+	title := pluginrpc.TrimmedText(input["title"])
 	if title == "" {
 		return nil, errors.New("请填写片名")
 	}
-	year := textValue(input["year"])
-	season := textValue(input["season"])
-	episode := textValue(input["episode"])
+	year := pluginrpc.TrimmedText(input["year"])
+	season := pluginrpc.TrimmedText(input["season"])
+	episode := pluginrpc.TrimmedText(input["episode"])
 	sources, err := sourceList(input["sources"])
 	if err != nil {
 		return nil, err
 	}
-	language := textValue(input["language"])
+	language := pluginrpc.TrimmedText(input["language"])
 	if language == "" {
 		language = "all"
 	}
@@ -112,13 +112,13 @@ func searchAction(ctx context.Context, env pluginEnv, input map[string]any) (*to
 	if err != nil {
 		return nil, err
 	}
-	mediaDuration, _ := int64Value(input["duration_ms"])
+	mediaDuration := pluginrpc.Int64Value(input["duration_ms"])
 	if mediaDuration < 0 {
 		mediaDuration = 0
 	}
 	query := buildSearchQuery(title, year, season, episode)
 	assrtQuery := buildAssrtSearchQuery(title, year, season, episode)
-	assrtToken := strings.TrimSpace(textValue(input["assrt_token"]))
+	assrtToken := pluginrpc.TrimmedText(input["assrt_token"])
 
 	statusBySource := make(map[string]sourceStatus)
 	queryCtx, cancel := context.WithTimeout(ctx, 95*time.Second)
@@ -206,12 +206,12 @@ func searchAction(ctx context.Context, env pluginEnv, input map[string]any) (*to
 }
 
 func previewAction(ctx context.Context, env pluginEnv, input map[string]any) (*toolResult, error) {
-	source := textValue(input["source"])
-	url := textValue(input["url"])
+	source := pluginrpc.TrimmedText(input["source"])
+	url := pluginrpc.TrimmedText(input["url"])
 	if source == "" || url == "" {
 		return nil, errors.New("缺少字幕候选信息")
 	}
-	data, err := downloadSourceSubtitle(ctx, env, source, url, textValue(input["assrt_token"]))
+	data, err := downloadSourceSubtitle(ctx, env, source, url, pluginrpc.TrimmedText(input["assrt_token"]))
 	if err != nil {
 		return nil, err
 	}
@@ -220,28 +220,28 @@ func previewAction(ctx context.Context, env pluginEnv, input map[string]any) (*t
 }
 
 func saveAction(ctx context.Context, env pluginEnv, input map[string]any) (*toolResult, error) {
-	accountID, _ := int64Value(input["account_id"])
+	accountID := pluginrpc.Int64Value(input["account_id"])
 	if accountID <= 0 {
 		return nil, errors.New("account_id 必须是正整数")
 	}
 	parentID, _ := input["parent_id"].(string)
-	filename, err := validateSubtitleFilename(textValue(input["filename"]))
+	filename, err := validateSubtitleFilename(pluginrpc.TrimmedText(input["filename"]))
 	if err != nil {
 		return nil, err
 	}
-	source := textValue(input["source"])
-	url := textValue(input["url"])
+	source := pluginrpc.TrimmedText(input["source"])
+	url := pluginrpc.TrimmedText(input["url"])
 	if source == "" || url == "" {
 		return nil, errors.New("缺少字幕候选信息")
 	}
-	data, err := downloadSourceSubtitle(ctx, env, source, url, textValue(input["assrt_token"]))
+	data, err := downloadSourceSubtitle(ctx, env, source, url, pluginrpc.TrimmedText(input["assrt_token"]))
 	if err != nil {
 		return nil, err
 	}
 	if looksLikeHTML(data) {
 		return nil, errors.New("字幕源返回了网页内容，无法保存")
 	}
-	result, err := env.uploadSubtitle(ctx, accountID, parentID, filename, data, boolValue(input["overwrite"]))
+	result, err := env.uploadSubtitle(ctx, accountID, parentID, filename, data, pluginrpc.BoolValue(input["overwrite"]))
 	if err != nil {
 		return nil, err
 	}
@@ -290,16 +290,4 @@ func joinMessage(first, second string) string {
 		return second
 	}
 	return first + "；" + second
-}
-
-func fileInput(input map[string]any) (int64, string, error) {
-	accountID, _ := int64Value(input["account_id"])
-	if accountID <= 0 {
-		return 0, "", errors.New("account_id 必须是正整数")
-	}
-	fileID, _ := input["file_id"].(string)
-	if strings.TrimSpace(fileID) == "" {
-		return 0, "", errors.New("缺少 file_id")
-	}
-	return accountID, fileID, nil
 }

@@ -216,6 +216,17 @@ func parseASSPreview(text string) ([]previewLine, int) {
 	return lines, count
 }
 
+func truncateRunes(text string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit]) + "…"
+}
+
 func cleanSubtitleText(value string) string {
 	value = subtitleTags.ReplaceAllString(value, "")
 	value = strings.NewReplacer(`\N`, " ", `\n`, " ").Replace(value)

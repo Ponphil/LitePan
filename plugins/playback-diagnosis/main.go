@@ -285,11 +285,9 @@ func buildResult(probe diagnosisView) *toolResult {
 			result.Items = append(result.Items, resultItem{Label: "探测方法", Value: method})
 		}
 		if probe.Probe.Status != 0 {
-			tone := "muted"
+			tone := "error"
 			if probe.Probe.Status >= 200 && probe.Probe.Status < 300 {
 				tone = "success"
-			} else {
-				tone = "error"
 			}
 			result.Items = append(result.Items, resultItem{Label: "HTTP 状态", Value: strconv.Itoa(probe.Probe.Status), Tone: tone})
 		}

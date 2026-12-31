@@ -334,7 +334,6 @@ func folderBaseName(title, year string) string {
 }
 
 func cleanVirtualName(input string) string {
-	input = strings.TrimSpace(input)
 	var b strings.Builder
 	for _, r := range input {
 		if unicode.IsControl(r) || strings.ContainsRune(`/\:*?"<>|`, r) {
@@ -344,12 +343,12 @@ func cleanVirtualName(input string) string {
 		}
 	}
 	out := strings.Join(strings.Fields(b.String()), " ")
-	out = strings.Trim(out, " .")
-	if out == "" {
-		out = "未命名"
-	}
+	out = strings.TrimLeft(out, " .")
 	if runes := []rune(out); len(runes) > 80 {
 		out = string(runes[:80])
+	}
+	if out = strings.TrimRight(out, " ."); out == "" {
+		return "未命名"
 	}
 	return out
 }

@@ -123,14 +123,6 @@ func PermissionLabel(scope string) string {
 	return permissionLabels[scope]
 }
 
-// ValidateManifest 在安装前收敛 manifest 的可信输入边界。
-func ValidateManifest(manifest Manifest) error {
-	if err := validateManifestFields(manifest); err != nil {
-		return err
-	}
-	return checkCompatibility(manifest)
-}
-
 // 安装预览仍需展示不兼容插件的基本信息，启动时复用同一套宿主检查。
 func checkCompatibility(manifest Manifest) error {
 	if manifest.APIVersion != APIVersion {

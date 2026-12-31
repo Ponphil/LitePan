@@ -4,14 +4,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"litepan/plugins/internal/pluginrpc"
 )
 
 func TestCoverPathIDs(t *testing.T) {
 	const file = "/电影/影片.mkv "
-	if _, id, err := fileInput(map[string]any{"account_id": 1, "file_id": file}); err != nil || id != file {
+	if _, id, err := pluginrpc.FileInput(map[string]any{"account_id": 1, "file_id": file}); err != nil || id != file {
 		t.Fatalf("读取影片 ID = %q，错误 %v", id, err)
 	}
-	if _, _, err := fileInput(map[string]any{"account_id": 1, "file_id": " "}); err == nil {
+	if _, _, err := pluginrpc.FileInput(map[string]any{"account_id": 1, "file_id": " "}); err == nil {
 		t.Fatal("不应接受空白文件 ID")
 	}
 	const parent = "/海报 "
