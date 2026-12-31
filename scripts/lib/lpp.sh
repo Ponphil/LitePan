@@ -127,4 +127,7 @@ if output.stat().st_size > 64 << 20:
     raise SystemExit(f"package exceeds 64 MiB: {output.stat().st_size}")
 print(f"built {output} ({output.stat().st_size / 1048576:.1f} MiB)")
 PY
+  if [ -z "$dev_platform" ]; then
+    cp plugins/README.md dist/插件说明.txt
+  fi
 }

@@ -2,20 +2,22 @@
 data
 strm
 mounts
-*.db
-*.db-wal
-*.db-shm
+fuse_read_cache
+**/*.db
+**/*.db-wal
+**/*.db-shm
 
 # 本地构建产物；前端内嵌资源由 Docker web 阶段重新生成
 litepan
 dist
 internal/api/web
-*.tar
-*.tar.gz
+**/*.tar
+**/*.tar.gz
 
 # 依赖、缓存与本地备份
-.bak
 **/.bak
+**/*.bak
+**/*.bak-*
 web/node_modules
 web/*.tsbuildinfo
 
@@ -23,17 +25,19 @@ web/*.tsbuildinfo
 .git
 .idea
 .vscode
-.DS_Store
-.env
-.env.*
+**/.DS_Store
+**/.env
+**/.env.*
+drivers/115
 
 # 构建不需要的测试与文档
 **/*_test.go
 internal/mediaorganize/executor/testdata/organize
-*.md
+web/scripts/test-*
+**/*.md
 docs
 
 # 官方插件源码、构建入口和打包产物不进入镜像构建上下文
 plugins
-scripts/build-*-lpp.sh
+scripts
 web/vite.*-ui.config.ts

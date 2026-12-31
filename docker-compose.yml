@@ -1,6 +1,6 @@
 services:
   litepan:
-    image: ponphil/litepan:latest
+    image: ${LITEPAN_IMAGE:-ponphil/litepan:latest}
     container_name: litepan
     restart: unless-stopped
     ports:
@@ -13,6 +13,7 @@ services:
     volumes:
       - ./data:/app/data
       - ./strm:/app/strm
+      # 不使用 FUSE 时，可移除 mounts 映射以及下方的 devices、pid 和 privileged。
       - ./mounts:/app/mounts:shared
 
       # 可选：将 FUSE 读缓存单独映射，建议放到更快的磁盘

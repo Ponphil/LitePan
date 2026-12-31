@@ -8,10 +8,10 @@ DOCKER_PLATFORM ?= linux/amd64
 DOCKER_EXPORT ?= dist/$(DOCKER_IMAGE).tar.gz
 
 web-install:
-	@cd web && npm ci
+	@cd web && npm ci --allow-remote=root
 
 web:
-	@test -d web/node_modules || (cd web && npm ci)
+	@test -d web/node_modules || $(MAKE) web-install
 	@cd web && npm run type-check && npm run build
 
 lint: web
@@ -24,17 +24,17 @@ test: web
 	@GOWORK=off go test -race ./...
 
 build: web
-	@GOWORK=off go build -tags fuse ./...
+	@GOWORK=off go build -tags fuse -o litepan ./cmd/litepan
 
 build-nofuse: web
-	@GOWORK=off go build ./...
+	@GOWORK=off go build -o litepan ./cmd/litepan
 
 docker-build:
 	@mkdir -p dist
-	docker build --platform $(DOCKER_PLATFORM) -t $(DOCKER_IMAGE) .
+	docker build --load --platform $(DOCKER_PLATFORM) -t $(DOCKER_IMAGE) .
 
-docker-up:
-	docker compose up -d --build
+docker-up: docker-build
+	LITEPAN_IMAGE="$(DOCKER_IMAGE)" docker compose up -d --pull never
 
 docker-down:
 	docker compose down

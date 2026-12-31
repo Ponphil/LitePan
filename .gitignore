@@ -2,6 +2,7 @@
 /data/
 /strm/
 /mounts/
+/fuse_read_cache/
 *.db
 *.db-wal
 *.db-shm
@@ -23,10 +24,6 @@ plugins/*/ui/.vite/
 # 前端依赖与本地缓存
 web/node_modules/
 web/*.tsbuildinfo
-
-# Docker 镜像导出（NAS load 用）
-dist/*.tar
-dist/*.tar.gz
 
 # 本地修改备份（不入库）
 .bak/

@@ -21,12 +21,7 @@
 
 <br>
 
-> [!CAUTION]
-> 当前仓库是正在开发中的 **Go 版 LitePan**，首次发布可能问题较多，请谨慎测试。
-> Python 旧版已归档至 [LitePan-old](https://github.com/Ponphil/LitePan-old)。
-
-
-<br>
+LitePan 是一款适合在 NAS 上自部署的网盘聚合与影音管理工具，可将网盘资源接入本地媒体库。
 
 ## ▎ 功能简述
 
@@ -39,7 +34,7 @@
     </td>
     <td width="50%" valign="top" align="center">
       <h3>跨盘秒传</h3>
-      <p align="left">能秒传就秒传，否则自动上传。</p>
+      <p align="left">优先秒传，未命中时可选普传。兜底传输默认关闭。</p>
       <img src="docs/pictures/feature-crosstransfer.png" alt="跨盘秒传" height="220">
     </td>
   </tr>
@@ -69,15 +64,20 @@
   </tr>
 </table>
 
-## ▎ 挂载与更多功能
+## ▎ 挂载、播放与插件
 
-支持 WebDAV 与 FUSE 本地挂载，另有 302 直链、缓存保持、命名对齐、离线下载等能力。
+- **网盘挂载**　支持 WebDAV、FUSE 本地挂载、302 直链、缓存保持、命名对齐和离线下载。
+- **Emby 反代**　播放 STRM 时，支持直链的资源可让客户端直接从网盘取流，减少家庭宽带上传占用。
+- **飞牛影视反代**　让接入飞牛影视的第三方播放器也能播放媒体库中的 STRM 资源。
+- **插件扩展**　在「辅助工具 → 增强工具」按需安装消息推送、Aria2 推送下载、字幕查找等插件。详见[官方插件安装说明](plugins/README.md)。
 
 ---
 
 ## ▎ 快速开始
 
-**Docker Compose 部署** · 本例固定使用 `latest` 镜像
+**Docker Compose 部署** · 本例使用 `latest` 镜像
+
+示例包含 FUSE 本地挂载。使用前请确认宿主机支持 `/dev/fuse`。**不使用 FUSE 时**，可移除 `./mounts` 映射、整个 `devices` 段、`pid` 和 `privileged`，无需授予容器特权。
 
 ```yaml
 services:
@@ -103,40 +103,34 @@ services:
       - /dev/fuse:/dev/fuse
     pid: "host"
     privileged: true
-    # 没有代理环境的，可以在下方配置tmdb的hosts
+    # 可选，也可在「目录整理 → 整理设置」填写 TMDB 反代主域名
     # extra_hosts:
-      # - "api.themoviedb.org:这里填写对应的ip"
-      # - "image.tmdb.org:这里填写对应的ip"
-    # 注意：也可以在程序内「目录整理 → TMDB 设置」填写反代主域名（自动补 /3 与 /t/p），与 hosts 二选一即可
+    #   - "api.themoviedb.org:这里填写对应的 IP"
+    #   - "image.tmdb.org:这里填写对应的 IP"
 ```
 
-打开 `http://你的IP:5211`，默认管理员密码均为admin。  
-需要 FUSE 时请确保宿主机具备 `/dev/fuse` 权限。
+运行 `docker compose up -d` 后，打开 `http://你的IP:5211`。默认用户名和密码均为 `admin`，首次登录后请修改密码。
 
 > [!NOTE]
 > 若你需要旧版 Python 程序与 Compose 脚本，请前往归档仓库：[LitePan-old](https://github.com/Ponphil/LitePan-old)。
 
 ## ▎ 从源码构建
 
-可按 Go 1.27.4 与 Node.js 24 环境构建（与 Dockerfile 一致）。前端源码位于 `web/`，构建输出 `internal/api/web/` 不入库，编译 Go 前必须先构建前端：
+使用 Go 1.27.4 和 Node.js 24。在仓库根目录执行 `make build` 生成带 FUSE 支持的 `./litepan`。不需要 FUSE 时改用 `make build-nofuse`。
 
-```bash
-make web
-make build          # 需要 FUSE；不使用 FUSE 时用 make build-nofuse
-```
+两种构建命令、`make test` 和 `make lint` 都会先执行 `make web`，首次自动安装依赖。依赖变更后运行 `make web-install`。前端产物 `internal/api/web/` 不入库，直接运行 Go 命令前请先执行 `make web`。
 
-`make web` 首次会自动执行 `npm ci` 并生成 `internal/api/web/`；`make build`、`make test`、`make lint` 都已依赖这一步。依赖变更后可显式运行 `make web-install`。如果直接执行 `go build` 或 `go test`，请先运行 `make web`。
-
-也可以手动构建：
+也可以手动构建前端并运行主程序。SheetJS 从项目指定的地址安装，npm 12 需要 `--allow-remote=root`。
 
 ```bash
 cd web
+npm ci --allow-remote=root
 npm run build
 cd ..
 go run ./cmd/litepan
 ```
 
-首次或依赖变更时先在 `web/` 执行 `npm ci`。
+本地 Docker 开发可用 `make docker-up` 构建并启动 `litepan-go:dev`。直接运行 `docker compose up -d` 默认使用 `ponphil/litepan:latest`。两者共用仓库的 Compose 配置和数据目录。
 
 ## ▎ 支持
 

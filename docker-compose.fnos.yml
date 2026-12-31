@@ -7,6 +7,7 @@ services:
     volumes:
       - /vol1/1000/docker/litepango/data:/app/data
       - /vol1/1000/docker/litepango/strm:/app/strm
+      # 不使用 FUSE 时，可移除 mounts 映射以及下方的 devices、privileged 和 pid。
       - /vol1/1000/docker/litepango/mounts:/app/mounts:shared
     devices:
       - /dev/fuse:/dev/fuse
