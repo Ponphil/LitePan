@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -315,21 +316,32 @@ func EmbyClientName(r *http.Request) string {
 
 func EmbyAuthorizationField(r *http.Request, field string) string {
 	for _, key := range []string{"X-Emby-Authorization", "Authorization"} {
-		raw := strings.TrimSpace(r.Header.Get(key))
-		if raw == "" {
-			continue
-		}
-		for _, part := range strings.Split(raw, ",") {
-			part = strings.TrimSpace(part)
-			if len(part) >= len("MediaBrowser ") && strings.EqualFold(part[:len("MediaBrowser ")], "MediaBrowser ") {
-				part = strings.TrimSpace(part[len("MediaBrowser "):])
-			}
-			if key, value, ok := strings.Cut(part, "="); ok && strings.EqualFold(strings.TrimSpace(key), field) {
-				return strings.Trim(value, `"' `)
-			}
+		if value, _ := parseAuthorizationField(r.Header.Get(key), field); value != "" {
+			return value
 		}
 	}
 	return ""
+}
+
+func parseAuthorizationField(raw, field string) (value string, unambiguous bool) {
+	unambiguous = true
+	for part := range strings.SplitSeq(raw, ",") {
+		// 分隔符落在引号内时，不能据此将认证头合并为单一令牌。
+		if strings.Count(part, `"`)%2 != 0 {
+			unambiguous = false
+		}
+		part = strings.TrimSpace(part)
+		if len(part) >= len("MediaBrowser ") && strings.EqualFold(part[:len("MediaBrowser ")], "MediaBrowser ") {
+			part = strings.TrimSpace(part[len("MediaBrowser "):])
+		}
+		if key, v, ok := strings.Cut(part, "="); ok && strings.EqualFold(strings.TrimSpace(key), field) {
+			if value != "" {
+				return value, false
+			}
+			value = strings.Trim(v, `"' `)
+		}
+	}
+	return value, unambiguous
 }
 
 // NormalizeClientKeywords 规范化用分号分隔的客户端关键字列表。
@@ -403,17 +415,71 @@ func PlaybackViewer(r *http.Request) string {
 	q := ViewerQuery(r)
 	for _, key := range []string{"Authorization", "X-Emby-Authorization", "X-Emby-Token", "X-MediaBrowser-Token", "Cookie"} {
 		for _, v := range r.Header.Values(key) {
-			if strings.HasPrefix(strings.ToLower(v), "mediabrowser ") && !strings.Contains(strings.ToLower(v), "token=") {
-				continue
-			}
 			if v != "" {
 				q.Add("header:"+key, v)
 			}
 		}
 	}
+	// 取流时播放器可能只保留查询参数。只合并明确相同的令牌，Cookie 和其他认证方式仍独立隔离。
+	viewer := url.Values{}
+	for key, values := range q {
+		for _, value := range values {
+			if key == "header:Cookie" {
+				viewer.Add(key, value)
+				continue
+			}
+			if key == "header:Authorization" || key == "header:X-Emby-Authorization" {
+				scheme, _, _ := strings.Cut(value, " ")
+				token, ok := parseAuthorizationField(value, "Token")
+				if !strings.EqualFold(scheme, "MediaBrowser") || !ok && token != "" {
+					viewer.Add(key, value)
+					continue
+				}
+				value = token
+			}
+			if value == "" {
+				continue
+			}
+			if token := viewer.Get("token"); token != "" && token != value {
+				// 无法判断上游优先采用哪份凭据，沿用完整请求的隔离边界。
+				return viewerHash(q)
+			}
+			viewer.Set("token", value)
+		}
+	}
+	return viewerHash(viewer)
+}
+
+func viewerHash(q url.Values) string {
 	if len(q) == 0 {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(q.Encode()))
 	return string(sum[:])
+}
+
+func MediaSourceID(source map[string]any) string {
+	for _, key := range []string{"Id", "ID"} {
+		if v := source[key]; v != nil {
+			return strings.TrimSpace(fmt.Sprint(v))
+		}
+	}
+	return ""
+}
+
+func StripMediaSourcePrefix(value string) string {
+	return strings.TrimPrefix(value, "mediasource_")
+}
+
+// SelectMediaSource 匹配指定版本。只有条目和播放信息都没有其他版本时，才允许回退到公共 Path。
+func SelectMediaSource(sources []map[string]any, mediaSourceID string, multiple bool) (source map[string]any, allowItemPath bool) {
+	target := StripMediaSourcePrefix(mediaSourceID)
+	single := !multiple && len(sources) <= 1
+	for _, src := range sources {
+		id := StripMediaSourcePrefix(MediaSourceID(src))
+		if target != "" && id == target || single && (id == "" || target == "") {
+			return src, single
+		}
+	}
+	return nil, single && len(sources) == 0
 }

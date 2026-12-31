@@ -530,13 +530,15 @@ func TestStrmPlayRouteMatchesEscapedUnicodeFilename(t *testing.T) {
 }
 
 func TestViewerBoundSource(t *testing.T) {
-	s := New(Options{})
-	s.rememberSource("viewer", "ms1", "1", "/movie.strm", "https://cdn.example/movie")
+	s := New(Options{StrmDir: t.TempDir()})
+	req := httptest.NewRequest(http.MethodGet, "/Items/1/PlaybackInfo?api_key=viewer", nil)
+	viewer := proxybase.PlaybackViewer(req)
+	s.rewriteStrmMediaSource(map[string]any{"Id": "ms1", "Path": "/movie.strm"}, "1", req, Config{}, true)
 	for _, c := range []struct {
 		viewer, media, item string
 		ok                  bool
 	}{
-		{"viewer", "ms1", "1", true}, {"viewer", "", "1", true}, {"", "ms1", "1", false}, {"other", "ms1", "1", false}, {"other", "", "1", false}, {"viewer", "ms1", "2", false}, {"viewer", "ms2", "1", false},
+		{viewer, "ms1", "1", true}, {viewer, "", "1", true}, {"", "ms1", "1", false}, {"other", "ms1", "1", false}, {"other", "", "1", false}, {viewer, "ms1", "2", false}, {viewer, "ms2", "1", false},
 	} {
 		if _, ok := s.lookupCached(c.viewer, c.media, c.item); ok != c.ok {
 			t.Errorf("播放缓存隔离错误 %+v", c)
@@ -562,6 +564,67 @@ func TestMultipleVersionsStayIsolated(t *testing.T) {
 		src, ok := s.lookupCached("viewer", id, "1")
 		if !ok || src.URL != "https://cdn.example/"+id {
 			t.Fatalf("版本 %s 被覆盖", id)
+		}
+	}
+}
+
+func TestMultiVersionPlaybackAndItemFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, version := range []string{"hd", "uhd"} {
+		if err := os.WriteFile(filepath.Join(dir, version+".strm"), []byte("https://cdn.example/"+version), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const info = `{"Path":"/library/hd.strm","MediaSources":[{"Id":"hd","Path":"/library/hd.strm"},{"Id":"mediasource_uhd","Path":"/library/uhd.strm"}]}`
+	s := New(Options{StrmDir: dir})
+	details := 0
+	s.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body := info
+		switch r.URL.Path {
+		case "/emby/Items/42/PlaybackInfo":
+		case "/emby/Users/Me/Items/42":
+			details++
+		default:
+			body = "上游"
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	cfg := Config{FnosURL: "http://fnos.test", PathMaps: "/library"}
+	req := httptest.NewRequest(http.MethodPost, "/Items/42/PlaybackInfo?api_key=viewer", nil)
+	req.Header.Set("X-Emby-Token", "viewer")
+	rec := httptest.NewRecorder()
+	s.modifyPlaybackInfo(rec, req, cfg, "Items/42/PlaybackInfo")
+	var payload struct {
+		MediaSources []struct{ DirectStreamURL string }
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || len(payload.MediaSources) != 2 {
+		t.Fatalf("播放信息异常：%s", rec.Body.String())
+	}
+	for _, tc := range []struct{ path, want string }{
+		{payload.MediaSources[1].DirectStreamURL, "uhd"},
+		{"/Items/42/Download?api_key=viewer", "hd"},
+		{"/Items/42/File?api_key=viewer&MediaSourceId=uhd", "uhd"},
+		{"/Videos/42/stream?api_key=other&MediaSourceId=uhd", "uhd"},
+		{"/Items/42/Download?api_key=third&MediaSourceId=uhd", "uhd"},
+		{"/Videos/42/stream?api_key=viewer&MediaSourceId=unknown", ""},
+	} {
+		r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		w := httptest.NewRecorder()
+		path := strings.TrimPrefix(r.URL.Path, "/")
+		if itemFilePathRE.MatchString(path) {
+			s.redirectItemFile(w, r, cfg, path)
+		} else {
+			s.redirectSTRMStream(w, r, cfg, path)
+		}
+		if tc.want == "" {
+			if w.Code != http.StatusOK || w.Body.String() != "上游" {
+				t.Error("找不到指定版本时应透传上游")
+			}
+		} else if w.Code != http.StatusFound || w.Header().Get("Location") != "https://cdn.example/"+tc.want {
+			t.Errorf("%s 取流错误：%d %s", tc.path, w.Code, w.Header().Get("Location"))
+		}
+		if tc.path == payload.MediaSources[1].DirectStreamURL && details != 0 {
+			t.Error("取流仅携带相同查询令牌时不应再查详情")
 		}
 	}
 }

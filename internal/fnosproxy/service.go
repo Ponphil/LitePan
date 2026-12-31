@@ -510,17 +510,7 @@ func (s *Service) redirectSTRMStream(w http.ResponseWriter, r *http.Request, cfg
 		s.proxyRequest(w, r, cfg, fullPath)
 		return
 	}
-	playURL, strmPath := s.resolvePlayURL(viewer, mediaSourceID, itemID, cfg)
-	if playURL == "" {
-		// 缓存未命中时从 Item 详情重新定位 STRM。
-		if path := s.fetchItemPath(r, cfg, itemID); isStrmPath(path) {
-			strmPath = path
-			if u := s.readStrmURL(path, cfg); u != "" {
-				playURL = u
-				s.rememberSource(viewer, mediaSourceID, itemID, path, u)
-			}
-		}
-	}
+	playURL, strmPath := s.resolvePlayURL(r, viewer, mediaSourceID, itemID, cfg)
 	if playURL != "" {
 		if proxybase.MatchesClientKeywords(r, cfg.DirectSTRMClients) {
 			s.logPlaybackOutcome("strm_descriptor", mediaSourceID, itemID, playURL)
@@ -612,20 +602,24 @@ func isClientDisconnect(ctx context.Context, err error) bool {
 		errors.Is(err, context.Canceled)
 }
 
-func (s *Service) resolvePlayURL(viewer, mediaSourceID, itemID string, cfg Config) (playURL, strmPath string) {
-	src, ok := s.lookupCached(viewer, mediaSourceID, itemID)
-	if !ok {
-		return "", ""
+func (s *Service) resolvePlayURL(r *http.Request, viewer, mediaSourceID, itemID string, cfg Config) (playURL, strmPath string) {
+	if src, ok := s.lookupCached(viewer, mediaSourceID, itemID); ok {
+		if src.URL != "" {
+			return src.URL, src.Path
+		}
+		strmPath = src.Path
+		playURL = s.readStrmURL(strmPath, cfg)
 	}
-	strmPath = src.Path
-	if src.URL != "" {
-		return src.URL, strmPath
+	if playURL == "" {
+		if path := s.fetchItemPath(r, cfg, itemID, mediaSourceID); isStrmPath(path) {
+			strmPath = path
+			playURL = s.readStrmURL(path, cfg)
+		}
 	}
-	if url := s.readStrmURL(src.Path, cfg); url != "" {
-		s.rememberSource(viewer, mediaSourceID, itemID, src.Path, url)
-		return url, strmPath
+	if playURL != "" {
+		s.rememberSource(viewer, mediaSourceID, itemID, strmPath, playURL)
 	}
-	return "", strmPath
+	return playURL, strmPath
 }
 
 func (s *Service) redirectItemFile(w http.ResponseWriter, r *http.Request, cfg Config, fullPath string) {
@@ -640,23 +634,14 @@ func (s *Service) redirectItemFile(w http.ResponseWriter, r *http.Request, cfg C
 		s.proxyRequest(w, r, cfg, fullPath)
 		return
 	}
-	playURL, strmPath := s.resolvePlayURL(viewer, "", itemID, cfg)
-	if playURL == "" {
-		// PlaybackInfo 未走过时，按 Item 详情 Path 读 strm
-		if path := s.fetchItemPath(r, cfg, itemID); isStrmPath(path) {
-			strmPath = path
-			playURL = s.readStrmURL(path, cfg)
-			if playURL != "" {
-				s.rememberSource(viewer, "", itemID, path, playURL)
-			}
-		}
-	}
+	mediaSourceID := queryValue(r, "mediasourceid")
+	playURL, strmPath := s.resolvePlayURL(r, viewer, mediaSourceID, itemID, cfg)
 	if playURL != "" {
 		if s.serveLitePanPlayback(w, r, playURL) {
-			s.logPlaybackOutcome("litepan_proxy", "", itemID, playURL)
+			s.logPlaybackOutcome("litepan_proxy", mediaSourceID, itemID, playURL)
 			return
 		}
-		s.logPlaybackOutcome("redirect", "", itemID, playURL)
+		s.logPlaybackOutcome("redirect", mediaSourceID, itemID, playURL)
 		w.Header().Set("Location", playURL)
 		w.WriteHeader(http.StatusFound)
 		return
@@ -664,7 +649,7 @@ func (s *Service) redirectItemFile(w http.ResponseWriter, r *http.Request, cfg C
 	if strmPath != "" {
 		s.log.Warn("飞牛反代 Item 文件请求无法读 strm，透传上游", "item_id", itemID, "path", strmPath)
 	}
-	s.logPlaybackOutcome("passthrough", "", itemID, "")
+	s.logPlaybackOutcome("passthrough", mediaSourceID, itemID, "")
 	s.proxyRequest(w, r, cfg, fullPath)
 }
 
@@ -722,18 +707,18 @@ func (s *Service) fetchItemDetail(r *http.Request, cfg Config, itemID string) ma
 	return payload
 }
 
-func (s *Service) fetchItemPath(r *http.Request, cfg Config, itemID string) string {
+func (s *Service) fetchItemPath(r *http.Request, cfg Config, itemID, mediaSourceID string) string {
 	payload := s.fetchItemDetail(r, cfg, itemID)
-	if payload == nil {
-		return ""
-	}
-	if path := strings.TrimSpace(stringValue(payload, "Path")); path != "" {
+	path := stringValue(payload, "Path")
+	if mediaSourceID == "" && path != "" {
 		return path
 	}
-	for _, ms := range mediaSources(payload) {
-		if path := strings.TrimSpace(stringValue(ms, "Path")); isStrmPath(path) {
-			return path
-		}
+	source, allowItemPath := proxybase.SelectMediaSource(mediaSources(payload), mediaSourceID, false)
+	if sourcePath := stringValue(source, "Path"); sourcePath != "" {
+		return sourcePath
+	}
+	if allowItemPath {
+		return path
 	}
 	return ""
 }
@@ -775,12 +760,13 @@ func (s *Service) modifyPlaybackInfo(w http.ResponseWriter, r *http.Request, cfg
 
 	resp.Body = body
 	changed := false
-	for _, mediaSource := range mediaSources(payload) {
+	sources := mediaSources(payload)
+	for _, mediaSource := range sources {
 		// 补齐客户端要求非空的 MediaStream 字段。
 		if normalizeEmbyMediaStreams(mediaSource) {
 			changed = true
 		}
-		if s.rewriteStrmMediaSource(mediaSource, itemID, r, cfg) {
+		if s.rewriteStrmMediaSource(mediaSource, itemID, r, cfg, len(sources) == 1) {
 			changed = true
 		}
 	}
@@ -796,10 +782,10 @@ func (s *Service) modifyPlaybackInfo(w http.ResponseWriter, r *http.Request, cfg
 }
 
 // rewriteStrmMediaSource 缓存并预热 STRM 播放地址，同时改写播放能力字段。
-func (s *Service) rewriteStrmMediaSource(mediaSource map[string]any, itemID string, r *http.Request, cfg Config) bool {
-	mediaSourceID := stringValue(mediaSource, "Id", "ID")
-	rawPath := strings.TrimSpace(stringValue(mediaSource, "Path"))
-	if !isStrmPath(rawPath) {
+func (s *Service) rewriteStrmMediaSource(mediaSource map[string]any, itemID string, r *http.Request, cfg Config, single bool) bool {
+	mediaSourceID := proxybase.MediaSourceID(mediaSource)
+	rawPath := stringValue(mediaSource, "Path")
+	if !isStrmPath(rawPath) || !single && mediaSourceID == "" {
 		return false
 	}
 	viewer := proxybase.PlaybackViewer(r)
@@ -808,12 +794,15 @@ func (s *Service) rewriteStrmMediaSource(mediaSource map[string]any, itemID stri
 	}
 	playURL := s.readStrmURL(rawPath, cfg)
 	s.rememberSource(viewer, mediaSourceID, itemID, rawPath, playURL)
+	// 无版本号的 Download/File 仅能复用唯一媒体源。
+	if single && mediaSourceID != "" {
+		s.rememberSource(viewer, "", itemID, rawPath, playURL)
+	}
 	s.prewarmPlayback(playURL, r.UserAgent())
-	id := strutil.FirstNonEmpty(itemID, stripMediaSourcePrefix(mediaSourceID))
 	mediaSource["SupportsDirectStream"] = true
 	mediaSource["SupportsDirectPlay"] = true
 	mediaSource["SupportsTranscoding"] = false
-	mediaSource["DirectStreamUrl"] = proxiedVideoPath(r, id, mediaSourceID)
+	mediaSource["DirectStreamUrl"] = proxiedVideoPath(r, itemID, mediaSourceID)
 	mediaSource["Protocol"] = "Http"
 	mediaSource["IsRemote"] = true
 	delete(mediaSource, "TranscodingUrl")
@@ -984,9 +973,7 @@ func (s *Service) rememberSource(viewer, mediaSourceID, itemID, strmPath, playUR
 	src := cachedSource{Path: strings.TrimSpace(strmPath), URL: strings.TrimSpace(playURL), stored: time.Now()}
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
-	s.sources[sourceKey{viewer, itemID, stripMediaSourcePrefix(mediaSourceID)}] = src
-	// Download 和 File 请求没有媒体源 ID。
-	s.sources[sourceKey{viewer, itemID, ""}] = src
+	s.sources[sourceKey{viewer, itemID, proxybase.StripMediaSourcePrefix(mediaSourceID)}] = src
 	for len(s.sources) > sourceCacheMaxEntries*2 {
 		var oldest sourceKey
 		for k, v := range s.sources {
@@ -1001,7 +988,7 @@ func (s *Service) rememberSource(viewer, mediaSourceID, itemID, strmPath, playUR
 func (s *Service) lookupCached(viewer, mediaSourceID, itemID string) (cachedSource, bool) {
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
-	k := sourceKey{viewer, itemID, stripMediaSourcePrefix(mediaSourceID)}
+	k := sourceKey{viewer, itemID, proxybase.StripMediaSourcePrefix(mediaSourceID)}
 	src, ok := s.sources[k]
 	return src, ok && time.Since(src.stored) < sourceCacheTTL
 }
@@ -1202,10 +1189,6 @@ func queryValue(r *http.Request, key string) string {
 		}
 	}
 	return ""
-}
-
-func stripMediaSourcePrefix(value string) string {
-	return strings.TrimPrefix(value, "mediasource_")
 }
 
 func anyString(v any) string {

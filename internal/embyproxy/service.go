@@ -857,7 +857,7 @@ func isExpectedClientDisconnect(ctx context.Context, err error) bool {
 
 func embyMediaSourceCacheKey(cfg Config, mediaSourceID string) string {
 	serverKey := strings.TrimSpace(cfg.ID) + "\x00" + strings.TrimRight(strings.TrimSpace(cfg.EmbyURL), "/")
-	return serverKey + "\x00" + stripMediaSourcePrefix(strings.TrimSpace(mediaSourceID))
+	return serverKey + "\x00" + proxybase.StripMediaSourcePrefix(strings.TrimSpace(mediaSourceID))
 }
 
 func (s *Service) rememberMediaSource(cfg Config, viewer, itemID, mediaSourceID, playURL string) {
@@ -939,81 +939,56 @@ func (s *Service) redirectSTRMStream(w http.ResponseWriter, r *http.Request, cfg
 		s.proxyRequest(w, r, cfg, fullPath)
 		return
 	}
-	if cachedURL := s.lookupMediaSource(cfg, viewer, itemID, mediaSourceID); cachedURL != "" {
-		ref, parsed := proxybase.ParseLitePanSTRMReference(cachedURL)
-		s.log.Debug("Emby/Jellyfin 反代命中 PlaybackInfo 版本缓存",
+	serve := func(playURL, resolvedFrom string) bool {
+		if playURL == "" {
+			return false
+		}
+		ref, parsed := proxybase.ParseLitePanSTRMReference(playURL)
+		s.log.Debug("Emby/Jellyfin 反代命中媒体源",
 			"item_id", itemID,
 			"requested_media_source_id", mediaSourceID,
+			"resolved_from", resolvedFrom,
 			"account_id", ref.AccountID,
 			"file_id", ref.FileID,
 			"path_based", ref.PathBased,
 			"litepan_url_parsed", parsed,
 		)
 		if proxybase.MatchesClientKeywords(r, cfg.DirectSTRMClients) {
-			proxybase.ServeSTRMDescriptor(w, r, cachedURL)
-			return
+			proxybase.ServeSTRMDescriptor(w, r, playURL)
+			return true
 		}
-		if s.serveLitePanPlayback(w, r, cachedURL) {
-			return
-		}
+		return s.serveLitePanPlayback(w, r, playURL)
+	}
+	if serve(s.lookupMediaSource(cfg, viewer, itemID, mediaSourceID), "cache") {
+		return
 	}
 	item, denied := s.fetchEmbyItem(r, cfg, itemID, nil)
 	if denied {
 		http.Error(w, "播放未获授权", http.StatusForbidden)
 		return
 	}
-	if item == nil {
-		s.proxyRequest(w, r, cfg, fullPath)
-		return
-	}
-	target := stripMediaSourcePrefix(mediaSourceID)
-	for _, mediaSource := range mediaSources(item) {
-		current := stripMediaSourcePrefix(stringValue(mediaSource, "Id", "ID"))
-		if current != "" && current != target {
-			continue
-		}
-		if redirectURL := s.extractLitePanSTRM(mediaSource, r, cfg); redirectURL != "" {
-			s.rememberMediaSource(cfg, viewer, itemID, mediaSourceID, redirectURL)
-			ref, parsed := proxybase.ParseLitePanSTRMReference(redirectURL)
-			s.log.Debug("Emby/Jellyfin 反代命中多版本媒体源",
-				"item_id", itemID,
-				"requested_media_source_id", mediaSourceID,
-				"matched_media_source_id", stringValue(mediaSource, "Id", "ID"),
-				"account_id", ref.AccountID,
-				"file_id", ref.FileID,
-				"path_based", ref.PathBased,
-				"litepan_url_parsed", parsed,
-			)
-			if proxybase.MatchesClientKeywords(r, cfg.DirectSTRMClients) {
-				proxybase.ServeSTRMDescriptor(w, r, redirectURL)
-				return
-			}
-			if s.serveLitePanPlayback(w, r, redirectURL) {
-				return
-			}
-		}
-	}
-	itemPath := normalizeMediaURL(stringValue(item, "Path"), r, cfg)
-	if proxybase.HasLitePanSTRMPrefix(itemPath) {
-		s.rememberMediaSource(cfg, viewer, itemID, mediaSourceID, itemPath)
-		ref, parsed := proxybase.ParseLitePanSTRMReference(itemPath)
-		s.log.Debug("Emby/Jellyfin 反代多版本未命中，回退影片公共路径",
-			"item_id", itemID,
-			"requested_media_source_id", mediaSourceID,
-			"account_id", ref.AccountID,
-			"file_id", ref.FileID,
-			"path_based", ref.PathBased,
-			"litepan_url_parsed", parsed,
-		)
-		if proxybase.MatchesClientKeywords(r, cfg.DirectSTRMClients) {
-			proxybase.ServeSTRMDescriptor(w, r, itemPath)
-			return
-		}
-		if s.serveLitePanPlayback(w, r, itemPath) {
+	playURL, resolvedFrom := s.itemSTRM(item, mediaSourceID, false, r, cfg)
+	if playURL != "" {
+		s.rememberMediaSource(cfg, viewer, itemID, mediaSourceID, playURL)
+		if serve(playURL, resolvedFrom) {
 			return
 		}
 	}
 	s.proxyRequest(w, r, cfg, fullPath)
+}
+
+func (s *Service) itemSTRM(item map[string]any, mediaSourceID string, multiple bool, r *http.Request, cfg Config) (string, string) {
+	source, allowItemPath := proxybase.SelectMediaSource(mediaSources(item), mediaSourceID, multiple)
+	if url := s.extractLitePanSTRM(source, r, cfg); url != "" {
+		return url, "item_media_source"
+	}
+	if allowItemPath {
+		path := normalizeMediaURL(stringValue(item, "Path"), r, cfg)
+		if proxybase.HasLitePanSTRMPrefix(path) {
+			return path, "item_path_fallback"
+		}
+	}
+	return "", ""
 }
 
 func (s *Service) modifyPlaybackInfo(w http.ResponseWriter, r *http.Request, cfg Config, fullPath string) {
@@ -1052,19 +1027,16 @@ func (s *Service) modifyPlaybackInfo(w http.ResponseWriter, r *http.Request, cfg
 		return
 	}
 	changed := false
-	for _, mediaSource := range mediaSources(payload) {
-		mediaSourceID := stringValue(mediaSource, "Id", "ID")
-		itemMediaSource := findMediaSourceByID(item, mediaSourceID)
+	sources := mediaSources(payload)
+	for _, mediaSource := range sources {
+		mediaSourceID := proxybase.MediaSourceID(mediaSource)
+		if mediaSourceID == "" && len(sources) > 1 {
+			continue
+		}
 		litepanURL := s.extractLitePanSTRM(mediaSource, r, cfg)
 		resolvedFrom := "playback_info"
-		if litepanURL == "" && itemMediaSource != nil {
-			litepanURL = s.extractLitePanSTRM(itemMediaSource, r, cfg)
-			resolvedFrom = "item_media_source"
-		}
-		itemPath := normalizeMediaURL(stringValue(item, "Path"), r, cfg)
-		if litepanURL == "" && proxybase.HasLitePanSTRMPrefix(itemPath) {
-			litepanURL = itemPath
-			resolvedFrom = "item_path_fallback"
+		if litepanURL == "" {
+			litepanURL, resolvedFrom = s.itemSTRM(item, mediaSourceID, len(sources) > 1, r, cfg)
 		}
 		if litepanURL == "" {
 			s.log.Debug("Emby/Jellyfin 反代 PlaybackInfo 未找到 LitePan STRM",
@@ -1084,7 +1056,7 @@ func (s *Service) modifyPlaybackInfo(w http.ResponseWriter, r *http.Request, cfg
 			"litepan_url_parsed", parsed,
 		)
 		s.rememberMediaSource(cfg, viewer, itemID, mediaSourceID, litepanURL)
-		directPath := proxiedVideoPath(r, strutil.FirstNonEmpty(itemID, stripMediaSourcePrefix(mediaSourceID)), mediaSourceID)
+		directPath := proxiedVideoPath(r, itemID, mediaSourceID)
 		mediaSource["SupportsDirectPlay"] = true
 		mediaSource["SupportsDirectStream"] = true
 		mediaSource["SupportsTranscoding"] = false
@@ -1187,7 +1159,7 @@ func (s *Service) requestUpstream(r *http.Request, cfg Config, fullPath string) 
 }
 
 func (s *Service) fetchEmbyItem(r *http.Request, cfg Config, itemID string, playbackInfo map[string]any) (item map[string]any, denied bool) {
-	itemID = stripMediaSourcePrefix(itemID)
+	itemID = proxybase.StripMediaSourcePrefix(itemID)
 	if itemID == "" {
 		return nil, false
 	}
@@ -1449,10 +1421,6 @@ func queryValue(r *http.Request, key string) string {
 	return ""
 }
 
-func stripMediaSourcePrefix(value string) string {
-	return strings.TrimPrefix(value, "mediasource_")
-}
-
 func stringValue(m map[string]any, keys ...string) string {
 	if m == nil {
 		return ""
@@ -1480,17 +1448,6 @@ func mediaSources(m map[string]any) []map[string]any {
 		}
 	}
 	return out
-}
-
-func findMediaSourceByID(item map[string]any, mediaSourceID string) map[string]any {
-	target := stripMediaSourcePrefix(mediaSourceID)
-	for _, mediaSource := range mediaSources(item) {
-		current := stripMediaSourcePrefix(stringValue(mediaSource, "Id", "ID"))
-		if current == "" || current == target {
-			return mediaSource
-		}
-	}
-	return nil
 }
 
 func maskSecret(value string) string {

@@ -309,3 +309,48 @@ func TestViewerIsolation(t *testing.T) {
 		t.Fatal("不同账号不得复用缓存")
 	}
 }
+
+func TestPlaybackViewerCredentials(t *testing.T) {
+	key := func(query, header, value, cookie string) string {
+		r := httptest.NewRequest(http.MethodGet, "/?"+query, nil)
+		if header != "" {
+			r.Header.Set(header, value)
+		}
+		if cookie != "" {
+			r.Header.Set("Cookie", cookie)
+		}
+		return PlaybackViewer(r)
+	}
+	viewer := key("api_key=viewer", "", "", "")
+	other := key("api_key=other", "", "", "")
+	if viewer == "" || viewer == other {
+		t.Fatal("不同令牌必须独立")
+	}
+	for _, tc := range []struct{ query, header, value string }{
+		{"ApiKey=viewer", "X-Emby-Token", "viewer"},
+		{"access_token=viewer", "X-MediaBrowser-Token", "viewer"},
+		{"", "Authorization", `MediaBrowser Client="Web", DeviceId="abc", Token="viewer"`},
+		{"api_key=viewer", "X-Emby-Authorization", `MediaBrowser Token="viewer", Client="TV"`},
+	} {
+		if got := key(tc.query, tc.header, tc.value, ""); got != viewer {
+			t.Errorf("同一令牌经 %s 传递后缓存未命中", tc.header)
+		}
+	}
+	for _, tc := range []struct{ query, header, value string }{
+		{"api_key=viewer&api_key=other", "", ""},
+		{"api_key=viewer", "X-Emby-Token", "other"},
+		{"api_key=viewer", "Authorization", `MediaBrowser Token="other"`},
+		{"api_key=viewer", "X-Emby-Authorization", `MediaBrowser Token="viewer", Token="other"`},
+		{"api_key=viewer", "Authorization", "Bearer other"},
+	} {
+		if got := key(tc.query, tc.header, tc.value, ""); got == viewer || got == other {
+			t.Errorf("冲突凭据与单一令牌合并，来源 %s", tc.header)
+		}
+	}
+	for _, query := range []string{"", "api_key=viewer"} {
+		got := key(query, "", "", "sid=A")
+		if got == "" || got == viewer || got == key(query, "", "", "sid=B") {
+			t.Error("不同 Cookie 不应共用缓存")
+		}
+	}
+}

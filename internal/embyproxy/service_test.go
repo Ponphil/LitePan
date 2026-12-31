@@ -281,7 +281,7 @@ func TestPlaybackInfoCacheKeepsSelectedMultiVersionSource(t *testing.T) {
 		case mockPlaybackAccess(w, r):
 			return
 		case strings.HasSuffix(r.URL.Path, "/Items/2257/PlaybackInfo"):
-			_, _ = io.WriteString(w, fmt.Sprintf(`{"MediaSources":[{"Id":"mediasource_2257","Path":%q},{"Id":"mediasource_2258","Path":%q}]}`, firstURL, secondURL))
+			_, _ = io.WriteString(w, fmt.Sprintf(`{"MediaSources":[{"Id":"mediasource_2257","Path":%q},{"Id":"mediasource_2258","Path":%q},{"Id":"2259","Path":"/local.mkv"}]}`, firstURL, secondURL))
 		case strings.HasSuffix(r.URL.Path, "/Items"):
 			// Emby 的条目查询在合并版本场景下可能只返回主版本。
 			_, _ = io.WriteString(w, fmt.Sprintf(`{"Items":[{"Id":"2257","Path":%q,"MediaSources":[{"Id":"mediasource_2257","Path":%q}]}]}`, firstURL, firstURL))
@@ -301,6 +301,7 @@ func TestPlaybackInfoCacheKeepsSelectedMultiVersionSource(t *testing.T) {
 	cfg := Config{ID: "default", EmbyURL: upstream.URL, APIKey: "test-key"}
 
 	playbackReq := httptest.NewRequest(http.MethodPost, "http://litepan.test:8097/Items/2257/PlaybackInfo?api_key=test-key", nil)
+	playbackReq.Header.Set("X-Emby-Token", "test-key")
 	playbackRec := httptest.NewRecorder()
 	svc.modifyPlaybackInfo(playbackRec, playbackReq, cfg, "Items/2257/PlaybackInfo")
 	if playbackRec.Code != http.StatusOK {
@@ -312,6 +313,52 @@ func TestPlaybackInfoCacheKeepsSelectedMultiVersionSource(t *testing.T) {
 	svc.redirectSTRMStream(streamRec, streamReq, cfg, strings.TrimPrefix(streamReq.URL.Path, "/"))
 	if gotFileID != "file-2160p" {
 		t.Fatalf("切换第二版本后 file_id=%q，期望 file-2160p", gotFileID)
+	}
+	var info struct {
+		MediaSources []struct{ DirectStreamURL string }
+	}
+	if err := json.Unmarshal(playbackRec.Body.Bytes(), &info); err != nil || len(info.MediaSources) != 3 || info.MediaSources[2].DirectStreamURL != "" {
+		t.Fatalf("普通版本被错误改写为主版本：%s", playbackRec.Body.String())
+	}
+	for _, query := range []string{"MediaSourceId=2259&api_key=test-key", "MediaSourceId=2258&api_key=other"} {
+		req := httptest.NewRequest(http.MethodGet, "/Videos/2257/stream?"+query, nil)
+		out := httptest.NewRecorder()
+		svc.handle(out, req)
+		if out.Code != http.StatusNotFound {
+			t.Errorf("指定版本缺失应透传上游，实际状态 %d", out.Code)
+		}
+	}
+}
+
+func TestStreamSelectsRequestedVersionWithoutPlaybackInfo(t *testing.T) {
+	const hd = "https://litepan.example/api/strm/play/3/YQ/t/t/n/hd.mp4"
+	const uhd = "https://litepan.example/api/strm/play/3/Yg/t/t/n/uhd.mp4"
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case mockPlaybackAccess(w, r):
+		case strings.HasSuffix(r.URL.Path, "/Items"):
+			if r.URL.Query().Get("Ids") == "single" {
+				fmt.Fprintf(w, `{"Items":[{"Id":"single","Path":%q}]}`, hd)
+				return
+			}
+			fmt.Fprintf(w, `{"Items":[{"Id":"42","Path":%q,"MediaSources":[{"Path":%q},{"Id":"uhd","Path":%q},{"Id":"local","Path":"/local.mkv"}]}]}`, hd, hd, uhd)
+		default:
+			fmt.Fprint(w, "上游")
+		}
+	}))
+	defer up.Close()
+	s := testEmbyProxyService(t, up.URL)
+	cfg := Config{EmbyURL: up.URL, APIKey: "server-key", DirectSTRMClients: "Infuse"}
+	for _, tc := range []struct{ item, source, want string }{
+		{"42", "mediasource_uhd", uhd}, {"42", "unknown", "上游"}, {"42", "local", "上游"}, {"single", "ms1", hd},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/Videos/"+tc.item+"/stream?api_key=viewer&MediaSourceId="+tc.source, nil)
+		r.Header.Set("User-Agent", "Infuse")
+		w := httptest.NewRecorder()
+		s.handleWithConfig(cfg, w, r)
+		if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != tc.want {
+			t.Errorf("媒体源 %s 的响应错误：%d %s", tc.source, w.Code, w.Body.String())
+		}
 	}
 }
 
