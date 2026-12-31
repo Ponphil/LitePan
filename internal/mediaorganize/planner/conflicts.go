@@ -283,84 +283,57 @@ func (p *Planner) tryWholeDirMoveOptimization() {
 	if p.actionType != "move" {
 		return
 	}
-	for i := range p.actions {
-		a := &p.actions[i]
+	// 同一源目录中有多个目标或跳过项时，只允许逐文件搬运。
+	workSources := map[string]string{}
+	seasonParents := map[string]string{}
+	for _, a := range p.actions {
 		if a.Kind != moplan.ActionKindEnsureDir {
 			continue
 		}
-		if isWork, _ := a.Metadata["is_work_dir"].(bool); !isWork {
-			continue
+		if work, _ := a.Metadata["is_work_dir"].(bool); work {
+			workSources["ref:"+a.ID] = strMeta(a.Metadata["source_dir_id"], "")
 		}
-		sdid := strMeta(aMetadata(a, "source_dir_id"), "")
-		if sdid == "" || sdid == p.parentID {
-			continue
-		}
-		hasRelocates := false
-		for _, fa := range p.actions {
-			if fa.Kind == moplan.ActionKindRelocate && fa.SourceParentID == sdid {
-				hasRelocates = true
-				break
-			}
-		}
-		if hasRelocates {
-			p.upgradeToWholeMove(a, sdid)
+		if season, _ := a.Metadata["is_season_dir"].(bool); season {
+			seasonParents["ref:"+a.ID] = a.TargetParentID
 		}
 	}
-
-	seasonDirActions := make([]*moplan.PlanAction, 0)
+	targets := map[string]string{}
+	sources := map[string]string{}
+	for _, a := range p.actions {
+		if a.Kind != moplan.ActionKindRelocate {
+			continue
+		}
+		src, dst := a.SourceParentID, a.TargetParentID
+		// 剧集散放在作品根目录时，季目录属于同一作品，不能把作品根搬成季目录。
+		if work := seasonParents[dst]; work != "" && workSources[work] == src {
+			dst = work
+		}
+		if prev, ok := targets[src]; a.Status == "skipped" || (ok && prev != dst) {
+			targets[src] = ""
+		} else {
+			targets[src] = dst
+		}
+		if prev, ok := sources[dst]; ok && prev != src {
+			sources[dst] = ""
+		} else {
+			sources[dst] = src
+		}
+	}
 	for i := range p.actions {
 		a := &p.actions[i]
-		if a.Kind != moplan.ActionKindEnsureDir {
+		if a.Kind != moplan.ActionKindEnsureDir || a.Status == "skipped" {
 			continue
 		}
-		if isSeason, _ := a.Metadata["is_season_dir"].(bool); !isSeason {
-			continue
+		ref := "ref:" + a.ID
+		var src string
+		if work, _ := a.Metadata["is_work_dir"].(bool); work {
+			src = workSources[ref]
+		} else if season, _ := a.Metadata["is_season_dir"].(bool); season {
+			src = sources[ref]
 		}
-		seasonDirActions = append(seasonDirActions, a)
-	}
-	for _, sa := range seasonDirActions {
-		targetRef := "ref:" + sa.ID
-		sourceDirs := map[string]struct{}{}
-		allFromSource := make([]*moplan.PlanAction, 0)
-		for i := range p.actions {
-			fa := &p.actions[i]
-			if fa.Kind != moplan.ActionKindRelocate || fa.TargetParentID != targetRef {
-				continue
-			}
-			allFromSource = append(allFromSource, fa)
-			if fa.SourceParentID != "" {
-				sourceDirs[fa.SourceParentID] = struct{}{}
-			}
+		if src != "" && src != p.parentID && targets[src] == ref {
+			p.upgradeToWholeMove(a, src)
 		}
-		if len(allFromSource) == 0 || len(sourceDirs) != 1 {
-			continue
-		}
-		var sdid string
-		for id := range sourceDirs {
-			sdid = id
-		}
-		if sdid == "" || sdid == p.parentID {
-			continue
-		}
-		alreadyUsed := false
-		for i := range p.actions {
-			a := &p.actions[i]
-			if a.Kind == moplan.ActionKindMoveAndRenameDir && a.SourceID == sdid {
-				alreadyUsed = true
-				break
-			}
-		}
-		if alreadyUsed {
-			continue
-		}
-		allTargets := map[string]struct{}{}
-		for _, fa := range allFromSource {
-			allTargets[fa.TargetParentID] = struct{}{}
-		}
-		if len(allTargets) != 1 {
-			continue
-		}
-		p.upgradeToWholeMove(sa, sdid)
 	}
 }
 

@@ -102,6 +102,7 @@ func scanCleanup(ctx context.Context, root, folder string, scopes []cleanupScope
 	if err != nil {
 		return plan, err
 	}
+	var aliases map[string]string
 	visited := make(map[string]struct{})
 	affectedDirs := make(map[string]struct{})
 	visitScope := func(scopeRel string, recursive bool) error {
@@ -143,6 +144,26 @@ func scanCleanup(ctx context.Context, root, folder string, scopes []cleanupScope
 			plan.total++
 			if _, ok := seen[relSlash]; ok || !owns(path) {
 				return nil
+			}
+			// 仅对疑似过期项检查磁盘别名，大小写敏感卷上的不同文件仍分别清理。
+			if aliases == nil {
+				aliases = make(map[string]string, len(seen))
+				for name := range seen {
+					aliases[normalizeTaskOutputPath(name)] = name
+				}
+			}
+			if name := aliases[normalizeTaskOutputPath(relSlash)]; name != "" {
+				current, err := entry.Info()
+				if err != nil {
+					return err
+				}
+				target, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name)))
+				if err == nil && os.SameFile(current, target) {
+					return nil
+				}
+				if err != nil && !os.IsNotExist(err) {
+					return err
+				}
 			}
 			plan.stale[relSlash] = scopeRel
 			for parent := filepath.Dir(rel); parent != folder && parent != "."; parent = filepath.Dir(parent) {

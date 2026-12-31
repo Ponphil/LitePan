@@ -111,6 +111,13 @@ func scanEnhancedTask(
 	state := harvest.state
 	state.cleanupBlockedReason = protectReason
 	state.cleanupScopes = []cleanupScope{{recursive: true}}
+	// 全量清单只含文件，按已解析的目录链补全清理保护所需的父子关系。
+	for _, dirs := range dirPaths {
+		for i, name := range dirs {
+			recordRemoteChildren(state.remoteChildren, dirs[:i], map[string]struct{}{SafeName(name): {}})
+		}
+		recordRemoteChildren(state.remoteChildren, dirs, nil)
+	}
 	if len(unresolved) > 0 {
 		totalFiles := 0
 		for _, detail := range unresolved {

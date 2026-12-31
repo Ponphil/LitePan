@@ -1447,3 +1447,25 @@ func TestWholeDirMoveFailureDoesNotClaimExistingTargetDir(t *testing.T) {
 		}
 	})
 }
+
+type rejectOverwriteFS struct{ *simulatedFS }
+
+func (fs *rejectOverwriteFS) DeleteFiles(context.Context, int64, []string, string) error {
+	return errors.New("拒绝覆盖")
+}
+func TestRejectedOverwriteStopsRelocateAndSkipsDirectories(t *testing.T) {
+	fs := &rejectOverwriteFS{&simulatedFS{dirs: map[string][]domain.FileItem{
+		"src": {{ID: "a", Name: "a.mkv"}}, "dst": {{ID: "b", Name: "b.mkv"}},
+	}}}
+	plan := &moplan.Plan{Actions: []moplan.PlanAction{
+		{ID: "skip", Kind: moplan.ActionKindEnsureDir, Status: "skipped", TargetParentID: "dst", TargetName: "skip"},
+		{ID: "move", Kind: moplan.ActionKindRelocate, SourceID: "a", SourceName: "a.mkv", SourceParentID: "src", TargetParentID: "dst", TargetName: "b.mkv"},
+		{ID: "cleanup", Kind: moplan.ActionKindDeleteEmptyDir, Status: "skipped", SourceID: "src"},
+	}}
+	if _, err := executor.New(t.Context(), fs, plan, 1, true, nil, nil).Apply(); err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.dirs["src"]) != 1 || len(fs.dirs["dst"]) != 1 || plan.Actions[1].Status != "failed" || plan.Actions[0].Status != "skipped" || plan.Actions[2].Status != "skipped" {
+		t.Fatalf("错误执行了跳过或覆盖动作 %+v", plan.Actions)
+	}
+}

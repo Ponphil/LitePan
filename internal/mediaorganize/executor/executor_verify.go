@@ -2,6 +2,7 @@ package executor
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -154,11 +155,14 @@ func (e *Executor) isMetadataFile(name string) bool {
 	return ok
 }
 
-func (e *Executor) plannedRelocateFileIDs(sourceDirID string) map[string]struct{} {
+func (e *Executor) plannedRelocateFileIDs(sourceDirID, actionID string) map[string]struct{} {
 	out := map[string]struct{}{}
 	for _, a := range e.plan.Actions {
 		if a.Kind != moplan.ActionKindRelocate || a.SourceParentID != sourceDirID {
 			continue
+		}
+		if a.Status == "skipped" || (a.TargetParentID != "ref:"+actionID && !slices.Contains(a.DependsOn, actionID)) {
+			return nil
 		}
 		if a.SourceID != "" {
 			out[a.SourceID] = struct{}{}
@@ -182,19 +186,19 @@ func (e *Executor) plannedMetadata(sourceID string) (hasMeta bool, tvRootExts ma
 	return hasMeta, nil
 }
 
-func (e *Executor) canWholeDirMove(sourceID, sourceLabel string, promotedFromTVTree bool) bool {
+func (e *Executor) canWholeDirMove(sourceID, sourceLabel, actionID string) bool {
 	items, err := e.listDir(sourceID, true)
 	if err != nil {
 		e.log(fmt.Sprintf("[执行] 读取源目录失败 %s: %v，改用新建目录的方式", sourceLabel, err))
 		return false
 	}
-	plannedFiles := e.plannedRelocateFileIDs(sourceID)
+	plannedFiles := e.plannedRelocateFileIDs(sourceID, actionID)
+	if plannedFiles == nil {
+		return false
+	}
 	hasMeta, tvRootExts := e.plannedMetadata(sourceID)
 	for _, item := range items {
 		if item.IsDir {
-			if promotedFromTVTree {
-				continue
-			}
 			e.log(fmt.Sprintf("[执行] 源目录「%s」含其它子目录，改用新建目录", sourceLabel))
 			return false
 		}

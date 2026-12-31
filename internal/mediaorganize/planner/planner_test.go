@@ -2422,3 +2422,28 @@ func TestQuickOrganizeRecognizesShowWithNumberedEpisodes(t *testing.T) {
 		})
 	}
 }
+
+func TestWholeMoveRequiresOneWorkPerSource(t *testing.T) {
+	fs := &mockFS{dirs: map[string][]domain.FileItem{
+		"root":  {{ID: "mixed", Name: "待看", IsDir: true}},
+		"mixed": {{ID: "a", Name: "流浪地球 (2019).mkv"}, {ID: "b", Name: "无间道 (2002).mkv"}},
+		"dst":   {},
+	}}
+	p := planner.New(t.Context(), fs, 1, planner.TaskConfig{TargetDirectoryID: "root", TargetRootID: "dst", ActionType: "move", MediaType: "movie", Recursive: true}, planner.Settings{}, "mixed", nil, func(string) {}, nil, func() error { return nil })
+	plan, err := p.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets := map[string]bool{}
+	for _, a := range plan.Actions {
+		if a.Kind == moplan.ActionKindMoveAndRenameDir && a.SourceID == "mixed" {
+			t.Fatal("多个作品不能整体搬运")
+		}
+		if a.Kind == moplan.ActionKindRelocate {
+			targets[a.TargetParentID] = true
+		}
+	}
+	if len(targets) != 2 {
+		t.Fatalf("应分别搬运两部电影 %+v", plan.Actions)
+	}
+}

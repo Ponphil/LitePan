@@ -811,3 +811,55 @@ func TestEnhancedScanKeepsRealDirLayers(t *testing.T) {
 		t.Fatalf("应生成 任务/电影/2024/影片.strm：%v", err)
 	}
 }
+
+func TestEnhancedMissingDirectoryProtection(t *testing.T) {
+	drv := &enhancedTestDriver{dirPaths: map[string]string{}}
+	for i := 0; i < 41; i++ {
+		id := fmt.Sprintf("d%d", i)
+		drv.dirPaths[id] = "/库/电影/" + id
+		drv.entries = append(drv.entries, driver.FullListEntry{FileID: "f" + id, ParentID: id, Name: "电影.mkv", Size: 1024})
+	}
+	files := file.NewService(driverexec.New(enhancedTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
+	task := &domain.StrmTask{ID: 1, AccountID: 1, ParentID: "lib", Recursive: true, Path: "/库", ScanMode: domain.StrmScanModeIncrementalUpdate, Extensions: "mkv", OutputFolder: "任务"}
+	deps := ScanDeps{Files: files, DirCache: newMemDirCache(), StrmDir: t.TempDir(), Token: scannerTestToken, Settings: ScanSettings{Tool115TreeEnabled: true}}
+	if result, err := ScanTask(t.Context(), task, deps, domain.StrmRunModeAuto); err != nil || result.GeneratedCount != 41 {
+		t.Fatalf("生成失败 %+v %v", result, err)
+	}
+	drv.entries = drv.entries[20:]
+	result, err := ScanTask(t.Context(), task, deps, domain.StrmRunModeAuto)
+	if err != nil || !result.Protected || !strings.Contains(result.ProtectReason, "20 个远端") {
+		t.Fatalf("未触发目录保护 %+v %v", result, err)
+	}
+}
+
+func TestCleanupCaseAliasKeepsSameFile(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "show")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	old, next := filepath.Join(dir, "Movie.strm"), filepath.Join(dir, "movie.strm")
+	if err := os.WriteFile(old, []byte("media"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int) {
+		t.Helper()
+		plan, err := scanCleanup(t.Context(), root, "show", []cleanupScope{{recursive: true}}, map[string]struct{}{"show/movie.strm": {}}, nil, nil, func(string) bool { return true }, nil)
+		if err != nil || len(plan.stale) != want {
+			t.Fatalf("清理结果 %v %v", plan.stale, err)
+		}
+	}
+	if _, err := os.Stat(next); os.IsNotExist(err) {
+		if err := os.WriteFile(next, []byte("new"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		check(1)
+		if err := os.Remove(next); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(old, next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(0)
+}
