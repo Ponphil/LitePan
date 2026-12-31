@@ -76,6 +76,7 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, req Reques
 	if size < 0 {
 		return s.streamUnknownSize(w, r, lh, headers, rangeHdr)
 	}
+	status, start, end := http.StatusOK, int64(0), size-1
 	if rangeHdr != "" && ifRangeMatches(r, etag, modTime) {
 		ranges, perr := parseRanges(rangeHdr, size)
 		if perr != nil {
@@ -88,18 +89,21 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, req Reques
 		}
 		if len(ranges) == 1 {
 			ra := ranges[0]
-			headers.contentLength = ra.length()
+			status, start, end = http.StatusPartialContent, ra.start, ra.end
 			headers.contentRange = ra.contentRange(size)
-			writeStreamHeaders(w, headers)
-			w.WriteHeader(http.StatusPartialContent)
-			return s.streamUpstreamBody(r.Context(), w, lh, ra.start, ra.end, partSize)
 		}
 	}
-
-	headers.contentLength = size
+	headers.contentLength = end - start + 1
 	writeStreamHeaders(w, headers)
-	w.WriteHeader(http.StatusOK)
-	return s.streamUpstreamBody(r.Context(), w, lh, 0, size-1, partSize)
+	w.WriteHeader(status)
+	// 已提交媒体响应，不能让上层把错误文本写入文件。
+	if err := s.streamUpstreamBody(r.Context(), w, lh, start, end, partSize); err != nil {
+		if r.Context().Err() != nil {
+			return err
+		}
+		panic(http.ErrAbortHandler)
+	}
+	return nil
 }
 
 // SVG 可能含脚本，不 inline

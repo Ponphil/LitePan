@@ -45,11 +45,17 @@ func (s *Service) streamMultipartRanges(w http.ResponseWriter, r *http.Request, 
 	for _, ra := range ranges {
 		part, err := mw.CreatePart(ra.mimeHeader(contentType, size))
 		if err != nil {
-			return err
+			panic(http.ErrAbortHandler)
 		}
 		if err := s.streamUpstreamBody(r.Context(), part, lh, ra.start, ra.end, partSize); err != nil {
-			return err
+			if r.Context().Err() != nil {
+				return err
+			}
+			panic(http.ErrAbortHandler)
 		}
 	}
-	return mw.Close()
+	if err := mw.Close(); err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	return nil
 }

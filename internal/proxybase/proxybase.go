@@ -106,6 +106,9 @@ func IsBaseHTMLPlayer(fullPath string) bool {
 }
 
 func PatchBaseHTMLPlayer(resp *BufferedResponse) {
+	if resp.StatusCode != http.StatusOK || len(resp.Body) == 0 {
+		return
+	}
 	body := resp.Body
 	crossOriginGuard := []byte(";try{(function(){var s=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){if(this&&this.tagName&&/^(VIDEO|AUDIO)$/i.test(this.tagName)&&String(n).toLowerCase()==='crossorigin')return;return s.call(this,n,v)};try{Object.defineProperty(HTMLMediaElement.prototype,'crossOrigin',{get:function(){return null},set:function(){return null},configurable:true})}catch(e){}})()}catch(e){};")
 	body = htmlCrossOriginRE.ReplaceAll(body, []byte("null"))

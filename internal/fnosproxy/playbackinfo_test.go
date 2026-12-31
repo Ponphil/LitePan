@@ -1,6 +1,8 @@
 package fnosproxy
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -542,5 +544,47 @@ func TestQueryOnlyPlaybackHeaders(t *testing.T) {
 	copyPlaybackHeaders(req, r)
 	if req.Header.Get("X-Emby-Token") != "viewer" || proxybase.EmbyClientName(req) != "LitePan" || r.Header.Get("X-Emby-Token") != "" {
 		t.Fatal("未正确转发客户端凭据")
+	}
+}
+
+func TestMultipleVersionsStayIsolated(t *testing.T) {
+	s := New(Options{})
+	for _, id := range []string{"hd", "uhd"} {
+		s.rememberSource("viewer", id, "1", "/"+id+".strm", "https://cdn.example/"+id)
+	}
+	for _, id := range []string{"hd", "uhd"} {
+		src, ok := s.lookupCached("viewer", id, "1")
+		if !ok || src.URL != "https://cdn.example/"+id {
+			t.Fatalf("版本 %s 被覆盖", id)
+		}
+	}
+}
+
+func TestPlaybackInfoEarlyResponsePreservesGzip(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		raw    string
+	}{{200, "<html>login</html>"}, {200, "not json"}, {502, "upstream failed"}} {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		if _, err := io.WriteString(gz, tc.raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.WriteHeader(tc.status)
+			_, _ = w.Write(buf.Bytes())
+		}))
+		s := New(Options{})
+		req := httptest.NewRequest("GET", "/Items/1/PlaybackInfo", nil)
+		w := httptest.NewRecorder()
+		s.modifyPlaybackInfo(w, req, Config{FnosURL: up.URL}, "Items/1/PlaybackInfo")
+		up.Close()
+		if w.Code != tc.status || w.Header().Get("Content-Encoding") != "gzip" || !bytes.Equal(w.Body.Bytes(), buf.Bytes()) {
+			t.Fatalf("压缩响应被改写: %s, %d %v", tc.raw, w.Code, w.Header())
+		}
 	}
 }

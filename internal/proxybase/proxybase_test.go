@@ -259,7 +259,14 @@ func TestResolveSTRMRequest(t *testing.T) {
 }
 
 func TestPatchBaseHTMLPlayer(t *testing.T) {
-	resp := &BufferedResponse{Header: http.Header{"Content-Encoding": {"gzip"}}, Body: []byte(`a=mediaSource.IsRemote&&"DirectPlay"===playMethod?null:"anonymous";b=mediaSource.IsRemote && playMethod === "DirectPlay" ? null : "anonymous";`)}
+	for _, code := range []int{304, 403, 500} {
+		resp := &BufferedResponse{StatusCode: code, Header: http.Header{}, Body: []byte("original")}
+		PatchBaseHTMLPlayer(resp)
+		if string(resp.Body) != "original" || len(resp.Header) != 0 {
+			t.Fatal("非成功响应被改写")
+		}
+	}
+	resp := &BufferedResponse{StatusCode: http.StatusOK, Header: http.Header{"Content-Encoding": {"gzip"}}, Body: []byte(`a=mediaSource.IsRemote&&"DirectPlay"===playMethod?null:"anonymous";b=mediaSource.IsRemote && playMethod === "DirectPlay" ? null : "anonymous";`)}
 	PatchBaseHTMLPlayer(resp)
 	once := string(resp.Body)
 	PatchBaseHTMLPlayer(resp)

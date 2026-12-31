@@ -123,8 +123,8 @@ type Service struct {
 	resetLastAt     int64
 	resetMu         sync.Mutex
 	twoFactorMu     sync.Mutex
-	twoFactorTryMu  sync.Mutex
-	twoFactorTries  map[string]twoFactorAttempt
+	passwordTries   security.LoginAttempts
+	twoFactorTries  security.LoginAttempts
 }
 
 func New(configs domain.ConfigRepository, secret []byte, log *slog.Logger) *Service {
@@ -132,11 +132,10 @@ func New(configs domain.ConfigRepository, secret []byte, log *slog.Logger) *Serv
 		log = slog.Default()
 	}
 	return &Service{
-		configs:        configs,
-		secret:         secret,
-		log:            log,
-		configValues:   map[string]string{},
-		twoFactorTries: map[string]twoFactorAttempt{},
+		configs:      configs,
+		secret:       secret,
+		log:          log,
+		configValues: map[string]string{},
 	}
 }
 
@@ -255,8 +254,12 @@ func (s *Service) Login(ctx context.Context, r *http.Request, w http.ResponseWri
 	if err != nil {
 		return nil, err
 	}
+	ip := security.PeerIP(r)
+	if !s.passwordTries.Allow(ip) {
+		return nil, domain.Errorf(domain.CodeRateLimited, "登录失败次数过多，请 5 分钟后再试")
+	}
 	if username != storedUsername {
-		s.log.Warn("管理员登录失败", "username", username, "ip", clientIP(r))
+		s.log.Warn("管理员登录失败", "username", username, "ip", ip)
 		return nil, domain.Errorf(domain.CodeAdminAuthRequired, "用户名或密码错误")
 	}
 	state := security.AssessAdminCredentialState(storedUsername, storedPassword)
@@ -267,9 +270,10 @@ func (s *Service) Login(ctx context.Context, r *http.Request, w http.ResponseWri
 		tempMatch = security.CheckPasswordHash(temp.Hash, password)
 	}
 	if !passwordMatch && !tempMatch {
-		s.log.Warn("管理员登录失败", "username", username, "ip", clientIP(r))
+		s.log.Warn("管理员登录失败", "username", username, "ip", ip)
 		return nil, domain.Errorf(domain.CodeAdminAuthRequired, "用户名或密码错误")
 	}
+	s.passwordTries.Clear(ip)
 	mustChange := state.MustChangePassword || tempMatch
 	reason := state.PasswordChangeReason
 	if tempMatch {
@@ -313,15 +317,15 @@ func (s *Service) completeTwoFactorLogin(ctx context.Context, r *http.Request, w
 		!s.twoFactorEnabled(ctx) {
 		return nil, domain.Errorf(domain.CodeAdminAuthRequired, "验证请求已失效，请重新登录")
 	}
-	attemptKey := login.Username + "|" + clientIP(r)
-	if !s.allowTwoFactorAttempt(attemptKey) {
+	attemptKey := security.PeerIP(r)
+	if !s.twoFactorTries.Allow(attemptKey) {
 		return nil, domain.Errorf(domain.CodeRateLimited, "动态验证码错误次数过多，请 5 分钟后再试")
 	}
 	if err := s.verifyTwoFactorCode(ctx, code); err != nil {
-		s.log.Warn("管理员两步验证失败", "username", login.Username, "ip", clientIP(r))
+		s.log.Warn("管理员两步验证失败", "username", login.Username, "ip", security.PeerIP(r))
 		return nil, err
 	}
-	s.clearTwoFactorAttempts(attemptKey)
+	s.twoFactorTries.Clear(attemptKey)
 	return s.finishLogin(r, w, login.Username, login.Remember, login.MustChangePassword, login.PasswordChangeReason)
 }
 
@@ -335,7 +339,7 @@ func (s *Service) finishLogin(r *http.Request, w http.ResponseWriter, username s
 	if err := s.WriteSession(w, r, sess, remember); err != nil {
 		return nil, domain.Wrap(domain.CodeInternal, err)
 	}
-	s.log.Info("管理员登录成功", "username", username, "ip", clientIP(r))
+	s.log.Info("管理员登录成功", "username", username, "ip", security.PeerIP(r))
 	return &LoginResult{
 		Username:             username,
 		IsAdmin:              true,
@@ -346,7 +350,7 @@ func (s *Service) finishLogin(r *http.Request, w http.ResponseWriter, username s
 
 func (s *Service) ResetPassword(ctx context.Context, r *http.Request) (map[string]any, error) {
 	now := time.Now().Unix()
-	ip := clientIP(r)
+	ip := security.PeerIP(r)
 	if ip != "" {
 		if last, ok := s.resetIPCooldown.Load(ip); ok {
 			if now-int64(last.(int64)) < resetCooldownSeconds {
@@ -864,17 +868,6 @@ func isWriteMethod(method string) bool {
 	default:
 		return false
 	}
-}
-
-func clientIP(r *http.Request) string {
-	if fwd := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0]); fwd != "" {
-		return fwd
-	}
-	host := strings.TrimSpace(r.RemoteAddr)
-	if i := strings.LastIndex(host, ":"); i >= 0 {
-		return host[:i]
-	}
-	return host
 }
 
 func randomPassword(length int) string {

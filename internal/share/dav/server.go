@@ -51,6 +51,7 @@ type Server struct {
 	configs  domain.ConfigRepository
 	wc       *webdavCache
 	auth     *authCache
+	attempts security.LoginAttempts
 	putLocks [64]sync.Mutex
 }
 
@@ -304,15 +305,24 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return false
 	}
-	if (user == "admin" && pass == "admin") || !s.checkCredentials(r.Context(), user, pass) {
+	ip := security.PeerIP(r)
+	allowed := s.attempts.Allow(ip)
+	if (user == "admin" && pass == "admin") || !s.checkCredentials(r.Context(), user, pass, allowed) {
+		if !allowed {
+			http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
+			return false
+		}
 		w.Header().Set("WWW-Authenticate", `Basic realm="LitePan WebDAV"`)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return false
 	}
+	if allowed {
+		s.attempts.Clear(ip)
+	}
 	return true
 }
 
-func (s *Server) checkCredentials(ctx context.Context, username, password string) bool {
+func (s *Server) checkCredentials(ctx context.Context, username, password string, allowed bool) bool {
 	storedUser := "admin"
 	storedPass := ""
 	if s.configs != nil {
@@ -324,7 +334,8 @@ func (s *Server) checkCredentials(ctx context.Context, username, password string
 		}
 	}
 	if strings.HasPrefix(storedPass, "pbkdf2:") || strings.HasPrefix(storedPass, "scrypt:") {
-		return s.auth.verify(storedUser, storedPass, username, password, security.CheckPasswordHash)
+		// 限流时只放行已验证的凭据，避免中断正在播放的文件。
+		return s.auth.verify(storedUser, storedPass, username, password, func(hash, pass string) bool { return allowed && security.CheckPasswordHash(hash, pass) })
 	}
 	return false
 }

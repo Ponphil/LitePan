@@ -381,3 +381,22 @@ func TestStableETagUsesSubsecondModTimeAndWeakWithoutVersion(t *testing.T) {
 		t.Fatal("无法验证版本时不应接受 If-Range 续传")
 	}
 }
+
+func TestKnownSizeBreakAbortsCommittedResponse(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }))
+	defer up.Close()
+	s := &Service{clientHTTP1: up.Client()}
+	for _, value := range []string{"", "bytes=1-5", "bytes=0-1,4-5"} {
+		t.Run(value, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/", nil)
+			req.Header.Set("Range", value)
+			w := httptest.NewRecorder()
+			defer func() {
+				if got := recover(); got != http.ErrAbortHandler {
+					t.Fatalf("已提交的响应未中断 %v", got)
+				}
+			}()
+			_ = s.serveStream(w, req, Request{AccountID: 1, FileID: "f"}, Resolved{Link: domain.DownloadInfo{URL: up.URL, Size: 8}}, "f", "test", Intent{})
+		})
+	}
+}

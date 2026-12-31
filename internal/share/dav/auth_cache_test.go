@@ -1,6 +1,8 @@
 package dav
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -75,5 +77,19 @@ func TestAuthCacheExpiresAndStaysBounded(t *testing.T) {
 	cache.mu.Unlock()
 	if size > cache.maxSize {
 		t.Fatalf("缓存条目数 = %d，超过上限 %d", size, cache.maxSize)
+	}
+}
+
+func TestDAVOnlyLimitsCredentialAttempts(t *testing.T) {
+	s := &Server{auth: newAuthCache()}
+	r := httptest.NewRequest("GET", "/dav/", nil)
+	for i := 0; i < 20; i++ {
+		if i == 11 {
+			r.SetBasicAuth("admin", "admin")
+		}
+		w := httptest.NewRecorder()
+		if s.authenticate(w, r) || (w.Code == http.StatusTooManyRequests) != (i == 19) {
+			t.Fatalf("第 %d 次响应 %d", i+1, w.Code)
+		}
 	}
 }

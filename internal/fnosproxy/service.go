@@ -754,18 +754,18 @@ func (s *Service) modifyPlaybackInfo(w http.ResponseWriter, r *http.Request, cfg
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	resp.Body = maybeGunzipBody(resp.Header, resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		resp.WriteTo(w)
 		return
 	}
-	if looksLikeHTML(resp.Body) {
+	body := maybeGunzipBody(resp.Header, resp.Body)
+	if looksLikeHTML(body) {
 		s.log.Warn("飞牛反代 PlaybackInfo 收到 HTML，非 JSON", "path", upstreamPath, "client_path", fullPath)
 		resp.WriteTo(w)
 		return
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(resp.Body, &payload); err != nil {
+	if err := json.Unmarshal(body, &payload); err != nil {
 		resp.WriteTo(w)
 		return
 	}
@@ -773,6 +773,7 @@ func (s *Service) modifyPlaybackInfo(w http.ResponseWriter, r *http.Request, cfg
 		itemID = strings.TrimSpace(anyString(payload["ItemId"]))
 	}
 
+	resp.Body = body
 	changed := false
 	for _, mediaSource := range mediaSources(payload) {
 		// 补齐客户端要求非空的 MediaStream 字段。

@@ -227,6 +227,7 @@ func (r *remoteWindowReader) startNextPrefetch() {
 	r.prefetchWG.Add(1)
 	go func() {
 		defer r.prefetchWG.Done()
+		defer cancel()
 		data, err := r.fetchWindow(ctx, nextOff, length)
 		prefetch.done <- remoteWindowResult{data: data, err: err}
 	}()

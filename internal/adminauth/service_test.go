@@ -288,15 +288,15 @@ func TestTOTPMatchesRFC6238SHA1Vector(t *testing.T) {
 func TestTwoFactorAttemptLimit(t *testing.T) {
 	svc, _, _ := newTestAuth(t)
 	for i := 0; i < 8; i++ {
-		if !svc.allowTwoFactorAttempt("admin|127.0.0.1") {
+		if !svc.twoFactorTries.Allow("admin|127.0.0.1") {
 			t.Fatalf("attempt %d was blocked too early", i+1)
 		}
 	}
-	if svc.allowTwoFactorAttempt("admin|127.0.0.1") {
+	if svc.twoFactorTries.Allow("admin|127.0.0.1") {
 		t.Fatal("ninth attempt should be rate limited")
 	}
-	svc.clearTwoFactorAttempts("admin|127.0.0.1")
-	if !svc.allowTwoFactorAttempt("admin|127.0.0.1") {
+	svc.twoFactorTries.Clear("admin|127.0.0.1")
+	if !svc.twoFactorTries.Allow("admin|127.0.0.1") {
 		t.Fatal("successful verification should clear the attempt window")
 	}
 }
@@ -572,5 +572,22 @@ func TestMustChangeRequiresActualPassword(t *testing.T) {
 	svc, _, ctx = newTestAuth(t)
 	if _, _, err := svc.prepareCredentialUpdates(ctx, UpdateCredentialsRequest{}, &Session{MustChangePassword: true}); err == nil {
 		t.Fatal("临时密码会话不能空提交")
+	}
+}
+
+func TestLoginAttemptsUsePeerAndSeparateFactors(t *testing.T) {
+	s, _, ctx := newTestAuth(t)
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	r.RemoteAddr = "[::1]:12345"
+	for i := 0; i < 9; i++ {
+		r.Header.Set("X-Forwarded-For", string(rune('a'+i)))
+		_, err := s.Login(ctx, r, httptest.NewRecorder(), "unknown", "no", false, "", "")
+		ae, ok := domain.AsAppError(err)
+		if !ok || (ae.Code == domain.CodeRateLimited) != (i == 8) {
+			t.Fatalf("第 %d 次认证：%v", i+1, err)
+		}
+	}
+	if security.PeerIP(r) != "::1" || !s.twoFactorTries.Allow("::1") {
+		t.Fatal("地址解析错误或动态码共用了密码限额")
 	}
 }

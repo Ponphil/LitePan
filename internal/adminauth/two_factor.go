@@ -34,11 +34,6 @@ const (
 	twoFactorSetupTTL     = 10 * 60
 )
 
-type twoFactorAttempt struct {
-	Count       int
-	WindowStart time.Time
-}
-
 type loginChallenge struct {
 	Username             string `json:"username"`
 	Generation           string `json:"generation,omitempty"`
@@ -80,29 +75,6 @@ type TwoFactorRecoveryResult struct {
 
 func (s *Service) twoFactorEnabled(ctx context.Context) bool {
 	return s.configBool(ctx, KeyAdminTwoFactorEnabled, false) && s.configString(ctx, KeyAdminTwoFactorSecret, "") != ""
-}
-
-func (s *Service) allowTwoFactorAttempt(key string) bool {
-	now := time.Now()
-	s.twoFactorTryMu.Lock()
-	defer s.twoFactorTryMu.Unlock()
-	attempt := s.twoFactorTries[key]
-	if attempt.WindowStart.IsZero() || now.Sub(attempt.WindowStart) >= 5*time.Minute {
-		attempt = twoFactorAttempt{WindowStart: now}
-	}
-	if attempt.Count >= 8 {
-		s.twoFactorTries[key] = attempt
-		return false
-	}
-	attempt.Count++
-	s.twoFactorTries[key] = attempt
-	return true
-}
-
-func (s *Service) clearTwoFactorAttempts(key string) {
-	s.twoFactorTryMu.Lock()
-	delete(s.twoFactorTries, key)
-	s.twoFactorTryMu.Unlock()
 }
 
 func (s *Service) BeginTwoFactorSetup(ctx context.Context, req TwoFactorSetupRequest) (*TwoFactorSetupResult, error) {
