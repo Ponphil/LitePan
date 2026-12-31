@@ -56,19 +56,10 @@ type mkdirResp struct {
 	FileName string `json:"file_name"`
 }
 
-type recycleListResp struct {
-	Count  json.Number            `json:"count"`
-	Offset json.Number            `json:"offset"`
-	Limit  json.Number            `json:"limit"`
-	RbPass json.Number            `json:"rb_pass"`
-	Files  map[string]recycleFile `json:"-"`
-}
-
 type recycleFile struct {
-	ID         string      `json:"id"`
-	FileName   string      `json:"file_name"`
-	Dtime      json.Number `json:"dtime"`
-	DeleteTime json.Number `json:"delete_time"`
+	ID       string `json:"id"`
+	PickCode string `json:"pick_code"`
+	Status   string `json:"status"`
 }
 
 func (e fileEntry) entryID() string {
@@ -192,66 +183,4 @@ func isTrashed(e fileEntry) bool {
 	default:
 		return false
 	}
-}
-
-func (r *recycleListResp) UnmarshalJSON(data []byte) error {
-	var envelope struct {
-		Data json.RawMessage `json:"data"`
-	}
-	if err := json.Unmarshal(data, &envelope); err != nil {
-		return err
-	}
-	payload := data
-	if len(bytes.TrimSpace(envelope.Data)) > 0 {
-		payload = envelope.Data
-	}
-	return r.parseRecyclePayload(payload)
-}
-
-func (r *recycleListResp) parseRecyclePayload(payload []byte) error {
-	var meta struct {
-		Count  json.Number `json:"count"`
-		Offset json.Number `json:"offset"`
-		Limit  json.Number `json:"limit"`
-		RbPass json.Number `json:"rb_pass"`
-	}
-	if err := json.Unmarshal(payload, &meta); err != nil {
-		return err
-	}
-	r.Count = meta.Count
-	r.Offset = meta.Offset
-	r.Limit = meta.Limit
-	r.RbPass = meta.RbPass
-
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(payload, &raw); err != nil {
-		return err
-	}
-	skip := map[string]struct{}{
-		"count": {}, "offset": {}, "limit": {}, "rb_pass": {},
-	}
-	files := make(map[string]recycleFile)
-	for key, val := range raw {
-		if _, ok := skip[key]; ok {
-			continue
-		}
-		var f recycleFile
-		if json.Unmarshal(val, &f) != nil {
-			continue
-		}
-		files[key] = f
-	}
-	r.Files = files
-	return nil
-}
-
-func recycleDeleteTime(f recycleFile) int64 {
-	for _, n := range []json.Number{f.DeleteTime, f.Dtime} {
-		if s := strings.TrimSpace(n.String()); s != "" && s != "0" {
-			if v, err := n.Int64(); err == nil {
-				return v
-			}
-		}
-	}
-	return 0
 }

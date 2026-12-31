@@ -163,10 +163,6 @@ func (d *Driver) prepare115UploadContext(
 			fileSize:   fileSize,
 		}
 	}
-	persist115ResumeState(onState, rs, map[string]any{
-		"conflict_policy": policy,
-		"target":          buildUploadTarget(parentID),
-	})
 
 	resolvedName := strings.TrimSpace(rs.resolvedName)
 	if resolvedName == "" {
@@ -181,8 +177,11 @@ func (d *Driver) prepare115UploadContext(
 		}
 		resolvedName = name
 		rs.resolvedName = resolvedName
-		persist115ResumeState(onState, rs, nil)
 	}
+	persist115ResumeState(onState, rs, map[string]any{
+		"conflict_policy": policy,
+		"target":          buildUploadTarget(parentID),
+	})
 
 	fileSHA1 := strings.ToUpper(strings.TrimSpace(rs.fileSHA1))
 	preid := strings.ToUpper(strings.TrimSpace(rs.preid))
@@ -1405,15 +1404,12 @@ func normalize115ResumeState(state map[string]any, parentID, targetName string, 
 	rsParent := uploadutil.AnyString(state["parent_id"])
 	rsRequestedName := uploadutil.AnyString(state["target_name"])
 	rsResolvedName := uploadutil.AnyString(state["resolved_name"])
-	if rsResolvedName == "" {
-		rsResolvedName = rsRequestedName
-	}
 	rsSHA1 := strings.ToUpper(strings.TrimSpace(uploadutil.AnyString(state["file_sha1"])))
 	rsSize, _ := uploadutil.MapInt64(state["file_size"])
 	if rsParent != parentID || rsRequestedName != targetName || rsSize != fileSize || rsSHA1 != strings.ToUpper(fileSHA1) {
 		return nil
 	}
-	out := &uploadResumeState{
+	return &uploadResumeState{
 		parentID:      parentID,
 		targetName:    targetName,
 		resolvedName:  rsResolvedName,
@@ -1427,10 +1423,6 @@ func normalize115ResumeState(state map[string]any, parentID, targetName string, 
 		ossUploadID:   strings.TrimSpace(uploadutil.AnyString(state["oss_upload_id"])),
 		uploadedBytes: uploadutil.ResumeStateUploadedBytes(state),
 	}
-	if out.resolvedName == "" {
-		out.resolvedName = targetName
-	}
-	return out
 }
 
 func persist115ResumeState(onState driver.UploadStateCallback, rs *uploadResumeState, extra map[string]any) {

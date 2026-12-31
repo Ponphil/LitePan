@@ -836,18 +836,8 @@ func (d *Driver) ResolveTransferHash(ctx context.Context, item *domain.FileItem,
 }
 
 func (d *Driver) resolveContentMD5FromDownload(ctx context.Context, item *domain.FileItem) (string, error) {
-	cacheKey := strings.TrimSpace(item.ID)
-	d.transferMD5Mu.Lock()
-	if cacheKey != "" {
-		if cached, ok := d.transferMD5Cache[cacheKey]; ok {
-			d.transferMD5Mu.Unlock()
-			return cached, nil
-		}
-	}
-	d.transferMD5Mu.Unlock()
 	if meta, err := d.getDownloadMeta(ctx, item.ID); err == nil {
 		if contentMD5 := normalizeMD5(meta.MD5); contentMD5 != "" {
-			d.cacheTransferMD5(cacheKey, contentMD5)
 			return contentMD5, nil
 		}
 	}
@@ -860,21 +850,7 @@ func (d *Driver) resolveContentMD5FromDownload(ctx context.Context, item *domain
 	if err != nil {
 		return "", domain.Wrap(domain.CodeDriverError, err)
 	}
-	contentMD5 = driver.NormalizeTransferHash("md5", contentMD5)
-	d.cacheTransferMD5(cacheKey, contentMD5)
-	return contentMD5, nil
-}
-
-func (d *Driver) cacheTransferMD5(key, value string) {
-	if key == "" || value == "" {
-		return
-	}
-	d.transferMD5Mu.Lock()
-	defer d.transferMD5Mu.Unlock()
-	if d.transferMD5Cache == nil {
-		d.transferMD5Cache = make(map[string]string)
-	}
-	d.transferMD5Cache[key] = value
+	return driver.NormalizeTransferHash("md5", contentMD5), nil
 }
 
 var _ driver.TransferHashResolver = (*Driver)(nil)

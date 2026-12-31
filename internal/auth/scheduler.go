@@ -119,8 +119,8 @@ func (sch *Scheduler) startLoop(startupJitter bool) {
 		defer func() {
 			sch.mu.Lock()
 			sch.running = false
-			sch.mu.Unlock()
 			close(sch.done)
+			sch.mu.Unlock()
 		}()
 		if startupJitter {
 			sch.log.Debug(fmt.Sprintf("认证调度器等待启动退避 %s", activeAuthStartupDelay))
@@ -148,7 +148,11 @@ func (sch *Scheduler) stopLoop() {
 		sch.mu.Unlock()
 		return
 	}
-	close(sch.stop)
+	select {
+	case <-sch.stop:
+	default:
+		close(sch.stop)
+	}
 	done := sch.done
 	sch.mu.Unlock()
 

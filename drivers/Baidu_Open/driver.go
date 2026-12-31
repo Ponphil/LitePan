@@ -27,9 +27,6 @@ type Driver struct {
 	mu      sync.Mutex
 	token   string
 	refresh string
-
-	transferMD5Mu    sync.Mutex
-	transferMD5Cache map[string]string
 }
 
 var config = driver.Config{

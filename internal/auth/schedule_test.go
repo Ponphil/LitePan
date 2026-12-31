@@ -72,3 +72,13 @@ func TestSchedulerReadsEmbeddedExpiryForHistoricalMobileCloudAccount(t *testing.
 		t.Fatalf("历史账号应以令牌到期时间巡检，next=%v", next)
 	}
 }
+
+func TestStopDuringPreviousShutdown(t *testing.T) {
+	sch := NewScheduler(nil, nil)
+	sch.running = true
+	sch.stop = make(chan struct{})
+	sch.done = make(chan struct{})
+	close(sch.stop)
+	go func() { close(sch.done) }()
+	sch.Stop()
+}

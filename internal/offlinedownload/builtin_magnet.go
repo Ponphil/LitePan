@@ -249,21 +249,21 @@ func saveBuiltinMagnetMetainfo(file string, mi torrentmetainfo.MetaInfo) (err er
 	return os.Rename(tmpName, file)
 }
 
-func addBuiltinMagnetTorrent(client *gotorrent.Client, spec *gotorrent.TorrentSpec, baseDir string) (*gotorrent.Torrent, error) {
+func addBuiltinMagnetTorrent(client *gotorrent.Client, spec *gotorrent.TorrentSpec, baseDir string) (*gotorrent.Torrent, func(), error) {
 	taskStorage := torrentstorage.NewFile(baseDir)
 	spec.Storage = taskStorage
 	tor, isNew, err := client.AddTorrentSpec(spec)
-	if err != nil {
-		if !isNew {
-			_ = taskStorage.Close()
-		}
-		return nil, err
-	}
-	if !isNew {
+	if err != nil || !isNew {
 		_ = taskStorage.Close()
-		return nil, errBuiltinMagnetAlreadyActive
+		if err == nil {
+			err = errBuiltinMagnetAlreadyActive
+		}
+		return nil, nil, err
 	}
-	return tor, nil
+	return tor, func() {
+		tor.Drop()
+		_ = taskStorage.Close()
+	}, nil
 }
 
 func syncBuiltinMagnetCompletion(baseDir string) error {
@@ -555,7 +555,7 @@ func (s *Service) executeBuiltinMagnetDownload(ctx context.Context, taskID strin
 		return
 	}
 
-	tor, err := addBuiltinMagnetTorrent(client, spec, baseDir)
+	tor, release, err := addBuiltinMagnetTorrent(client, spec, baseDir)
 	if err != nil {
 		if errors.Is(err, errBuiltinMagnetAlreadyActive) {
 			s.failBuiltinTask(taskID, err.Error())
@@ -566,7 +566,7 @@ func (s *Service) executeBuiltinMagnetDownload(ctx context.Context, taskID strin
 	}
 	handoffComplete := false
 	defer func() {
-		tor.Drop()
+		release()
 		if handoffComplete {
 			cleanupBuiltinMagnetArtifacts(baseDir)
 			return

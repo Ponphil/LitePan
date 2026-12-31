@@ -4,8 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"sort"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
@@ -168,72 +167,70 @@ func (d *Driver) trashFiles(ctx context.Context, ids []string) error {
 }
 
 func (d *Driver) permanentDelete(ctx context.Context, ids []string) error {
-	if err := d.trashFiles(ctx, ids); err != nil {
-		return err
-	}
-	time.Sleep(500 * time.Millisecond)
-	want := len(ids)
-	limit := want + 3
-	if limit > 20 {
-		limit = 20
-	}
-	for attempt := 0; attempt < 8; attempt++ {
-		query := urlValues(map[string]string{
-			"limit":  strconv.Itoa(limit),
-			"offset": "0",
-		})
-		var resp recycleListResp
-		if err := d.apiCallFull(ctx, http.MethodGet, pathRecycleList, query, nil, &resp); err != nil {
+	// 回收站列表单页最多 200 条。分批移入，未匹配的批次不执行永久删除。
+	for batch := range slices.Chunk(ids, 200) {
+		codes := make(map[string]bool, len(batch))
+		for _, id := range batch {
+			code := d.cachedPickCode(id)
+			if code == "" {
+				if _, err := d.GetFileInfo(ctx, id); err != nil {
+					return err
+				}
+				code = d.cachedPickCode(id)
+			}
+			if code == "" || codes[code] {
+				return domain.Errorf(domain.CodeDriverError, "无法确认文件提取码，已停止永久删除")
+			}
+			codes[code] = true
+		}
+		if err := d.trashFiles(ctx, batch); err != nil {
 			return err
 		}
-		tids := collectRecycleTIDs(&resp, want)
-		if len(tids) >= want {
-			form := urlValues(map[string]string{"tid": joinIDs(tids[:want])})
-			if err := d.apiCall(ctx, http.MethodPost, pathRecycleDel, nil, form, nil); err != nil {
-				return err
-			}
-			return nil
-		}
-		if attempt < 7 {
-			delay := 300 * time.Millisecond
-			if attempt >= 4 {
-				delay = 800 * time.Millisecond
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(delay):
-			}
+		if err := d.deleteRecycled(ctx, codes); err != nil {
+			return err
 		}
 	}
-	return domain.Errorf(domain.CodeDriverError, "115 永久删除未完成：回收站记录尚未同步，请稍后在 115 回收站手动清空")
+	return nil
 }
 
-func collectRecycleTIDs(resp *recycleListResp, want int) []string {
-	type entry struct {
-		id    string
-		dtime int64
-	}
-	entries := make([]entry, 0, len(resp.Files))
-	for key, info := range resp.Files {
-		id := strings.TrimSpace(info.ID)
-		if id == "" {
-			id = key
+func (d *Driver) deleteRecycled(ctx context.Context, codes map[string]bool) error {
+	for attempt := 0; attempt < 8; attempt++ {
+		delay := 300 * time.Millisecond
+		if attempt == 0 {
+			delay = 500 * time.Millisecond
+		} else if attempt >= 5 {
+			delay = 800 * time.Millisecond
 		}
-		if id == "" {
-			continue
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
 		}
-		entries = append(entries, entry{id: id, dtime: recycleDeleteTime(info)})
+		query := urlValues(map[string]string{"limit": "200", "offset": "0"})
+		var records map[string]json.RawMessage
+		if err := d.apiCall(ctx, http.MethodGet, pathRecycleList, query, nil, &records); err != nil {
+			return err
+		}
+		matched := make(map[string]string, len(codes))
+		for key, data := range records {
+			var f recycleFile
+			if json.Unmarshal(data, &f) != nil || !codes[f.PickCode] || f.Status != "0" || f.ID == "" || f.ID != key {
+				continue
+			}
+			if matched[f.PickCode] != "" {
+				return domain.Errorf(domain.CodeDriverError, "115 回收站匹配不唯一，文件已保留在回收站")
+			}
+			matched[f.PickCode] = f.ID
+		}
+		if len(matched) == len(codes) && len(matched) > 0 {
+			tids := make([]string, 0, len(matched))
+			for _, id := range matched {
+				tids = append(tids, id)
+			}
+			return d.apiCall(ctx, http.MethodPost, pathRecycleDel, nil, urlValues(map[string]string{"tid": joinIDs(tids)}), nil)
+		}
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].dtime > entries[j].dtime })
-	if len(entries) < want {
-		return nil
-	}
-	out := make([]string, 0, want)
-	for i := 0; i < want; i++ {
-		out = append(out, entries[i].id)
-	}
-	return out
+	return domain.Errorf(domain.CodeDriverError, "115 回收站记录未完整匹配，文件已保留在回收站")
 }
 
 func (d *Driver) MoveFiles(ctx context.Context, fileIDs []string, targetParentID, _ string) error {

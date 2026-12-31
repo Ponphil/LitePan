@@ -241,6 +241,11 @@ func Test115DeleteBusyScope(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mock115Open(t, func(w http.ResponseWriter, r *http.Request) {
+				if tc.mode == "delete" && r.URL.Path == "/open/folder/get_info" {
+					id := r.URL.Query().Get("file_id")
+					fmt.Fprintf(w, "{\"state\":true,\"data\":{\"file_id\":%q,\"pick_code\":%q}}", id, "code"+id)
+					return
+				}
 				if r.Method != http.MethodPost || r.URL.Path != "/open/ufile/delete" {
 					t.Errorf("非预期的请求：%s %s", r.Method, r.URL.Path)
 				}
@@ -289,4 +294,37 @@ func mock115Open(t *testing.T, handler http.HandlerFunc) {
 		transport.CloseIdleConnections()
 		server.Close()
 	})
+}
+
+func Test115PermanentDeleteMatchesPickCode(t *testing.T) {
+	var deleted atomic.Int32
+	mock115Open(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/open/folder/get_info":
+			fmt.Fprint(w, "{\"state\":true,\"data\":{\"file_id\":\"1\",\"pick_code\":\"mine\"}}")
+		case "/open/ufile/delete":
+			fmt.Fprint(w, "{\"state\":true}")
+		case "/open/rb/list":
+			fmt.Fprint(w, "{\"state\":true,\"data\":{\"count\":\"2\",\"12\":{\"id\":\"12\",\"pick_code\":\"other\",\"status\":\"0\",\"dtime\":\"9999\"},\"11\":{\"id\":\"11\",\"pick_code\":\"mine\",\"status\":\"0\",\"dtime\":\"1\"}}}")
+		case "/open/rb/del":
+			if r.FormValue("tid") != "11" {
+				t.Error("错误选择了回收站项目")
+			}
+			deleted.Add(1)
+			fmt.Fprint(w, "{\"state\":true}")
+		default:
+			t.Errorf("意外请求 %s", r.URL.Path)
+		}
+	})
+	d, _ := driver.New("115_open")
+	if err := json.Unmarshal([]byte("{\"access_token\":\"mock\",\"delete_mode\":\"delete\"}"), d.GetAddition()); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Drop(t.Context()) }()
+	if err := d.(driver.TrashDeleter).DeleteFiles(t.Context(), []string{"1"}); err != nil || deleted.Load() != 1 {
+		t.Fatalf("永久删除结果 %v %d", err, deleted.Load())
+	}
 }
