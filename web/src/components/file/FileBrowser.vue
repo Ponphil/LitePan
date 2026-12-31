@@ -892,7 +892,10 @@ async function confirmFavoriteName() {
   favoriteRenameTargetId.value = "";
 }
 
+let nameAlignRequest = 0;
+
 function resetNameAlignState() {
+  nameAlignRequest++;
   clearNameAlignApplyProgress();
   nameAlignLoading.value = false;
   nameAlignApplying.value = false;
@@ -920,6 +923,7 @@ function applyNameAlignPreview(preview: FileNameAlignPreviewResult) {
 
 async function loadNameAlignPreview(sampleFileId = "") {
   if (!currentAccountId.value || !nameAlignTargetFile.value) return;
+  const request = ++nameAlignRequest;
   nameAlignLoading.value = true;
   nameAlignError.value = "";
   try {
@@ -929,12 +933,13 @@ async function loadNameAlignPreview(sampleFileId = "") {
       target_file_id: nameAlignTargetFile.value.id,
       sample_file_id: sampleFileId || undefined,
     });
-    applyNameAlignPreview(preview);
+    if (request === nameAlignRequest) applyNameAlignPreview(preview);
   } catch (error) {
+    if (request !== nameAlignRequest) return;
     nameAlignPreview.value = null;
     nameAlignError.value = getApiErrorMessage(error, "命名对齐预览失败");
   } finally {
-    nameAlignLoading.value = false;
+    if (request === nameAlignRequest) nameAlignLoading.value = false;
   }
 }
 
@@ -1040,7 +1045,10 @@ function resolvePreviewKind(file: FileItem, kind: ReturnType<typeof fileKind>): 
   return null;
 }
 
+let previewRequest = 0;
+
 async function onOpen(file: FileItem) {
+  const request = ++previewRequest;
   if (file.is_dir) {
     store.enterFolder(file);
     return;
@@ -1055,6 +1063,7 @@ async function onOpen(file: FileItem) {
     try {
       const head = await filesApi.previewHeadBytes(currentAccountId.value, file.id, file.name);
       const { isProbablyText } = await import("@/utils/textEncoding");
+      if (request !== previewRequest) return;
       if (isProbablyText(head)) {
         activePreview.value = { kind: "text", file };
         return;
@@ -1063,6 +1072,7 @@ async function onOpen(file: FileItem) {
       // 无法读取文件头时，仍按不支持预览处理并给出明确反馈。
     }
   }
+  if (request !== previewRequest) return;
   const result = await showConfirm({
     title: "暂不支持在线预览",
     message: `当前文件：${file.name}`,
@@ -1076,10 +1086,11 @@ async function onOpen(file: FileItem) {
     cancelText: "取消",
     danger: false,
   }).catch(() => null);
-  if (result?.action === "confirm") fileActions.downloadFile(file);
+  if (request === previewRequest && result?.action === "confirm") fileActions.downloadFile(file);
 }
 
 watch([currentAccountId, breadcrumb], () => {
+  previewRequest++;
   selectedIds.value = [];
   activePreview.value = null;
   if (nameAlignOpen.value) closeNameAlignModal();

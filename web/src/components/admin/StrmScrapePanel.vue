@@ -528,12 +528,9 @@ async function loadItems(opts?: {
     toast.error(getApiErrorMessage(e, fallback));
     return false;
   } finally {
-    if (append) {
+    if (seq === loadItemsSeq) {
+      loading.value = false;
       loadingMore.value = false;
-    } else {
-      if (seq === loadItemsSeq) {
-        loading.value = false;
-      }
       refreshing.value = false;
     }
   }
@@ -541,14 +538,18 @@ async function loadItems(opts?: {
 
 const progressPolling = useConditionalPolling({
   intervalMs: 1200,
-  tickWhen: () => running.value,
   onTick: () => syncProgress(),
-  shouldPoll: () => running.value,
+  shouldPoll: () => props.active && running.value,
 });
+watch([running, () => props.active], progressPolling.sync);
 
 async function loadTasks() {
-  const list = await fetchStrmTasks();
-  tasks.value = Array.isArray(list) ? list : [];
+  try {
+    tasks.value = await fetchStrmTasks();
+  } catch (e) {
+    toast.error(getApiErrorMessage(e, "加载 STRM 任务失败"));
+    return false;
+  }
   const routeTaskId = Number(route.query.scrape_task ?? 0);
   if (routeTaskId && tasks.value.some((task) => Number(task.id) === routeTaskId)) {
     selectedTaskId.value = routeTaskId;
@@ -557,6 +558,7 @@ async function loadTasks() {
   } else if (selectedTaskId.value && !tasks.value.some((t) => Number(t.id) === Number(selectedTaskId.value))) {
     selectedTaskId.value = tasks.value.length ? Number(tasks.value[0].id) : null;
   }
+  return true;
 }
 
 async function syncProgress() {
@@ -577,7 +579,6 @@ async function syncProgress() {
       }
     }
     if (wasRunning && !p.running) {
-      progressPolling.sync();
       if (sameTask && p.updated_item) replaceItem(p.updated_item);
       await loadItems({ silent: true, preserveLoaded: true, reloadFeatured: true });
       if (p.error) toast.error(p.error);
@@ -596,7 +597,6 @@ async function startScrape() {
   try {
     const p = await runStrmScrape(selectedTaskId.value);
     progress.value = p;
-    progressPolling.sync();
     toast.success("已开始刮削");
   } catch (e) {
     toast.error(getApiErrorMessage(e, "启动刮削失败"));
@@ -614,9 +614,9 @@ async function stopScrape() {
 }
 
 async function refreshAll() {
-  await loadTasks();
-  if (!selectedTaskId.value) {
-    clearItemList();
+  const previousTask = selectedTaskId.value;
+  if (!(await loadTasks())) return;
+  if (!selectedTaskId.value || previousTask !== selectedTaskId.value) {
     await syncProgress();
     return;
   }
@@ -782,7 +782,6 @@ async function applyMatch() {
     });
     if (result.started) {
       progress.value = result.progress;
-      progressPolling.sync();
       toast.success("已开始后台重新匹配");
       closeRematch();
       return;
@@ -893,7 +892,6 @@ async function rescrapeItem(item: StrmScrapeItem) {
     });
     if (result.started) {
       progress.value = result.progress;
-      progressPolling.sync();
       toast.success("已开始后台重新刮削");
       return;
     }
@@ -937,6 +935,9 @@ watch(() => props.active, (active) => {
   if (!active) {
     closeWorkLocal(false);
     clearWorkQuery();
+  } else if (booted.value) {
+    if (!tasks.value.length) void loadTasks();
+    void syncProgress();
   }
 });
 
@@ -951,16 +952,15 @@ onMounted(async () => {
   window.addEventListener("keydown", onPosterPreviewKeydown, true);
   loading.value = true;
   try {
-    await loadTasks();
+    if (!(await loadTasks())) return;
     await syncProgress();
     if (selectedTaskId.value) {
       await loadItems();
     } else {
       clearItemList();
     }
-    booted.value = true;
-    progressPolling.sync();
   } finally {
+    booted.value = true;
     loading.value = false;
   }
 });
@@ -971,7 +971,6 @@ onUnmounted(() => {
   detailRequest += 1;
   featuredRequest += 1;
   window.removeEventListener("keydown", onPosterPreviewKeydown, true);
-  progressPolling.stop?.();
 });
 
 defineExpose({

@@ -1081,13 +1081,7 @@ const deleteButtonLabel = computed(() => {
 });
 
 async function handleSelectedToggle() {
-  const tasks = [...selectedToggleTasks.value];
-  if (!tasks.length) return;
-  if (taskPanelCategory.value === "upload") {
-    await handleToggleUploadTasks(tasks);
-    return;
-  }
-  for (const task of tasks) await handleUploadTaskPrimaryAction(task);
+  await handleToggleUploadTasks(selectedToggleTasks.value);
 }
 
 async function handleSelectedDelete() {

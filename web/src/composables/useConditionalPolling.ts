@@ -28,10 +28,6 @@ export function useConditionalPolling(options: {
     else stop();
   }
 
-  function isActive() {
-    return timer !== null;
-  }
-
   onActivated(() => {
     scopeActive = true;
     sync();
@@ -42,5 +38,5 @@ export function useConditionalPolling(options: {
   });
   onUnmounted(stop);
 
-  return { start, stop, sync, isActive };
+  return { start, stop, sync };
 }

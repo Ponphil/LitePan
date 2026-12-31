@@ -705,10 +705,7 @@ function clearSourceSelection() {
   scanSummary.value = null
   scanLimitReason.value = ''
   phaseStatus.value = ''
-  metrics.total = 0
-  metrics.ok = 0
-  metrics.no = 0
-  metrics.done = 0
+  resetMetrics()
 }
 
 function buildScanSummary(scan: ScanResult | null | undefined): ScanSummary | null {
@@ -929,6 +926,7 @@ function onPickerResolve(payload: PickerResolvePayload) {
         path: payload.path,
         ancestorIds: [],
       }]
+    clearSourceSelection();
     src.value = {
       accId: payload.accountId,
       accName: payload.accountName,
@@ -938,20 +936,19 @@ function onPickerResolve(payload: PickerResolvePayload) {
         ancestorIds: [...(item.ancestorIds || [])],
       })),
     };
-    srcTree.value = null;
-    probeFiles.value = [];
-    scanSummary.value = null;
-    scanLimitReason.value = '';
   } else {
+    if (dst.value?.accId === payload.accountId && dst.value.parentId === payload.parentId) return;
     dst.value = {
       accId: payload.accountId,
       accName: payload.accountName,
       parentId: payload.parentId,
       path: payload.path,
     };
+    decorateTree(srcTree.value);
+    resetMetrics(metrics.total);
   }
+  clearRelayNotice();
   dstTree.value = null;
-  resetMetrics();
 }
 
 async function scanSource(clearTree = true): Promise<ScanResult | null> {
@@ -1269,12 +1266,15 @@ async function start() {
 function decorateTree(nodes: CrossTransferTreeNode[] | null | undefined) {
   for (const n of nodes || []) {
     if (n.type === 'dir') {
-      n.open = true
+      n.open ??= true
       decorateTree(n.children)
     } else {
-      n.transferred = false
+      delete n.transferred
       delete n.skipped
-      if (n.eligible && n.reuse == null) delete n.reuse
+      delete n.relay
+      delete n.transferError
+      delete n.reuse
+      delete n.state
     }
   }
 }
@@ -1325,20 +1325,14 @@ function buildDstTree(results: TransferResult[], files: ProbeFile[]) {
   dstTree.value = tree.length ? tree : null
 }
 
-function resetMetrics() { metrics.total = 0; metrics.ok = 0; metrics.no = 0; metrics.done = 0 }
+function resetMetrics(total = 0) { metrics.total = total; metrics.ok = 0; metrics.no = 0; metrics.done = 0 }
 function reset() {
   if (running.value) return
   clearRelayNotice()
-  phaseStatus.value = ''
-  scanSummary.value = null
-  scanLimitReason.value = ''
-  src.value = null
+  clearSourceSelection()
   dst.value = null
-  srcTree.value = null
   dstTree.value = null
-  probeFiles.value = []
   barWidth.value = 0
-  resetMetrics()
 }
 
 function normalizeRouteDirection(route: CrossTransferRoute): CrossTransferRoute {
@@ -1489,6 +1483,7 @@ watch(showFooterScrollTips, (show) => {
 function activateUi() {
   if (uiActive) return
   uiActive = true
+  void loadAccounts()
   window.addEventListener('scroll', onSettingsReposition, true)
   window.addEventListener('resize', onSettingsReposition)
   if (showFooterScrollTips.value) startFooterTipTimer()
@@ -1507,7 +1502,7 @@ function deactivateUi() {
 onMounted(() => {
   loadCtSettings()
   loadRoutes()
-  loadAccounts()
+  activateUi()
   document.addEventListener('pointerdown', onDocPointerDown, true)
 })
 onActivated(activateUi)

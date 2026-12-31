@@ -5,7 +5,7 @@ import {
   confirmBatchUploadTaskDelete,
   confirmUploadTaskDelete,
 } from "@/composables/confirmUpload";
-import { getUploadTaskStableKey, isLocalUploadTask, buildUploadTaskBreadcrumb } from "@/composables/upload/uploadTaskFormatters";
+import { getUploadTaskDisplayStatus, getUploadTaskStableKey, isLocalUploadTask, buildUploadTaskBreadcrumb } from "@/composables/upload/uploadTaskFormatters";
 import type { UploadActionsCtx } from "@/composables/upload/useUploadPanelActions";
 import type { UploadTask } from "@/types/upload";
 
@@ -154,7 +154,8 @@ export function useUploadBatchActions(ctx: UploadActionsCtx, closePanel: () => v
   async function handleToggleUploadTasks(tasks: UploadTask[]) {
     const unique = [...new Map(tasks.map((task) => [String(task.task_id), task])).values()];
     if (!unique.length) return;
-    const resumeMode = unique.every((task) => ["paused", "failed", "canceled"].includes(String(task.status)));
+    const status = (task: UploadTask) => getUploadTaskDisplayStatus(task, store.pendingRemoteResumeTaskIds);
+    const resumeMode = unique.every((task) => ["paused", "failed", "canceled"].includes(status(task)));
     if (resumeMode) {
       for (const task of unique) {
         await resumeUploadTask(task, true);
@@ -164,7 +165,7 @@ export function useUploadBatchActions(ctx: UploadActionsCtx, closePanel: () => v
 
     const remote: UploadTask[] = [];
     for (const task of unique) {
-      if (!["pending", "running"].includes(String(task.status))) continue;
+      if (!["pending", "running"].includes(status(task))) continue;
       if (isLocalUploadTask(task) || isQueuedRemoteResumeTask(task)) {
         await pauseUploadTask(task, true);
         continue;

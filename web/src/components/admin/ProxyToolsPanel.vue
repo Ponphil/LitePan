@@ -10,7 +10,7 @@ import {
   type EmbyConfig,
   type EmbyConfigUpdate,
 } from "@/api/emby";
-import { fetchFnosConfig, saveFnosConfig, saveFnosManagement, testFnosConfig, testFnosManagement } from "@/api/fnos";
+import { type FnosConfig, fetchFnosConfig, saveFnosConfig, saveFnosManagement, testFnosConfig, testFnosManagement } from "@/api/fnos";
 import { confirm } from "@/composables/useConfirm";
 import { copyTextToClipboard, toast } from "@/composables/useToast";
 import AppButton from "@/components/base/AppButton.vue";
@@ -264,7 +264,7 @@ const fnosManagementTesting = ref(false);
 const fnosManagementReady = ref(false);
 const fnosPasswordMask = "********";
 const fnosManagement = reactive({ username: "", password: "" });
-const fnosForm = reactive<Record<string, string>>({
+const fnosForm = reactive({
   name: "飞牛影视",
   fnos_url: "",
   strm_path_maps: "",
@@ -272,33 +272,33 @@ const fnosForm = reactive<Record<string, string>>({
   direct_strm_clients: "Infuse",
 });
 
-function applyFnos(config: {
-  enabled?: boolean;
-  name?: string;
-  fnos_url?: string;
-  proxy_port?: string;
-  strm_path_maps?: string;
-  direct_strm_clients?: string;
-  proxy_url?: string;
-  running?: boolean;
-  last_error?: string;
-  admin_username?: string;
-  management_ready?: boolean;
-}) {
+const savedFnosForm = { ...fnosForm };
+
+function applyFnosManagement(config: FnosConfig) {
+  fnosManagementReady.value = config.management_ready;
+  fnosManagement.username = config.admin_username || "";
+  fnosManagement.password = config.management_ready ? fnosPasswordMask : "";
+}
+
+function applyFnos(config: FnosConfig) {
   fnosEnabled.value = Boolean(config.enabled);
   fnosRunning.value = Boolean(config.running);
   fnosProxyURL.value = config.proxy_url || "";
   fnosLastError.value = config.last_error || "";
-  fnosManagementReady.value = Boolean(config.management_ready);
-  fnosManagement.username = config.admin_username || "";
-  fnosManagement.password = fnosManagementReady.value ? fnosPasswordMask : "";
-  Object.assign(fnosForm, {
+  applyFnosManagement(config);
+  Object.assign(savedFnosForm, {
     name: config.name || "飞牛影视",
     fnos_url: config.fnos_url || "",
     strm_path_maps: config.strm_path_maps || "",
     proxy_port: config.proxy_port || "",
     direct_strm_clients: config.direct_strm_clients || "",
   });
+  Object.assign(fnosForm, savedFnosForm);
+}
+
+function cancelFnos() {
+  Object.assign(fnosForm, savedFnosForm);
+  fnosOpen.value = false;
 }
 
 async function testManagement() {
@@ -323,7 +323,7 @@ async function saveManagement() {
       username: fnosManagement.username,
       password: fnosManagement.password === fnosPasswordMask ? "" : fnosManagement.password,
     });
-    applyFnos(saved);
+    applyFnosManagement(saved);
     fnosManagementOpen.value = false;
     toast.success(saved.management_ready ? "飞牛影视管理权限已保存" : "飞牛影视管理权限已清除");
   } catch (error) {
@@ -382,11 +382,7 @@ async function saveFnos() {
   try {
     const saved = await saveFnosConfig({
       enabled: fnosEnabled.value,
-      name: fnosForm.name,
-      fnos_url: fnosForm.fnos_url,
-      proxy_port: fnosForm.proxy_port,
-      strm_path_maps: fnosForm.strm_path_maps,
-      direct_strm_clients: fnosForm.direct_strm_clients,
+      ...fnosForm,
     });
     applyFnos(saved);
     toast.success("飞牛影视反代配置已保存");
@@ -403,11 +399,7 @@ async function testFnos() {
   try {
     await testFnosConfig({
       enabled: fnosEnabled.value,
-      name: fnosForm.name,
-      fnos_url: fnosForm.fnos_url,
-      proxy_port: fnosForm.proxy_port,
-      strm_path_maps: fnosForm.strm_path_maps,
-      direct_strm_clients: fnosForm.direct_strm_clients,
+      ...fnosForm,
     });
     toast.success("飞牛影视连接成功");
   } catch (error) {
@@ -421,14 +413,7 @@ async function setFnosEnabled(enabled: boolean) {
   if (fnosSaving.value) return;
   fnosSaving.value = true;
   try {
-    const saved = await saveFnosConfig({
-      enabled,
-      name: fnosForm.name,
-      fnos_url: fnosForm.fnos_url,
-      proxy_port: fnosForm.proxy_port,
-      strm_path_maps: fnosForm.strm_path_maps,
-      direct_strm_clients: fnosForm.direct_strm_clients,
-    });
+    const saved = await saveFnosConfig({ ...savedFnosForm, enabled });
     applyFnos(saved);
     toast.success(enabled ? "飞牛影视反代已启用" : "飞牛影视反代已停用");
   } catch (error) {
@@ -564,7 +549,7 @@ onMounted(async () => {
       @test="testFnos"
       @copy="copyEndpoint(fnosProxyURL, fnosForm.proxy_port, fnosRunning)"
       @save="saveFnos"
-      @cancel="fnosOpen = false"
+      @cancel="cancelFnos"
     >
       <template #footer-actions>
         <AppButton variant="secondary" @click="fnosManagementOpen = true">

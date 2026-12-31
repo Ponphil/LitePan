@@ -414,7 +414,7 @@ const tasksPolling = useConditionalPolling({
   intervalMs: STRM_TASKS_POLL_MS,
   tickWhen: () => activeTab.value === STRM_TAB,
   onTick: () => loadTasks(true),
-  shouldPoll: () => activeTab.value === STRM_TAB && (hasScanningTasks() || tasksPolling.isActive()),
+  shouldPoll: () => activeTab.value === STRM_TAB && hasScanningTasks(),
 });
 
 const elapsedClock = useLiveElapsedClock();
@@ -692,16 +692,12 @@ function hasScanningTasks(): boolean {
   return tasks.value.some((t) => isStrmTaskScanning(t));
 }
 
-function syncTasksPolling() {
-  tasksPolling.sync();
-}
-
 async function loadTasks(quiet = false) {
   if (!quiet) refreshing.value = true;
   try {
     tasks.value = await fetchStrmTasks();
     void loadStartupRemaining();
-    syncTasksPolling();
+    tasksPolling.sync();
   } catch (e) {
     if (!quiet) toast.error(getApiErrorMessage(e, "加载 STRM 任务失败"));
   } finally {
@@ -877,6 +873,7 @@ async function finishPendingTaskCreate() {
   try {
     await finishCreateTask(body);
   } catch (e) {
+    resetStrmRepairFlow();
     toast.error(getApiErrorMessage(e, "创建任务失败"));
   } finally {
     submitting.value = false;
@@ -925,6 +922,7 @@ async function submitTask() {
     strmRepairResult.value = null;
     strmRepairPhase.value = "prompt";
   } catch (e) {
+    resetStrmRepairFlow();
     toast.error(getApiErrorMessage(e, "保存任务失败"));
   } finally {
     submitting.value = false;
@@ -955,7 +953,7 @@ async function handleRun(task: StrmTask, mode: StrmRunMode = "auto") {
     await runStrmTaskNow(task.id, mode);
     toast.success("已触发执行");
     await loadTasks(true);
-    tasksPolling.start();
+    if (activeTab.value === STRM_TAB) tasksPolling.start();
   } catch (e) {
     const msg = getApiErrorMessage(e, "执行失败");
     if (msg.includes("已加入执行队列") || msg.includes("启动退避")) {
@@ -974,10 +972,9 @@ async function handleForceStop(task: StrmTask) {
     await forceStopStrmTask(task.id);
     toast.success("任务已强制停止，下次调度不受影响");
     await loadTasks(true);
-    if (hasScanningTasks()) tasksPolling.start();
   } catch (e) {
     toast.error(getApiErrorMessage(e, "强制停止失败"));
-    if (hasScanningTasks()) tasksPolling.start();
+    tasksPolling.sync();
   }
 }
 
@@ -1004,7 +1001,7 @@ async function handleDelete(task: StrmTask) {
         tasks.value = tasks.value.filter((t) => t.id !== taskID);
       },
     });
-    syncTasksPolling();
+    tasksPolling.sync();
     toast.success(deleteStrmFiles ? "任务和 STRM 文件已删除" : "任务已删除");
   } catch (e) {
     toast.error(getApiErrorMessage(e, "删除失败"));
@@ -1134,7 +1131,7 @@ let activatedOnce = false;
 function activatePage() {
   pageActive = true;
   document.addEventListener("visibilitychange", onVisibilityChange);
-  if (activatedOnce && strmListReady.value) void loadTasks(true);
+  if (activatedOnce && activeTab.value === STRM_TAB && strmListReady.value) void loadTasks(true);
   activatedOnce = true;
   if (activeTab.value === STRM_TAB) tasksPolling.sync();
   scheduleBandGuide();
@@ -1231,11 +1228,14 @@ watch([bandGuideReady, bandGuideSeen, bandHidden, activeTab, bandIsMobile], () =
               </AppButton>
             </template>
           </TaskPanelHeader>
-          <CacheRetentionPanel
-            ref="retentionPanelRef"
-            @stats="cacheTaskStats = $event"
-            @startup="cacheStartupRemaining = $event"
-          />
+          <KeepAlive>
+            <CacheRetentionPanel
+              v-if="activeTab === CACHE_TAB"
+              ref="retentionPanelRef"
+              @stats="cacheTaskStats = $event"
+              @startup="cacheStartupRemaining = $event"
+            />
+          </KeepAlive>
         </section>
       </div>
     </div>
@@ -1440,7 +1440,9 @@ watch([bandGuideReady, bandGuideSeen, bandHidden, activeTab, bandIsMobile], () =
               </AppButton>
             </template>
           </TaskPanelHeader>
-          <MediaOrganizePanel ref="organizePanelRef" @stats="organizeTaskStats = $event" />
+          <KeepAlive>
+            <MediaOrganizePanel v-if="activeTab === ORGANIZE_TAB" ref="organizePanelRef" @stats="organizeTaskStats = $event" />
+          </KeepAlive>
         </section>
       </div>
     </div>
@@ -1453,27 +1455,30 @@ watch([bandGuideReady, bandGuideSeen, bandHidden, activeTab, bandIsMobile], () =
           @open-runs="automationPanelRef?.openRuns()"
           @dismiss="handleHideBand"
         />
-        <AutomationPanel
-          ref="automationPanelRef"
-          @signal-stats="automationSignalStats = $event"
-        >
-          <template #head-actions>
-            <BandMenuButton
-              :panel-hidden="bandHidden"
-              :show-settings="false"
-              @show-panel="handleShowBand"
-            />
-            <AppButton
-              v-if="automationPanelRef?.canOpenBuilder"
-              class="task-panel-primary-action"
-              type="button"
-              variant="primary"
-              @click="automationPanelRef?.openCreate()"
-            >
-              新增联动
-            </AppButton>
-          </template>
-        </AutomationPanel>
+        <KeepAlive>
+          <AutomationPanel
+            v-if="activeTab === AUTOMATION_TAB"
+            ref="automationPanelRef"
+            @signal-stats="automationSignalStats = $event"
+          >
+            <template #head-actions>
+              <BandMenuButton
+                :panel-hidden="bandHidden"
+                :show-settings="false"
+                @show-panel="handleShowBand"
+              />
+              <AppButton
+                v-if="automationPanelRef?.canOpenBuilder"
+                class="task-panel-primary-action"
+                type="button"
+                variant="primary"
+                @click="automationPanelRef?.openCreate()"
+              >
+                新增联动
+              </AppButton>
+            </template>
+          </AutomationPanel>
+        </KeepAlive>
       </div>
     </div>
 

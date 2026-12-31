@@ -290,14 +290,13 @@ export const useBrowserStore = defineStore("browser", () => {
     const previous = breadcrumb.value;
     const sameAccount = currentAccountId.value === accountId;
     if (!accounts.value.some((a) => a.id === accountId)) {
-      await ensureValidCurrentAccount();
-      if (currentAccountId.value === null) return;
-    } else {
-      const changedAccount = currentAccountId.value !== accountId;
-      setCurrentAccount(accountId);
-      if (changedAccount || favoritesAccountId.value !== accountId) {
-        await loadFavorites(accountId, { silent: true });
-      }
+      if (await ensureValidCurrentAccount()) await loadFiles(opts);
+      return;
+    }
+    setCurrentAccount(accountId);
+    if (!sameAccount || favoritesAccountId.value !== accountId) {
+      await loadFavorites(accountId, { silent: true });
+      if (currentAccountId.value !== accountId) return;
     }
     breadcrumb.value = crumbs.length ? cloneCrumbs(crumbs) : [ROOT];
     if (await loadFiles(opts)) return;
@@ -348,7 +347,7 @@ export const useBrowserStore = defineStore("browser", () => {
       if (!silent) toast.error(error.value);
       return false;
     } finally {
-      if (!silent && requestSeq === loadFilesSeq) loading.value = false;
+      if (requestSeq === loadFilesSeq) loading.value = false;
     }
   }
 

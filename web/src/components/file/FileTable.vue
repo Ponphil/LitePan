@@ -932,7 +932,7 @@ function handleHeaderMenuKeydown(event: KeyboardEvent) {
           >
             <span class="file-card-icon"><FileIcon :file="f" :size="40" /></span>
             <input
-              ref="renameInputRef"
+              :ref="bindRenameInput"
               v-model="renameDraft"
               class="inline-rename-input grid-rename-input"
               @compositionstart="renameComposing = true"
