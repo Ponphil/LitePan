@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import SvgIcon from "@/components/icons/SvgIcon.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import logo from "@/assets/logo.png";
+import compactLogo from "@/assets/logo-l.png";
 import AdminAccountChip from "@/components/admin/AdminAccountChip.vue";
 import AdminGlobalActions from "@/components/admin/AdminGlobalActions.vue";
 import AdminNavIcon from "@/components/admin/AdminNavIcon.vue";
@@ -99,7 +101,19 @@ function closeMobileDrawer() {
   mobileDrawerOpen.value = false;
 }
 
+let preloadTimer: number | undefined;
+
+function cancelPreload() {
+  window.clearTimeout(preloadTimer);
+}
+
+function schedulePreload(key: string) {
+  cancelPreload();
+  preloadTimer = window.setTimeout(() => emit("preload", key), 150);
+}
+
 function selectNav(key: string) {
+  cancelPreload();
   emit("update:modelValue", key);
   closeMobileDrawer();
 }
@@ -131,6 +145,7 @@ watch(mobileDrawerOpen, (open) => {
 });
 
 onBeforeUnmount(() => {
+  cancelPreload();
   window.removeEventListener("resize", syncViewport);
   window.removeEventListener("keydown", onKeydown);
   document.body.style.overflow = "";
@@ -165,7 +180,7 @@ onBeforeUnmount(() => {
           @click="!isMobile && toggleSidebar()"
         >
           <img
-            :src="sidebarCompact ? '/static/img/logo-l.png' : '/static/img/logo.png'"
+            :src="sidebarCompact ? compactLogo : logo"
             alt="LitePan"
             class="sidebar__logo"
           />
@@ -194,7 +209,8 @@ onBeforeUnmount(() => {
             }"
             :aria-current="item.key === modelValue ? 'page' : undefined"
             :disabled="lockedKeys?.includes(item.key)"
-            @pointerenter="emit('preload', item.key)"
+            @pointerenter="schedulePreload(item.key)"
+            @pointerleave="cancelPreload"
             @focus="emit('preload', item.key)"
             @click="selectNav(item.key)"
           >

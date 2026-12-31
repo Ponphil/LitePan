@@ -208,7 +208,7 @@ onMounted(async () => {
           <div class="light-fall__ray light-fall__ray--3"></div>
         </div>
         <div class="sky-plane">
-          <img src="/static/img/header-plane.png" alt="" />
+          <img src="@/assets/header-plane.png" alt="" />
         </div>
         <div class="beam-glow"></div>
         <div class="beam"></div>
@@ -335,7 +335,7 @@ onMounted(async () => {
     </div>
     <div class="header__inner container">
       <RouterLink to="/" class="header__brand">
-        <img src="/static/img/logo.png" alt="LitePan" class="header__logo" />
+        <img src="@/assets/logo.png" alt="LitePan" class="header__logo" />
       </RouterLink>
 
       <nav class="header__nav">

@@ -172,7 +172,6 @@ export function useStrmDirectoryPrompt(options: {
       }
       scheduleRefreshStatus();
     },
-    { deep: true },
   );
 
   onUnmounted(invalidateStatus);

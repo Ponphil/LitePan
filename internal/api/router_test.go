@@ -114,6 +114,30 @@ func TestSPAHandlerCompressedAsset(t *testing.T) {
 	})
 }
 
+func TestSPAIconCache(t *testing.T) {
+	for _, path := range []string{"/logos/local.png", "/favicon.ico"} {
+		serve := func(content, previous string) *httptest.ResponseRecorder {
+			handler := spaHandler(fstest.MapFS{path[1:]: {Data: []byte(content)}})
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("If-None-Match", previous)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			return w
+		}
+		first := serve("old", "")
+		tag := first.Header().Get("ETag")
+		if tag == "" || first.Header().Get("Cache-Control") != "no-cache" {
+			t.Fatalf("%s 缺少缓存校验头 %v", path, first.Header())
+		}
+		if same := serve("old", tag); same.Code != http.StatusNotModified || same.Body.Len() != 0 {
+			t.Fatalf("%s 未复用缓存，状态码 %d", path, same.Code)
+		}
+		if next := serve("new", tag); next.Code != http.StatusOK || next.Body.String() != "new" || next.Header().Get("ETag") == tag {
+			t.Fatalf("%s 同大小图标替换后未更新", path)
+		}
+	}
+}
+
 func TestAcceptsGzip(t *testing.T) {
 	tests := map[string]bool{
 		"gzip":            true,

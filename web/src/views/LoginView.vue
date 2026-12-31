@@ -157,7 +157,7 @@ async function handleForgotPassword() {
       <div class="form-card">
         <div class="form-header">
           <span class="brand-badge" aria-hidden="true">
-            <img src="/static/img/logo-l.png" alt="" class="brand-badge__logo" />
+            <img src="@/assets/logo-l.png" alt="" class="brand-badge__logo" />
           </span>
           <div class="form-heading">
             <h1 class="form-title">{{ needsTwoFactor ? "两步验证" : "欢迎回来" }}</h1>

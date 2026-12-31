@@ -1,15 +1,13 @@
 <script setup lang="ts">
-import { defineAsyncComponent, ref } from "vue";
+import { defineAsyncComponent, reactive, ref, watchEffect } from "vue";
+import { useRoute } from "vue-router";
 import AppTabBar from "@/components/base/AppTabBar.vue";
 import { useSectionTabRoute } from "@/composables/useSectionTabRoute";
 import { getAdminPageTabs } from "@/config/adminMenu";
 
-// 普传视图（默认）：先下载后上传的整目录搬家。
 const CrossDrivePlainTransfer = defineAsyncComponent(
   () => import("@/components/admin/CrossDrivePlainTransfer.vue"),
 );
-// 秒传视图：沿用原「跨盘秒传」完整交互（scan/probe/execute + 兜底 relay），
-// 懒加载避免普传首屏拉取大组件；v-show 保活两边的状态。
 const CrossDriveTransfer = defineAsyncComponent(
   () => import("@/components/admin/CrossDriveTransfer.vue"),
 );
@@ -20,6 +18,12 @@ const RAPID_TAB = "rapid";
 const tabs = getAdminPageTabs("cross-transfer");
 
 const { activeTab, setActiveTab } = useSectionTabRoute(PLAIN_TAB, [PLAIN_TAB, RAPID_TAB]);
+const route = useRoute();
+const tabsVisited = reactive<Record<string, boolean>>({});
+watchEffect(() => {
+  // 页面由 KeepAlive 保留，离开时其他页面的 tab 变化不应触发首次加载。
+  if (route.query.page === "cross-transfer") tabsVisited[activeTab.value] = true;
+});
 
 const rapidViewRef = ref<{ openMatrix: () => void; hasRoute: boolean; routeBusy: boolean } | null>(null);
 </script>
@@ -51,10 +55,10 @@ const rapidViewRef = ref<{ openMatrix: () => void; hasRoute: boolean; routeBusy:
       </template>
     </AppTabBar>
     <div v-show="activeTab === PLAIN_TAB" class="ctp-pane">
-      <CrossDrivePlainTransfer />
+      <CrossDrivePlainTransfer v-if="tabsVisited[PLAIN_TAB]" />
     </div>
     <div v-show="activeTab === RAPID_TAB" class="ctp-pane">
-      <CrossDriveTransfer ref="rapidViewRef" />
+      <CrossDriveTransfer v-if="tabsVisited[RAPID_TAB]" ref="rapidViewRef" />
     </div>
   </div>
 </template>

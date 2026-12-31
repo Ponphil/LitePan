@@ -279,7 +279,8 @@ export const useBrowserStore = defineStore("browser", () => {
     }
     setCurrentAccount(id);
     breadcrumb.value = [ROOT];
-    await Promise.all([loadFiles(), loadFavorites(id, { silent: true })]);
+    void loadFavorites(id, { silent: true });
+    await loadFiles();
   }
 
   async function openDirectory(
@@ -296,8 +297,7 @@ export const useBrowserStore = defineStore("browser", () => {
     }
     setCurrentAccount(accountId);
     if (!sameAccount || favoritesAccountId.value !== accountId) {
-      await loadFavorites(accountId, { silent: true });
-      if (currentAccountId.value !== accountId) return;
+      void loadFavorites(accountId, { silent: true });
     }
     breadcrumb.value = crumbs.length ? cloneCrumbs(crumbs) : [ROOT];
     if (await loadFiles(opts)) return;

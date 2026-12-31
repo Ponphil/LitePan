@@ -128,7 +128,7 @@ async function resetDefault() {
               :data-preview-size="draftAppearance.size"
             >
               <div class="preview__brand">
-                <img src="/static/img/logo.png" alt="">
+                <img src="@/assets/logo.png" alt="">
               </div>
               <div class="preview__nav">
                 <div

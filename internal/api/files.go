@@ -1,6 +1,7 @@
 package api
 
 import (
+	"compress/gzip"
 	"net/http"
 	"net/url"
 	"strings"
@@ -49,6 +50,27 @@ func (h *Handler) listFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.strm != nil && path != "" && parent != "" {
 		h.strm.ReconcileDirCache(r.Context(), accID, parent, path, items)
+	}
+	writeBrowserFileList(w, r, parent, items)
+}
+
+type gzipFileListWriter struct {
+	http.ResponseWriter
+	body *gzip.Writer
+}
+
+func (w gzipFileListWriter) Write(p []byte) (int, error) {
+	return w.body.Write(p)
+}
+
+func writeBrowserFileList(w http.ResponseWriter, r *http.Request, parent string, items []domain.FileItem) {
+	w.Header().Add("Vary", "Accept-Encoding")
+	// 按条数估算大小，避免为了决定是否压缩而额外编码整份目录。
+	if len(items) >= 64 && acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		w.Header().Set("Content-Encoding", "gzip")
+		body, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+		defer body.Close()
+		w = gzipFileListWriter{w, body}
 	}
 	writeFileList(w, parent, items)
 }

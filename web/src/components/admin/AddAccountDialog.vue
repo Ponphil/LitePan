@@ -413,7 +413,7 @@ function handleClose() {
                   <span class="connection-node__app-icon" aria-hidden="true">
                     <img
                       class="connection-node__app-logo"
-                      src="/static/img/logo-l.png"
+                      src="@/assets/logo-l.png"
                       alt=""
                       draggable="false"
                     />

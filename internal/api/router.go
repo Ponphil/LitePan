@@ -2,7 +2,9 @@ package api
 
 import (
 	"compress/gzip"
+	"crypto/sha256"
 	"embed"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -601,6 +603,14 @@ func davBypass(dav http.Handler, next http.Handler) http.Handler {
 func spaHandler(fsys fs.FS) http.Handler {
 	fileServer := http.FileServer(http.FS(fsys))
 	index, _ := fs.ReadFile(fsys, "index.html")
+	// 内嵌文件没有修改时间，用内容校验固定路径的图标，交给 FileServer 处理 304。
+	icons, _ := fs.Glob(fsys, "logos/*.png")
+	iconETags := make(map[string]string, len(icons)+1)
+	for _, name := range append(icons, "favicon.ico") {
+		if data, err := fs.ReadFile(fsys, name); err == nil {
+			iconETags[name] = fmt.Sprintf(`"%x"`, sha256.Sum256(data))
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upath := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		if upath == "" {
@@ -608,6 +618,9 @@ func spaHandler(fsys fs.FS) http.Handler {
 		}
 		if _, statErr := fs.Stat(fsys, upath); statErr == nil {
 			setStaticCacheHeader(w, upath)
+			if tag := iconETags[upath]; tag != "" {
+				w.Header().Set("ETag", tag)
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}

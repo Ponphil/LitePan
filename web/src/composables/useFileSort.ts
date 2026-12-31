@@ -31,14 +31,6 @@ function saveSortState(accountKey: string, key: SortKey, order: SortOrder) {
   localStorage.setItem(`${STORAGE_PREFIX}${accountKey}`, JSON.stringify({ key, order }));
 }
 
-export function sortFileItems(
-  items: FileItem[],
-  sortKey: SortKey,
-  sortOrder: SortOrder,
-): FileItem[] {
-  return [...items].sort((a, b) => compareFiles(a, b, sortKey, sortOrder));
-}
-
 function compareFiles(a: FileItem, b: FileItem, sortKey: SortKey, sortOrder: SortOrder): number {
   if (a.is_dir && !b.is_dir) return -1;
   if (!a.is_dir && b.is_dir) return 1;
@@ -89,7 +81,8 @@ export function useFileSort(
   }
 
   function applySort() {
-    files.value = sortFileItems(files.value, sortKey.value, sortOrder.value);
+    // 目录内容变化时才替换列表，排序保留引用，避免重复触发 STRM 检测。
+    files.value.sort((a, b) => compareFiles(a, b, sortKey.value, sortOrder.value));
   }
 
   function sortBy(key: SortKey, order?: SortOrder) {

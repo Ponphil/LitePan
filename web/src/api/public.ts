@@ -12,8 +12,14 @@ export interface CacheHitRateResult {
   hit_rate: number;
 }
 
+let systemConfigRequest: Promise<PublicSystemConfig> | undefined;
+
 export const publicApi = {
   listAccounts: () => http.get<Account[]>("/public/accounts"),
-  systemConfig: () => http.get<PublicSystemConfig>("/public/system-config"),
+  systemConfig() {
+    return systemConfigRequest ??= http.get<PublicSystemConfig>("/public/system-config").finally(() => {
+      systemConfigRequest = undefined;
+    });
+  },
   cacheHitRate: () => http.get<CacheHitRateResult>("/public/cache/hit-rate"),
 };

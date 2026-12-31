@@ -269,7 +269,7 @@ onBeforeUnmount(() => {
           <div class="hero__top">
             <img
               class="hero__logo"
-              src="/static/img/logo.png"
+              src="@/assets/logo.png"
               :alt="APP_NAME"
               height="22"
               draggable="false"
