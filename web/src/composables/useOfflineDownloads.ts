@@ -1,4 +1,4 @@
-import { computed, onUnmounted, ref, type Ref } from "vue";
+import { computed, onScopeDispose, ref, type Ref } from "vue";
 import { offlineDownloadApi } from "@/api/offlineDownload";
 import { getApiErrorMessage } from "@/api/client";
 import { resolveTaskBreadcrumb } from "@/composables/upload/uploadTaskFormatters";
@@ -43,6 +43,7 @@ export function useOfflineDownloads(deps: Deps) {
   const tasks = ref<OfflineDownloadTask[]>([]);
   const loading = ref(false);
   let pollTimer: number | undefined;
+  let disposed = false;
   let capabilityRequest = 0;
 
   const activeTasks = computed(() => tasks.value.filter((task) => activeStatuses.has(task.status)));
@@ -78,6 +79,7 @@ export function useOfflineDownloads(deps: Deps) {
   }
 
   function registerTasks(created: OfflineDownloadTask[]) {
+    if (disposed) return;
     const byId = new Map(tasks.value.map((task) => [task.task_id, task]));
     for (const task of created) byId.set(task.task_id, task);
     tasks.value = [...byId.values()].sort((a, b) => b.created_at - a.created_at);
@@ -99,12 +101,14 @@ export function useOfflineDownloads(deps: Deps) {
   }
 
   async function fetchTasks(refresh = true, quiet = false) {
+    if (disposed) return;
     if (!quiet) loading.value = true;
     try {
       const next = await offlineDownloadApi.listTasks(refresh);
+      if (disposed) return;
       await replaceTasks(next);
     } catch (error) {
-      if (!quiet) toast.error(getApiErrorMessage(error, "离线下载任务加载失败"));
+      if (!disposed && !quiet) toast.error(getApiErrorMessage(error, "离线下载任务加载失败"));
     } finally {
       if (!quiet) loading.value = false;
       ensurePolling();
@@ -158,6 +162,7 @@ export function useOfflineDownloads(deps: Deps) {
   }
 
   function ensurePolling() {
+    if (disposed) return;
     if (pollTimer !== undefined) window.clearTimeout(pollTimer);
     pollTimer = undefined;
     if (activeTasks.value.length === 0) return;
@@ -240,7 +245,8 @@ export function useOfflineDownloads(deps: Deps) {
     return `${value.toFixed(digits)} ${units[unitIndex]}`;
   }
 
-  onUnmounted(() => {
+  onScopeDispose(() => {
+    disposed = true;
     if (pollTimer !== undefined) window.clearTimeout(pollTimer);
   });
 

@@ -32,9 +32,6 @@ export function useUploadPanelActions(ctx: UploadActionsCtx) {
       store.taskPanelCategory.value = "upload";
     }
     stream.connectUploadTaskStream();
-    if (typeof EventSource === "undefined") {
-      stream.startUploadTaskPolling();
-    }
   }
 
   function closeUploadTaskPanel() {

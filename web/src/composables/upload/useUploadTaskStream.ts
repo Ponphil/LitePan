@@ -12,6 +12,7 @@ export function useUploadTaskStream(deps: UploadTaskDeps, store: UploadTaskStore
   const refreshedSuccessfulTaskKeys = new Set<string>();
   let keepPollingUntil = 0;
   let uploadAuthDenied = false;
+  let disposed = false;
 
   function isAdminAuthError(error: unknown) {
     return error instanceof ApiError && error.status === 401 && error.errorType === "ADMIN_AUTH_REQUIRED";
@@ -72,16 +73,17 @@ export function useUploadTaskStream(deps: UploadTaskDeps, store: UploadTaskStore
   }
 
   async function fetchUploadTasks() {
+    if (disposed) return;
     try {
       const tasks = await uploadApi.listTasks();
+      if (disposed) return;
       store.replaceRemoteUploadTasks(tasks);
       uploadAuthDenied = false;
       store.pruneLocalUploadTasksByStableKeys(tasks.map((task) => getUploadTaskStableKey(task)));
       refreshCurrentDirectoryForNewSuccess(tasks);
       if (!store.uploadTaskPanelOpen.value) {
         if (hasActiveTransferTasks() || Date.now() < keepPollingUntil) {
-          if (typeof EventSource === "undefined") startUploadTaskPolling();
-          else connectUploadTaskStream();
+          connectUploadTaskStream();
         } else {
           disconnectUploadTaskStream();
           stopUploadTaskPolling();
@@ -89,6 +91,7 @@ export function useUploadTaskStream(deps: UploadTaskDeps, store: UploadTaskStore
       }
       await hooks.startScheduler();
     } catch (e) {
+      if (disposed) return;
       if (isAdminAuthError(e)) {
         uploadAuthDenied = true;
         disconnectUploadTaskStream();
@@ -100,15 +103,14 @@ export function useUploadTaskStream(deps: UploadTaskDeps, store: UploadTaskStore
   }
 
   function startUploadTaskPolling() {
-    if (uploadTaskPollingTimer || uploadTaskEventSource || uploadAuthDenied) return;
+    if (disposed || uploadTaskPollingTimer || uploadTaskEventSource || uploadAuthDenied) return;
     uploadTaskPollingTimer = setInterval(() => void fetchUploadTasks(), 2000);
   }
 
   // bumpKeepPolling 在上传受理后保持一段时间的轮询，避免任务尚未创建出来时轮询被停止。
   function bumpKeepPolling(ms = 60000) {
     keepPollingUntil = Date.now() + ms;
-    if (typeof EventSource === "undefined") startUploadTaskPolling();
-    else connectUploadTaskStream();
+    connectUploadTaskStream();
   }
 
   function stopUploadTaskPolling() {
@@ -119,7 +121,7 @@ export function useUploadTaskStream(deps: UploadTaskDeps, store: UploadTaskStore
   }
 
   function connectUploadTaskStream() {
-    if (uploadTaskEventSource || uploadAuthDenied) return;
+    if (disposed || uploadTaskEventSource || uploadAuthDenied) return;
     if (typeof EventSource === "undefined") {
       startUploadTaskPolling();
       return;
@@ -127,6 +129,7 @@ export function useUploadTaskStream(deps: UploadTaskDeps, store: UploadTaskStore
     const es = new EventSource("/api/files/upload/tasks/stream");
     uploadTaskEventSource = es;
     es.addEventListener("tasks", (ev) => {
+      if (uploadTaskEventSource !== es) return;
       try {
         const payload = JSON.parse(ev.data || "{}") as {
           kind?: "snapshot" | "delta";
@@ -151,18 +154,18 @@ export function useUploadTaskStream(deps: UploadTaskDeps, store: UploadTaskStore
         console.error(e);
       }
     });
-    es.onopen = () => stopUploadTaskPolling();
+    es.onopen = () => {
+      if (uploadTaskEventSource === es) stopUploadTaskPolling();
+    };
     es.onerror = () => {
+      if (uploadTaskEventSource !== es) return;
       disconnectUploadTaskStream();
       if (uploadAuthDenied) return;
       startUploadTaskPolling();
-      if (!uploadTaskSseReconnectTimer) {
-        uploadTaskSseReconnectTimer = setTimeout(() => {
-          uploadTaskSseReconnectTimer = null;
-          if (uploadAuthDenied) return;
-          connectUploadTaskStream();
-        }, 3000);
-      }
+      uploadTaskSseReconnectTimer = setTimeout(() => {
+        uploadTaskSseReconnectTimer = null;
+        connectUploadTaskStream();
+      }, 3000);
     };
   }
 
@@ -180,6 +183,7 @@ export function useUploadTaskStream(deps: UploadTaskDeps, store: UploadTaskStore
   }
 
   function cleanupUploadTasks() {
+    disposed = true;
     store.localUploadTaskControllers.forEach((c) => c.abort());
     store.localUploadTaskControllers.clear();
     store.localUploadTaskPayloads.clear();
