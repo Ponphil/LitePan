@@ -516,3 +516,46 @@ func TestFilterSettingsConfigsDropsTwoFactorAndStrmKeys(t *testing.T) {
 		t.Fatalf("普通设置不应被过滤：%#v", got)
 	}
 }
+
+func TestInvalidStagingDoesNotReplaceDatabaseOrBlockStartup(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	for _, kind := range []string{"bad-json", "missing", "corrupt"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			opts := ApplyOptions{DataDir: dir, DBPath: filepath.Join(dir, "current.db")}
+			path := filepath.Join(dir, "restore", "restore.pending")
+			stage := filepath.Join(dir, "restore", "staging", id, "database")
+			if err := os.MkdirAll(stage, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(opts.DBPath, []byte("original"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			plan := pendingPlan{ID: id, SourceID: id, StageDir: id, Scope: ScopeFull, Version: 1}
+			if err := writeJSONAtomic(path, plan); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "bad-json" {
+				if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if kind == "corrupt" {
+				if err := os.WriteFile(filepath.Join(stage, "litepan.db"), []byte(strings.Repeat("bad", 1024)), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, want := range []string{StateRestoreRejected, StateIdle} {
+				if st, err := ApplyPending(t.Context(), opts); err != nil || st.State != want {
+					t.Fatalf("%+v %v", st, err)
+				}
+			}
+			if b, err := os.ReadFile(opts.DBPath); err != nil || string(b) != "original" {
+				t.Fatal("原数据库发生变化")
+			}
+			if _, err := os.Stat(path + ".invalid"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

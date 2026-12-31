@@ -43,33 +43,66 @@ func ApplyPending(ctx context.Context, opts ApplyOptions) (Status, error) {
 	if log == nil {
 		log = slog.Default()
 	}
+	// 仅隔离尚未动用现有数据且已确认无效的恢复，保留暂存目录供检查。
+	reject := func(reason string) (Status, error) {
+		result := restoreResult{State: StateRestoreRejected, Message: reason + "，已保留当前数据，请重新准备恢复", UpdatedAt: nowText()}
+		if err := writeJSONAtomic(resultPath, result); err != nil {
+			return Status{}, err
+		}
+		if err := os.Rename(pendingPath, pendingPath+".invalid"); err != nil {
+			return Status{}, err
+		}
+		log.Error("备份恢复预检失败", "reason", reason)
+		return statusFromResult(result), nil
+	}
 	var plan pendingPlan
 	if err := readJSONFile(pendingPath, &plan); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Status{State: StateIdle}, nil
 		}
-		return Status{}, fmt.Errorf("read pending restore: %w", err)
+		if _, ok := errors.AsType[*os.PathError](err); ok {
+			return Status{}, fmt.Errorf("read pending restore: %w", err)
+		}
+		return reject("恢复清单解析失败")
 	}
 	if !plan.valid() || (plan.Scope != ScopeSettings && plan.Scope != ScopeFull) {
-		return Status{}, fmt.Errorf("pending restore manifest is invalid")
+		return reject("恢复清单无效")
 	}
 	stageDir := filepath.Join(restoreDir, "staging", plan.StageDir)
 	if plan.Scope == ScopeFull {
-		if err := prepareRestoreDatabase(ctx, filepath.Join(stageDir, "database", "litepan.db"), nil, nil); err != nil {
+		stagedDB := filepath.Join(stageDir, "database", "litepan.db")
+		// SQLite 打开缺失的文件时会创建空库，必须先检查原文件。
+		info, err := os.Stat(stagedDB)
+		if err != nil && !os.IsNotExist(err) {
+			return Status{}, err
+		}
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return reject("待恢复数据库缺失或为空")
+		}
+		if err := prepareRestoreDatabase(ctx, stagedDB, nil, nil); err != nil {
+			if store.IsCorruptDatabase(err) {
+				return reject("待恢复数据库已损坏")
+			}
 			return Status{}, fmt.Errorf("validate staged restore: %w", err)
 		}
 	} else if plan.ReplaceSecret || plan.ReplaceFavs {
-		return Status{}, fmt.Errorf("settings restore cannot replace secret or favorites")
+		return reject("设置恢复不能替换密钥或收藏夹")
 	}
 	if plan.ReplaceSecret {
 		secret, err := os.ReadFile(filepath.Join(stageDir, "data", "secret.key"))
-		if err != nil || len(secret) < 16 || len(secret) > 4096 {
-			return Status{}, fmt.Errorf("staged secret.key is invalid")
+		if err != nil && !os.IsNotExist(err) {
+			return Status{}, err
+		}
+		if len(secret) < 16 || len(secret) > 4096 {
+			return reject("待恢复密钥缺失或无效")
 		}
 	}
 	if plan.ReplaceFavs {
 		if _, err := readFavoritesOrEmpty(filepath.Join(stageDir, "data", "litepan_favorites.json")); err != nil {
-			return Status{}, fmt.Errorf("staged favorites are invalid: %w", err)
+			if _, ok := errors.AsType[*os.PathError](err); ok {
+				return Status{}, err
+			}
+			return reject("待恢复收藏夹数据无效")
 		}
 	}
 

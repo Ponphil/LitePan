@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -312,7 +313,37 @@ func (s *Service) root(name string) (string, error) {
 	}
 }
 
-func (s *Service) target(rootName, relative string) (string, string, error) {
+var (
+	scrapeIndexName = regexp.MustCompile("^[1-9][0-9]*[.]sqlite(-wal|-shm)?$")
+	offlineTaskName = regexp.MustCompile("^[A-Fa-f0-9]{16}$")
+)
+
+func (s *Service) cleanupAllowed(ctx context.Context, rootName, full string, parts []string, tree bool) bool {
+	if strings.TrimSpace(rootName) == "strm" {
+		return parts[0] != "@聚合" && absolutePath(s.opts.StrmDir) != absolutePath(s.opts.DataDir)
+	}
+	if len(parts) == 2 {
+		switch parts[0] {
+		case "log":
+			return !tree
+		case "upload_tasks":
+			return true
+		case "strmscrape":
+			return !tree && scrapeIndexName.MatchString(parts[1])
+		}
+	}
+	if tree && offlineTaskName.MatchString(filepath.Base(full)) && s.opts.OfflineFacts != nil {
+		roots, _ := s.opts.OfflineFacts(ctx)
+		for _, root := range roots {
+			if filepath.Dir(full) == absolutePath(root) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Service) target(ctx context.Context, rootName, relative string, tree bool) (string, string, error) {
 	root, err := s.root(rootName)
 	if err != nil {
 		return "", "", err
@@ -327,6 +358,9 @@ func (s *Service) target(rootName, relative string) (string, string, error) {
 	}
 	current := root
 	parts := strings.Split(rel, string(filepath.Separator))
+	if !s.cleanupAllowed(ctx, rootName, full, parts, tree) {
+		return "", "", domain.Errorf(domain.CodePermissionDenied, "目标不在允许清理的范围内")
+	}
 	for index, part := range parts {
 		current = filepath.Join(current, part)
 		info, err := os.Lstat(current)
@@ -347,7 +381,7 @@ func (s *Service) target(rootName, relative string) (string, string, error) {
 }
 
 func (s *Service) validateTarget(ctx context.Context, rootName, relative string, sizeBytes, modifiedUnixNano int64) (string, os.FileInfo, error) {
-	_, full, err := s.target(rootName, relative)
+	_, full, err := s.target(ctx, rootName, relative, false)
 	if err != nil {
 		return "", nil, err
 	}
@@ -372,7 +406,7 @@ func (s *Service) validateTarget(ctx context.Context, rootName, relative string,
 }
 
 func (s *Service) validateTreeTarget(ctx context.Context, rootName, relative, fingerprint string, sizeBytes, fileCount, dirCount int64) (string, int64, error) {
-	_, full, err := s.target(rootName, relative)
+	_, full, err := s.target(ctx, rootName, relative, true)
 	if err != nil {
 		return "", 0, err
 	}
@@ -436,11 +470,15 @@ func (s *Service) activePaths(ctx context.Context) ([]string, error) {
 		out = append(out, absolutePaths(s.opts.UploadActivePaths())...)
 	}
 	if s.opts.StrmFacts != nil {
-		_, paths, err := s.opts.StrmFacts(ctx)
+		tasks, paths, err := s.opts.StrmFacts(ctx)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, absolutePaths(paths)...)
+		for _, task := range tasks {
+			index := filepath.Join(absolutePath(s.opts.DataDir), "strmscrape", fmt.Sprintf("%d.sqlite", task.ID))
+			out = append(out, index, index+"-wal", index+"-shm")
+		}
 	}
 	if s.opts.OfflineFacts != nil {
 		_, paths := s.opts.OfflineFacts(ctx)

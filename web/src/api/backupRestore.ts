@@ -2,7 +2,7 @@ import { ApiError, http } from "./client";
 import type { ApiResp } from "./types";
 
 export type BackupScope = "settings" | "full";
-export type RestoreState = "idle" | "waiting_restart" | "restore_success" | "restore_rollback";
+export type RestoreState = "idle" | "waiting_restart" | "restore_success" | "restore_rollback" | "restore_rejected";
 
 export interface BackupRecord {
   id: string;

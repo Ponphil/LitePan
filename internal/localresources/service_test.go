@@ -364,3 +364,15 @@ func TestMaintainDatabaseVacuum(t *testing.T) {
 		t.Fatalf("vacuum noop result = %+v, calls=%d, err=%v", result, db.vacuumCalls, err)
 	}
 }
+
+func TestCleanupScope(t *testing.T) {
+	s, _ := testService(t)
+	for _, path := range []string{"litepan.db", "secret.key", "backups/one", "plugins/a", "log/../restore/x", "strmscrape/other"} {
+		if _, _, err := s.target(t.Context(), "data", path, false); err == nil || !strings.Contains(err.Error(), "允许清理") {
+			t.Errorf("未拒绝 %q: %v", path, err)
+		}
+	}
+	if _, _, err := s.target(t.Context(), "strm", "@聚合/movie", true); err == nil || !strings.Contains(err.Error(), "允许清理") {
+		t.Fatal(err)
+	}
+}

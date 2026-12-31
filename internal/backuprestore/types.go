@@ -10,6 +10,7 @@ const (
 	StateIdle            = "idle"
 	StateWaitingRestart  = "waiting_restart"
 	StateRestoreSuccess  = "restore_success"
+	StateRestoreRejected = "restore_rejected"
 	StateRestoreRollback = "restore_rollback"
 )
 

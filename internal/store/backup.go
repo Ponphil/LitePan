@@ -2,11 +2,26 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 	"os"
 	"path/filepath"
 	"sort"
 )
+
+var errIntegrity = errors.New("sqlite integrity check failed")
+
+func IsCorruptDatabase(err error) bool {
+	if e, ok := errors.AsType[*sqlite.Error](err); ok {
+		switch e.Code() & 0xff {
+		case sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
+			return true
+		}
+	}
+	return errors.Is(err, errIntegrity)
+}
 
 // BackupCounts 是备份确认页需要的业务数量摘要。
 type BackupCounts struct {
@@ -76,7 +91,7 @@ func (db *DB) IntegrityCheck(ctx context.Context) error {
 			return fmt.Errorf("read sqlite integrity result: %w", err)
 		}
 		if result != "ok" {
-			return fmt.Errorf("sqlite integrity check failed: %s", result)
+			return fmt.Errorf("%w: %s", errIntegrity, result)
 		}
 	}
 	return rows.Err()
