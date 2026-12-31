@@ -8,12 +8,14 @@ import {
   type AIOrganizeInstanceUpdate,
 } from "@/api/cloudTools";
 import { toast } from "@/composables/useToast";
+import { useSettingsLoad } from "@/composables/useSettingsLoad";
 import AppButton from "@/components/base/AppButton.vue";
 import ToolCard from "@/components/admin/ToolCard.vue";
 import ProxyWorkspace, { type ProxyField, type ProxyWorkspaceItem } from "@/components/admin/ProxyWorkspace.vue";
 
 const props = withDefaults(defineProps<{ searchQuery?: string }>(), { searchQuery: "" });
 
+const { loading, loaded, runLoad } = useSettingsLoad();
 const aiConfig = ref<AIOrganizeConfig>({ enabled: false, items: [] });
 const aiOpen = ref(false);
 const aiSaving = ref(false);
@@ -28,7 +30,7 @@ const aiDraft = reactive<Record<string, string>>({
 });
 
 const defaultInstance = computed(() => aiConfig.value.items.find((item) => item.default) || null);
-const activeConfigName = computed(() => defaultInstance.value?.name || "");
+const activeConfigName = computed(() => defaultInstance.value?.name || "待配置");
 const selectedInstance = computed(() =>
   aiConfig.value.items.find((item) => item.id === aiSelectedID.value) || null,
 );
@@ -82,12 +84,10 @@ function configComplete(values: Record<string, string>) {
   return Boolean(values.base_url.trim() && values.api_key.trim() && values.model.trim());
 }
 
-async function load() {
-  try {
+function load() {
+  return runLoad(async () => {
     aiConfig.value = await aiOrganizeApi.getConfig();
-  } catch (e) {
-    toast.error(getApiErrorMessage(e, "加载 AI 配置失败"));
-  }
+  }, "加载 AI 配置失败");
 }
 
 onMounted(load);
@@ -257,7 +257,7 @@ function configCompleteFromInstances(items: AIOrganizeInstanceUpdate[]) {
       driver="目录整理 · 低置信作品补判"
       logo-src="/logos/AI.png"
       logo-alt="AI"
-      :stat-value="activeConfigName || '待配置'"
+      :stat-value="loaded ? activeConfigName : loading ? '—' : '读取失败'"
       :compact-stat="true"
     >
       <template #toggle>
@@ -266,7 +266,7 @@ function configCompleteFromInstances(items: AIOrganizeInstanceUpdate[]) {
           type="button"
           :class="{ on: aiConfig.enabled }"
           :aria-label="aiConfig.enabled ? '停用 AI 辅助识别' : '启用 AI 辅助识别'"
-          :disabled="aiSaving"
+          :disabled="!loaded || aiSaving"
           title="启用 / 停用"
           @click="toggleEnabled"
         >
@@ -284,9 +284,10 @@ function configCompleteFromInstances(items: AIOrganizeInstanceUpdate[]) {
       </template>
       将内置规则无法识别或置信度较低的作品交给 AI 补判，调用失败时自动回退原有识别流程。
       <template #actions>
-        <AppButton size="sm" variant="secondary" :disabled="aiSaving" @click="openWorkspace">
+        <AppButton v-if="loaded" size="sm" variant="secondary" :disabled="aiSaving" @click="openWorkspace">
           模型设置
         </AppButton>
+        <AppButton v-else size="sm" :disabled="loading" @click="load">{{ loading ? "加载中…" : "重试" }}</AppButton>
       </template>
     </ToolCard>
 

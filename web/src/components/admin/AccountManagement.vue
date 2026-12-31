@@ -10,7 +10,9 @@ import { confirm } from "@/composables/useConfirm";
 import { useAdminPageLoading } from "@/composables/useAdminLoadingBar";
 import { findDustTarget, useDustRemoval } from "@/composables/useDustRemoval";
 import { getAdminPageTabs } from "@/config/adminMenu";
+import AppButton from "@/components/base/AppButton.vue";
 import AppTabBar from "@/components/base/AppTabBar.vue";
+import AdminEmptyState from "./AdminEmptyState.vue";
 import AccountCard from "./AccountCard.vue";
 import AddAccountDialog from "./AddAccountDialog.vue";
 
@@ -22,6 +24,7 @@ const editing = ref<Account | null>(null);
 const accountsGrid = ref<HTMLElement | null>(null);
 const { removeWithDust } = useDustRemoval();
 const tabs = getAdminPageTabs("accounts");
+const loadError = ref("");
 const initialLoading = computed(() => loading.value && !accounts.value.length);
 useAdminPageLoading("accounts", initialLoading);
 
@@ -90,11 +93,19 @@ async function refreshProfile(account: Account) {
 }
 
 let refreshTimer: number | undefined;
-onMounted(async () => {
-  await store.loadAccounts();
-  store.loadDrivers();
-  refreshTimer = window.setTimeout(() => store.loadAccounts(), 1200);
-});
+async function loadAccounts() {
+  loadError.value = "";
+  try {
+    await store.loadAccounts();
+  } catch (e) {
+    loadError.value = getApiErrorMessage(e, "账号列表加载失败");
+    return;
+  }
+  void store.loadDrivers().catch((e) => toast.error(getApiErrorMessage(e, "驱动列表加载失败")));
+  // 补读后台刷新的账号资料，失败时保留刚加载的列表。
+  refreshTimer = window.setTimeout(() => store.loadAccounts().catch(() => {}), 1200);
+}
+onMounted(loadAccounts);
 onBeforeUnmount(() => window.clearTimeout(refreshTimer));
 </script>
 
@@ -102,7 +113,10 @@ onBeforeUnmount(() => window.clearTimeout(refreshTimer));
   <section class="accounts">
     <AppTabBar :tabs="tabs" :model-value="tabs[0]?.key ?? ''" />
 
-    <div v-if="!initialLoading" ref="accountsGrid" class="accounts__grid">
+    <AdminEmptyState v-if="loadError" role="alert" :title="loadError">
+      <AppButton size="sm" @click="loadAccounts">重试</AppButton>
+    </AdminEmptyState>
+    <div v-else-if="!initialLoading" ref="accountsGrid" class="accounts__grid">
       <AccountCard
         v-for="acc in accounts"
         :key="acc.id"

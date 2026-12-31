@@ -19,6 +19,7 @@ export function useUploadTaskStore(deps: UploadTaskDeps) {
   const pendingDirRefreshBatches = ref<Record<string, { count: number; creationRefreshed: boolean }>>({});
   const remoteUploadTaskIndexes = new Map<string, number>();
   const localUploadTaskIndexes = new Map<string, number>();
+  let hasTaskSnapshot = false;
   let localTaskPersistTimer: ReturnType<typeof setTimeout> | null = null;
 
   function registerDirRefreshBatch(key: string, count: number) {
@@ -53,11 +54,16 @@ export function useUploadTaskStore(deps: UploadTaskDeps) {
   const hiddenUploadTaskKeys = reactive(new Set<string>());
   let folderUploadRefreshPending = false;
 
-  function uploadAffectsCurrentDirectory(task: UploadTask, currentPath: string) {
+  function uploadAffectsCurrentDirectory(task: UploadTask) {
     if (String(task.account_id) !== String(deps.selectedAccountId.value)) return false;
     if (task.status !== "success" && task.status !== "skipped") return false;
     const parentId = String(task.result?.parent_id ?? task.target_path ?? "");
-    return parentId === currentPath || task.target_path === currentPath;
+    if (parentId !== deps.currentPath.value && task.target_path !== deps.currentPath.value) return false;
+    const index = remoteUploadTaskIndexes.get(task.task_id);
+    // 首份列表中的完成记录属于历史，当前页面刚投递的任务除外。
+    if (index === undefined) return hasTaskSnapshot || localUploadTaskIndexes.has(getUploadTaskStableKey(task));
+    const previous = uploadTasks.value[index].status;
+    return previous !== "success" && previous !== "skipped";
   }
 
   const displayUploadTasks = computed(() => {
@@ -263,6 +269,7 @@ export function useUploadTaskStore(deps: UploadTaskDeps) {
   }
 
   function replaceRemoteUploadTasks(tasks: UploadTask[]) {
+    hasTaskSnapshot = true;
     const currentByID = new Map(uploadTasks.value.map((task) => [task.task_id, task] as const));
     uploadTasks.value = tasks.map((task) => {
       const current = currentByID.get(task.task_id);

@@ -87,10 +87,6 @@ export function fetchCacheRetentionTasks() {
   return http.get<CacheRetentionListPayload>("/admin/cache-retention/configs");
 }
 
-export function fetchCacheRetentionStats() {
-  return http.get<CacheRetentionStats>("/admin/cache-retention/stats");
-}
-
 export function fetchCacheRetentionDefaults() {
   return http.get<CacheRetentionDefaults>("/admin/cache-retention/defaults");
 }

@@ -32,6 +32,7 @@ import MobileFavoritesSheet from "./MobileFavoritesSheet.vue";
 import FileToolbar from "./FileToolbar.vue";
 import FileTable from "./FileTable.vue";
 import FilePreviewHost from "./FilePreviewHost.vue";
+import AppButton from "@/components/base/AppButton.vue";
 import BusySpinner from "@/components/base/BusySpinner.vue";
 import type { ActiveFilePreview, FilePreviewKind } from "./filePreview";
 import FolderPickerModal from "./FolderPickerModal.vue";
@@ -103,6 +104,7 @@ const favoriteNameMode = ref<"create" | "rename">("create");
 const favoriteRenameTargetId = ref("");
 const browserBootstrapping = ref(true);
 const browserContextReady = ref(false);
+const accountLoadError = ref("");
 const favoritesTransitionReady = ref(false);
 const mobileQuery = window.matchMedia("(max-width: 768px)");
 const isMobile = ref(mobileQuery.matches);
@@ -1105,9 +1107,20 @@ watch([currentAccountId, isAdmin], ([, admin]) => {
   void loadShareCapability(admin ? currentAccountId.value : null);
 }, { immediate: true });
 
+async function loadBrowserAccounts(reconcile = false) {
+  accountLoadError.value = "";
+  try {
+    await store.loadAccounts({ reconcile });
+    return true;
+  } catch (e) {
+    accountLoadError.value = getApiErrorMessage(e, "账号列表加载失败");
+    return false;
+  }
+}
+
 watch(browseAccessMode, async (mode, prevMode) => {
   if (!browserContextReady.value || mode === "pending" || mode === prevMode) return;
-  await store.loadAccounts({ reconcile: true });
+  if (!(await loadBrowserAccounts(true))) return;
   await store.loadFavorites(undefined, { silent: true });
   selectedIds.value = [];
   activePreview.value = null;
@@ -1129,7 +1142,15 @@ onMounted(async () => {
   if (!auth.loaded) await auth.load();
   // 公共系统配置只影响账号切换 UI 与 STRM 提示，不在文件首屏关键路径上，后台并行拉取。
   void loadPublicSystemConfig();
-  await store.loadAccounts();
+  await initializeBrowser();
+});
+
+async function initializeBrowser() {
+  browserBootstrapping.value = true;
+  if (!(await loadBrowserAccounts())) {
+    browserBootstrapping.value = false;
+    return;
+  }
   if (accounts.value.length) {
     const shouldResetToHome = consumeResetBrowserLocationOnce();
     if (shouldResetToHome) {
@@ -1154,7 +1175,7 @@ onMounted(async () => {
   }
   browserContextReady.value = true;
   void restoreTaskPanelFromRoute();
-});
+}
 
 onUnmounted(() => {
   mobileQuery.removeEventListener("change", updateMobileLayout);
@@ -1185,7 +1206,11 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
 </script>
 
 <template>
-  <div class="browser" :class="{ 'browser--floating-accounts': floatingAccountSwitchEnabled && !isMobile }">
+  <div v-if="accountLoadError" class="browser__empty" role="alert">
+    {{ accountLoadError }}
+    <AppButton size="sm" @click="initializeBrowser">重试</AppButton>
+  </div>
+  <div v-else class="browser" :class="{ 'browser--floating-accounts': floatingAccountSwitchEnabled && !isMobile }">
     <FloatingAccountSwitcher
       v-if="floatingAccountSwitchEnabled && !isMobile"
       :accounts="accounts"

@@ -42,6 +42,8 @@ try {
   console.log("上传和离线任务目录导航：10 组通过");
 
   const { useUploadTasks } = await server.ssrLoadModule("/src/composables/useUploadTasks.ts");
+  const { useUploadTaskStore } = await server.ssrLoadModule("/src/composables/upload/useUploadTaskStore.ts");
+  const { useUploadTaskStream } = await server.ssrLoadModule("/src/composables/upload/useUploadTaskStream.ts");
   const { uploadApi } = await server.ssrLoadModule("/src/api/upload.ts");
   const { offlineDownloadApi } = await server.ssrLoadModule("/src/api/offlineDownload.ts");
   const deps = { selectedAccountId: { value: 7 }, currentPath: { value: "" }, refreshOfflineTasks: offline.fetchTasks };
@@ -64,6 +66,58 @@ try {
     constructor() { super(); sources.push(this); }
     close() { this.closed = true; }
   };
+
+  const refreshFiles = mock.fn(async () => {});
+  const target = { selectedAccountId: { value: 7 }, currentPath: { value: "" }, refreshFiles };
+  const store = useUploadTaskStore(target);
+  const stream = useUploadTaskStream(target, store, { startScheduler: async () => {} });
+  const old = { task_id: "old", account_id: 7, target_path: "", status: "success" };
+  const other = { ...old, task_id: "other", target_path: "a", status: "skipped" };
+  const running = { ...old, task_id: "new", status: "running" };
+  uploadApi.listTasks = async () => [old, other, running];
+  await stream.fetchUploadTasks();
+  target.currentPath.value = "a";
+  await stream.fetchUploadTasks();
+  assert.equal(refreshFiles.mock.callCount(), 0, "首份列表及切目录后的历史成功、跳过记录不强刷");
+  target.currentPath.value = "";
+  const events = sources.pop();
+  const send = (tasks) => events.dispatchEvent(new MessageEvent("tasks", {
+    data: JSON.stringify({ kind: "delta", tasks }),
+  }));
+  store.uploadTaskPanelOpen.value = true;
+  send([{ ...running, status: "success" }]);
+  send([{ ...running, status: "success" }]);
+  assert.equal(refreshFiles.mock.callCount(), 1, "进行中的任务完成只刷新一次");
+  send([{ ...old, task_id: "another" }]);
+  assert.equal(refreshFiles.mock.callCount(), 2, "增量中新出现的成功任务仍刷新");
+  store.registerDirRefreshBatch("batch", 1);
+  const child = { ...running, task_id: "child", batch_id: "batch", target_path: "folder" };
+  send([child]);
+  assert.equal(refreshFiles.mock.callCount(), 3, "文件夹创建后刷新父目录");
+  send([{ ...child, status: "success" }]);
+  assert.equal(refreshFiles.mock.callCount(), 4, "文件夹上传结束后刷新父目录");
+  stream.cleanupUploadTasks();
+  uploadApi.listTasks = list;
+
+  refreshFiles.mock.resetCalls();
+  const downloadScope = effectScope();
+  const downloads = downloadScope.run(() => useOfflineDownloads({ ...target, currentParentId: target.currentPath }));
+  const native = { ...old, target_parent_id: "0", provider_kind: "native" };
+  offlineDownloadApi.listTasks = async () => [native];
+  await downloads.fetchTasks(false);
+  assert.equal(refreshFiles.mock.callCount(), 0, "离线历史成功记录不强刷");
+  offlineDownloadApi.listTasks = async () => [native, { ...native, task_id: "builtin", provider_kind: "builtin" }];
+  await downloads.fetchTasks();
+  assert.equal(refreshFiles.mock.callCount(), 0, "内置离线交接不算原生文件完成");
+  downloads.registerTasks([{ ...native, task_id: "queued", status: "pending" }]);
+  offlineDownloadApi.listTasks = async () => [native, { ...native, task_id: "queued" }];
+  await downloads.fetchTasks();
+  await downloads.fetchTasks();
+  assert.equal(refreshFiles.mock.callCount(), 1, "原生离线任务从等待到完成只刷新一次");
+  downloadScope.stop();
+  offlineDownloadApi.listTasks = list;
+  console.log("上传和离线任务完成刷新：历史记录、跨目录和新增任务通过");
+
   await panel.openUploadTaskPanel();
   assert.equal(sources.length, 1);
   assert.equal(timers.size, 1, "离线任务正常轮询");

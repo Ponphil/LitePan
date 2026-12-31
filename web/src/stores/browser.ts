@@ -215,8 +215,8 @@ export const useBrowserStore = defineStore("browser", () => {
 
   async function openFavorite(favorite: BrowserFavoriteItem) {
     const accountId = currentAccountId.value;
-    if (accountId == null) return;
-    await openDirectory(accountId, favorite.crumbs, { silent: true });
+    if (accountId == null || loading.value) return;
+    await openDirectory(accountId, favorite.crumbs);
   }
 
   async function ensureValidCurrentAccount() {
@@ -288,6 +288,7 @@ export const useBrowserStore = defineStore("browser", () => {
     opts?: LoadFilesOptions,
   ) {
     const previous = breadcrumb.value;
+    const previousFiles = files.value;
     const sameAccount = currentAccountId.value === accountId;
     if (!accounts.value.some((a) => a.id === accountId)) {
       if (await ensureValidCurrentAccount()) await loadFiles(opts);
@@ -301,7 +302,10 @@ export const useBrowserStore = defineStore("browser", () => {
     breadcrumb.value = crumbs.length ? cloneCrumbs(crumbs) : [ROOT];
     if (await loadFiles(opts)) return;
     // 同一账号内跳转失败就退回原路径；跨账号时账号已经切走，不回滚
-    if (sameAccount) breadcrumb.value = previous;
+    if (sameAccount) {
+      breadcrumb.value = previous;
+      files.value = previousFiles;
+    }
   }
 
   async function fetchCacheHitRate() {

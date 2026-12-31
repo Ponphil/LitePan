@@ -41,6 +41,7 @@ export function useOfflineDownloads(deps: Deps) {
   const capability = ref<OfflineDownloadCapabilities | null>(null);
   const modalOpen = ref(false);
   const tasks = ref<OfflineDownloadTask[]>([]);
+  let hasTaskSnapshot = false;
   const loading = ref(false);
   let pollTimer: number | undefined;
   let disposed = false;
@@ -91,12 +92,14 @@ export function useOfflineDownloads(deps: Deps) {
     tasks.value = next;
     const affectsCurrent = next.some(
       (task) =>
+        (hasTaskSnapshot || before.has(task.task_id)) &&
         before.get(task.task_id) !== "success" &&
         task.status === "success" &&
         task.provider_kind !== "builtin" &&
         task.account_id === deps.selectedAccountId.value &&
         sameParent(task.target_parent_id, deps.currentParentId.value),
     );
+    hasTaskSnapshot = true;
     if (affectsCurrent) await deps.refreshFiles();
   }
 

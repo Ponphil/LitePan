@@ -2,9 +2,7 @@
 import {
   computed,
   onActivated,
-  onDeactivated,
   onMounted,
-  onUnmounted,
   reactive,
   ref,
   watch,
@@ -17,7 +15,6 @@ import {
   createCacheRetentionTask,
   deleteCacheRetentionTask,
   fetchCacheRetentionDefaults,
-  fetchCacheRetentionStats,
   fetchCacheRetentionTasks,
   forceStopCacheRetentionTask,
   refreshCacheRetentionTask,
@@ -95,8 +92,6 @@ useAdminPageLoading(
 );
 const { remainingDisplay: startupRemainingDisplay, applyStartupRemaining } = useStartupCountdown();
 watch(startupRemainingDisplay, (seconds) => emit("startup", seconds), { immediate: true });
-const executingIds = ref<number[]>([]);
-const pendingIds = ref<number[]>([]);
 
 const statsTotal = computed(() => tasks.value.length);
 const statsEnabled = computed(() => tasks.value.filter((t) => t.status === "running" && t.last_refresh_status !== "error").length);
@@ -160,38 +155,26 @@ const cacheRailFacts = computed(() => [
 
 const { timeWindowDisplay, onTimeWheelConfirm } = useTimeWindowSchedule(form);
 
-function isRetentionBusy() {
-  return (
-    executingIds.value.length > 0 ||
-    pendingIds.value.length > 0 ||
-    tasks.value.some((t) => t.is_running || t.is_pending)
-  );
-}
-
+const retentionBusy = computed(() => tasks.value.some(isRetentionExecuting));
 const listPolling = useConditionalPolling({
   intervalMs: 2500,
-  onTick: () => refreshTaskState(true),
-  shouldPoll: isRetentionBusy,
+  onTick: () => loadTasks(true),
+  shouldPoll: () => retentionBusy.value,
 });
 
 const elapsedClock = useLiveElapsedClock();
 
 watchEffect(() => {
-  elapsedClock.sync(isRetentionBusy());
+  listPolling.sync();
+  elapsedClock.sync(retentionBusy.value);
 });
 
 function isTaskEnabled(task: CacheRetentionTask): boolean {
   return task.status === "running";
 }
 
-function isTaskRunning(task: CacheRetentionTask): boolean {
-  if (!task.id) return false;
-  return Boolean(task.is_running) || executingIds.value.includes(task.id);
-}
-
-function isTaskQueued(task: CacheRetentionTask): boolean {
-  if (!task.id || isTaskRunning(task)) return false;
-  return Boolean(task.is_pending) || pendingIds.value.includes(task.id);
+function isRetentionExecuting(task: CacheRetentionTask): boolean {
+  return Boolean(task.is_running || task.is_pending);
 }
 
 function formatInterval(minutes: number): string {
@@ -212,7 +195,7 @@ function formatFileCount(count: number): string {
 }
 
 function refreshStatusClass(task: CacheRetentionTask): string {
-  if (isTaskRunning(task) || isTaskQueued(task)) return "executing";
+  if (isRetentionExecuting(task)) return "executing";
   return task.last_refresh_status || "pending";
 }
 
@@ -230,12 +213,12 @@ function refreshStatusVariant(task: CacheRetentionTask): AdminRunStatusVariant {
 }
 
 function refreshPrimaryText(task: CacheRetentionTask): string {
-  if (isTaskRunning(task)) {
+  if (task.is_running) {
     const dir = task.current_dir?.trim();
     if (dir) return `正在扫描「${dir}」`;
     return "正在扫描…";
   }
-  if (isTaskQueued(task)) {
+  if (task.is_pending) {
     if (startupRemainingDisplay.value > 0) {
       return `排队中 — 启动退避 ${startupRemainingDisplay.value}s`;
     }
@@ -245,7 +228,7 @@ function refreshPrimaryText(task: CacheRetentionTask): string {
 }
 
 function refreshSummary(task: CacheRetentionTask): string {
-  if (isTaskRunning(task)) {
+  if (task.is_running) {
     const dirs = Number(task.scanned_dirs || 0);
     const files = Number(task.scanned_files || 0);
     const parts: string[] = [];
@@ -258,7 +241,7 @@ function refreshSummary(task: CacheRetentionTask): string {
     if (elapsed) parts.push(elapsed);
     return parts.length ? parts.join(" · ") : "正在刷新…";
   }
-  if (isTaskQueued(task)) return "即将开始扫描…";
+  if (task.is_pending) return "即将开始扫描…";
   if (!task.last_refresh) return "待执行";
   const parts = [formatFileCount(task.file_count) + " 个文件"];
   if (task.last_duration_ms > 0) parts.push(formatCompactDuration(task.last_duration_ms));
@@ -266,13 +249,9 @@ function refreshSummary(task: CacheRetentionTask): string {
   return parts.join(" · ");
 }
 
-function isRetentionExecuting(task: CacheRetentionTask): boolean {
-  return isTaskRunning(task) || isTaskQueued(task);
-}
-
 function refreshResultLabel(task: CacheRetentionTask): string {
-  if (isTaskRunning(task)) return "刷新中";
-  if (isTaskQueued(task)) return "排队中";
+  if (task.is_running) return "刷新中";
+  if (task.is_pending) return "排队中";
   if (!task.last_refresh) return "未刷新";
   if (task.last_refresh_status === "error") return "失败";
   if (task.last_refresh_status === "success") return "成功";
@@ -335,7 +314,6 @@ async function loadDefaults() {
     defaults.api_interval = data.api_interval || 200;
     defaults.refresh_interval = data.refresh_interval || 60;
     defaults.scan_depth = data.scan_depth || 4;
-    applyStartupRemaining(data.startup_remaining ?? 0);
   } catch {
     /* 使用本地兜底 */
   }
@@ -355,27 +333,8 @@ async function loadTasks(silent = false) {
   }
 }
 
-async function loadStats() {
-  try {
-    const data = await fetchCacheRetentionStats();
-    executingIds.value = data.executing_task_ids ?? [];
-    pendingIds.value = data.pending_task_ids ?? [];
-    applyStartupRemaining(data.startup_remaining ?? 0);
-  } catch {
-    /* 统计失败不阻断列表 */
-  }
-}
-
 async function refreshAll(silent = false) {
-  await Promise.all([refreshTaskState(silent), accountsStore.loadAccounts()]);
-}
-
-async function refreshTaskState(silent = false) {
-  await Promise.all([loadTasks(silent), loadStats()]);
-}
-
-function syncPolling() {
-  listPolling.sync();
+  await Promise.all([loadTasks(silent), accountsStore.loadAccounts()]);
 }
 
 function resetForm() {
@@ -454,7 +413,6 @@ async function submitTask() {
     }
     dialogOpen.value = false;
     await refreshAll();
-    syncPolling();
   } catch (e) {
     toast.error(getApiErrorMessage(e, "保存配置失败"));
   } finally {
@@ -469,7 +427,6 @@ async function setTaskEnabled(task: CacheRetentionTask, enabled: boolean) {
     const idx = tasks.value.findIndex((t) => t.id === task.id);
     if (idx >= 0) tasks.value[idx] = updated;
     toast.success(updated.status === "running" ? "已启用" : "已禁用");
-    await loadStats();
   } catch (e) {
     toast.error(getApiErrorMessage(e, "切换状态失败"));
   }
@@ -480,11 +437,7 @@ async function handleRun(task: CacheRetentionTask) {
   try {
     const result = await refreshCacheRetentionTask(task.id);
     showRetentionRunToast(result);
-    if (result?.state !== "too_soon" && result?.state !== "cache_disabled") {
-      listPolling.start();
-    }
-    await refreshAll(true);
-    syncPolling();
+    await loadTasks(true);
   } catch (e) {
     toast.error(getApiErrorMessage(e, "执行失败"));
   }
@@ -495,8 +448,7 @@ async function handleForceStop(task: CacheRetentionTask) {
   try {
     await forceStopCacheRetentionTask(task.id);
     toast.success("任务已强制停止，下次调度不受影响");
-    await refreshAll(true);
-    syncPolling();
+    await loadTasks(true);
   } catch (e) {
     toast.error(getApiErrorMessage(e, "强制停止失败"));
   }
@@ -522,21 +474,16 @@ async function handleDelete(task: CacheRetentionTask) {
       remove: async () => {
         await deleteCacheRetentionTask(taskID);
         tasks.value = tasks.value.filter((item) => item.id !== taskID);
-        executingIds.value = executingIds.value.filter((id) => id !== taskID);
-        pendingIds.value = pendingIds.value.filter((id) => id !== taskID);
       },
     });
     toast.success("配置已删除");
-    syncPolling();
   } catch (e) {
     toast.error(getApiErrorMessage(e, "删除失败"));
   }
 }
 
 onMounted(async () => {
-  await loadDefaults();
-  await refreshAll();
-  syncPolling();
+  await Promise.all([loadDefaults(), refreshAll()]);
 });
 
 let activatedOnce = false;
@@ -544,15 +491,7 @@ let activatedOnce = false;
 onActivated(() => {
   if (activatedOnce) void refreshAll(true);
   activatedOnce = true;
-  syncPolling();
 });
-
-function stopPageActivity() {
-  listPolling.stop();
-}
-
-onDeactivated(stopPageActivity);
-onUnmounted(stopPageActivity);
 
 defineExpose({
   openCreate,
@@ -618,7 +557,7 @@ defineExpose({
               @enable="setTaskEnabled(task, $event)"
             />
             <AdminTableActionBtn
-              v-if="isTaskRunning(task)"
+              v-if="task.is_running"
               icon="stop"
               title="强制停止"
               danger
@@ -642,7 +581,7 @@ defineExpose({
               {{ isTaskEnabled(task) ? "禁用任务" : "启用任务" }}
             </button>
             <button
-              v-if="isTaskRunning(task)"
+              v-if="task.is_running"
               type="button"
               class="admin-row-actions__item admin-row-actions__item--danger"
               @click="handleForceStop(task)"

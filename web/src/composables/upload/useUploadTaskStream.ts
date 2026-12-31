@@ -9,7 +9,6 @@ export function useUploadTaskStream(deps: UploadTaskDeps, store: UploadTaskStore
   let uploadTaskPollingTimer: ReturnType<typeof setInterval> | null = null;
   let uploadTaskEventSource: EventSource | null = null;
   let uploadTaskSseReconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  const refreshedSuccessfulTaskKeys = new Set<string>();
   let keepPollingUntil = 0;
   let uploadAuthDenied = false;
   let disposed = false;
@@ -18,24 +17,15 @@ export function useUploadTaskStream(deps: UploadTaskDeps, store: UploadTaskStore
     return error instanceof ApiError && error.status === 401 && error.errorType === "ADMIN_AUTH_REQUIRED";
   }
 
-  function refreshCurrentDirectoryForNewSuccess(tasks: UploadTask[], fullSnapshot = true) {
-    const currentSuccessKeys = new Set<string>();
-    let hasNewSuccess = false;
-    for (const task of tasks) {
-      if (!store.uploadAffectsCurrentDirectory(task, deps.currentPath.value)) continue;
-      const key = getUploadTaskStableKey(task);
-      if (!key) continue;
-      currentSuccessKeys.add(key);
-      if (!refreshedSuccessfulTaskKeys.has(key)) {
-        refreshedSuccessfulTaskKeys.add(key);
-        hasNewSuccess = true;
-      }
+  function applyUploadTasks(tasks: UploadTask[], delta = false, deletedTaskIds: string[] = []) {
+    let hasNewSuccess = tasks.some(store.uploadAffectsCurrentDirectory);
+    if (delta) {
+      store.upsertRemoteUploadTasks(tasks);
+      store.removeRemoteUploadTasks(deletedTaskIds);
+    } else {
+      store.replaceRemoteUploadTasks(tasks);
     }
-    if (fullSnapshot) {
-      for (const key of refreshedSuccessfulTaskKeys) {
-        if (!currentSuccessKeys.has(key)) refreshedSuccessfulTaskKeys.delete(key);
-      }
-    }
+    store.pruneLocalUploadTasksByStableKeys(tasks.map(getUploadTaskStableKey));
     // 文件夹上传：等该批次所有任务结束（成功/跳过/失败）后再刷新一次当前目录，
     // 避免在任务创建/上传中途过早消费刷新标记。
     const batches = store.pendingDirRefreshBatches?.value || {};
@@ -77,10 +67,8 @@ export function useUploadTaskStream(deps: UploadTaskDeps, store: UploadTaskStore
     try {
       const tasks = await uploadApi.listTasks();
       if (disposed) return;
-      store.replaceRemoteUploadTasks(tasks);
+      applyUploadTasks(tasks);
       uploadAuthDenied = false;
-      store.pruneLocalUploadTasksByStableKeys(tasks.map((task) => getUploadTaskStableKey(task)));
-      refreshCurrentDirectoryForNewSuccess(tasks);
       if (!store.uploadTaskPanelOpen.value) {
         if (hasActiveTransferTasks() || Date.now() < keepPollingUntil) {
           connectUploadTaskStream();
@@ -136,17 +124,7 @@ export function useUploadTaskStream(deps: UploadTaskDeps, store: UploadTaskStore
           tasks?: UploadTask[];
           deleted_task_ids?: string[];
         };
-        const tasks = payload.tasks || [];
-        if (payload.kind === "delta") {
-          store.upsertRemoteUploadTasks(tasks);
-          store.removeRemoteUploadTasks(payload.deleted_task_ids || []);
-          store.pruneLocalUploadTasksByStableKeys(tasks.map((task) => getUploadTaskStableKey(task)));
-          refreshCurrentDirectoryForNewSuccess(tasks, false);
-        } else {
-          store.replaceRemoteUploadTasks(tasks);
-          store.pruneLocalUploadTasksByStableKeys(tasks.map((task) => getUploadTaskStableKey(task)));
-          refreshCurrentDirectoryForNewSuccess(tasks);
-        }
+        applyUploadTasks(payload.tasks || [], payload.kind === "delta", payload.deleted_task_ids);
         if (!store.uploadTaskPanelOpen.value && !hasActiveTransferTasks() && Date.now() >= keepPollingUntil) {
           disconnectUploadTaskStream();
         }
