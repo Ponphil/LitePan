@@ -155,41 +155,50 @@ func (d *Driver) ExplainConnectionError(technical string, saving bool) string {
 	}
 }
 
+func (d *Driver) listPage(ctx context.Context, dirPath string, start int) ([]fileEntry, error) {
+	params := urlValues(map[string]string{
+		"dir":       dirPath,
+		"folder":    "0",
+		"start":     strconv.Itoa(start),
+		"limit":     strconv.Itoa(defaultListPageSize),
+		"order":     "time",
+		"desc":      "1",
+		"web":       "1",
+		"showempty": "1",
+	})
+	var resp listResp
+	if err := d.apiCall(ctx, http.MethodGet, opFileList, params, nil, &resp); err != nil {
+		if ae, ok := domain.AsAppError(err); ok && ae.Code == domain.CodePermissionDenied && dirPath != d.rootPath() {
+			return nil, domain.Errorf(domain.CodePermissionDenied, "%s。当前目录 %s 可能不在应用授权范围内，建议将根目录设置为应用目录，例如 /apps/应用名", ae.Message, dirPath)
+		}
+		return nil, err
+	}
+	for i, f := range resp.List {
+		if strings.TrimSpace(f.Path) == "" {
+			resp.List[i].Path = d.childPath(dirPath, f.entryName())
+		}
+	}
+	return resp.List, nil
+}
+
 func (d *Driver) ListFiles(ctx context.Context, parentID string) ([]domain.FileItem, error) {
 	dirPath := d.normalizePath(parentID)
 	var items []domain.FileItem
 	start := 0
 
 	for {
-		params := urlValues(map[string]string{
-			"dir":       dirPath,
-			"folder":    "0",
-			"start":     strconv.Itoa(start),
-			"limit":     strconv.Itoa(defaultListPageSize),
-			"order":     "time",
-			"desc":      "1",
-			"web":       "1",
-			"showempty": "1",
-		})
-		var resp listResp
-		if err := d.apiCall(ctx, http.MethodGet, opFileList, params, nil, &resp); err != nil {
-			if ae, ok := domain.AsAppError(err); ok && ae.Code == domain.CodePermissionDenied && dirPath != d.rootPath() {
-				return nil, domain.Errorf(domain.CodePermissionDenied, "%s。当前目录 %s 可能不在应用授权范围内，建议将根目录设置为应用目录，例如 /apps/应用名", ae.Message, dirPath)
-			}
+		page, err := d.listPage(ctx, dirPath, start)
+		if err != nil {
 			return nil, err
 		}
-		for _, f := range resp.List {
-			if strings.TrimSpace(f.Path) == "" {
-				f.Path = d.childPath(dirPath, f.entryName())
-			}
+		for _, f := range page {
 			items = append(items, fileToItem(f))
 		}
-		if len(resp.List) < defaultListPageSize {
-			break
+		if len(page) < defaultListPageSize {
+			return items, nil
 		}
-		start += len(resp.List)
+		start += len(page)
 	}
-	return items, nil
 }
 
 func (d *Driver) GetFileInfo(ctx context.Context, fileID string) (*domain.FileItem, error) {

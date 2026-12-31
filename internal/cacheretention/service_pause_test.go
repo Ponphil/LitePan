@@ -32,7 +32,6 @@ func TestPauseRunningTaskPersistsBeforeCancel(t *testing.T) {
 	defer cancel()
 	s.running[id] = true
 	s.runningAccounts[aid] = struct{}{}
-	s.runningTaskAcct[id] = aid
 	s.taskCancels[id] = func() {
 		st, err := r.CacheRetentionTasks.Get(ctx, id)
 		if err != nil || st.Status != domain.RetentionStatusPaused {
@@ -50,7 +49,15 @@ func TestPauseRunningTaskPersistsBeforeCancel(t *testing.T) {
 	if st.Status != domain.RetentionStatusPaused || st.PausedReason != string(domain.PauseReasonAuthFailure) || st.ErrorMessage != "认证失效" {
 		t.Fatalf("暂停状态未保存：%+v", st)
 	}
-	if runCtx.Err() == nil || s.running[id] {
-		t.Fatal("未停止执行")
+	if _, held := s.runningAccounts[aid]; runCtx.Err() == nil || !s.running[id] || !held {
+		t.Fatal("应取消扫描并保留占用直到协程退出")
+	}
+	if err := s.ResumeTask(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	s.taskCancels[id] = func() { stopped = true }
+	if _, err := s.ToggleTask(ctx, id); err != nil || !stopped || !s.running[id] {
+		t.Fatal("手动暂停没有取消正在执行的扫描", err)
 	}
 }

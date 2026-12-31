@@ -22,11 +22,12 @@ func TestOfflineDownloadUpdateDoesNotInsertMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec.Status = "success"
+	rec.HTTPValidator = `"v1"`
 	if updated, err := repo.Update(ctx, rec); err != nil || !updated {
 		t.Fatalf("已存在任务应更新成功：updated=%v err=%v", updated, err)
 	}
 	rows, err := repo.List(ctx)
-	if err != nil || len(rows) != 1 || rows[0].Status != "success" {
+	if err != nil || len(rows) != 1 || rows[0].Status != "success" || rows[0].HTTPValidator != rec.HTTPValidator {
 		t.Fatalf("更新后的记录不正确：%+v err=%v", rows, err)
 	}
 	if err := repo.Delete(ctx, rec.TaskID); err != nil {

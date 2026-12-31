@@ -461,7 +461,7 @@ func (s *Service) executeBuiltinURLDownloadAttempt(ctx context.Context, taskID s
 	root := s.BuiltinTempDir()
 	baseDir := filepath.Join(root, copy.TaskID)
 	if err := os.MkdirAll(baseDir, 0o755); err != nil {
-		s.failBuiltinTask(taskID, err.Error())
+		s.failBuiltinTask(ctx, taskID, err.Error())
 		return
 	}
 	localPath := copy.LocalTempPath
@@ -469,15 +469,19 @@ func (s *Service) executeBuiltinURLDownloadAttempt(ctx context.Context, taskID s
 		localPath = filepath.Join(baseDir, safeBuiltinFileName(copy.Name))
 	}
 	existing := int64(0)
-	if info, err := os.Stat(localPath); err == nil && !info.IsDir() {
+	if info, err := os.Stat(localPath); !restarted && copy.HTTPValidator != "" && err == nil && info.Mode().IsRegular() {
 		existing = info.Size()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, copy.Source, nil)
+	reqCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, copy.Source, nil)
 	if err != nil {
-		s.failBuiltinTask(taskID, err.Error())
+		s.failBuiltinTask(ctx, taskID, err.Error())
 		return
 	}
+	req.Header.Set("Accept-Encoding", "identity")
 	if existing > 0 {
+		req.Header.Set("If-Range", copy.HTTPValidator)
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", existing))
 	}
 
@@ -491,52 +495,52 @@ func (s *Service) executeBuiltinURLDownloadAttempt(ctx context.Context, taskID s
 		task.Error = ""
 	})
 
-	resp, err := (&http.Client{Timeout: 0}).Do(req)
+	// 只计网络等待，不把限速等待和本地写盘计入空闲时间。
+	const idleTimeout = 90 * time.Second
+	idle := time.AfterFunc(idleTimeout, cancel)
+	defer idle.Stop()
+	resp, err := http.DefaultClient.Do(req)
+	idle.Stop()
 	if err != nil {
-		s.failBuiltinTask(taskID, translateBuiltinErr(err))
+		s.failBuiltinTask(ctx, taskID, translateBuiltinErr(err))
 		return
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if existing > 0 && resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
-			if remoteSize, ok := unsatisfiedRangeSize(resp.Header.Get("Content-Range")); ok && remoteSize == existing {
+	validator := builtinHTTPValidator(resp.Header)
+	resumed := false
+	switch resp.StatusCode {
+	case http.StatusOK:
+		existing = 0
+	case http.StatusPartialContent:
+		start, end, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
+		if !ok || start != existing || end != total-1 || (existing > 0 && validator != copy.HTTPValidator) {
+			if existing == 0 {
+				s.failBuiltinTask(ctx, taskID, "下载地址返回的分片范围不正确")
+				return
+			}
+			_ = resp.Body.Close()
+			s.executeBuiltinURLDownloadAttempt(ctx, taskID, true)
+			return
+		}
+		resumed = existing > 0
+	case http.StatusRequestedRangeNotSatisfiable:
+		if existing > 0 {
+			if size, ok := unsatisfiedRangeSize(resp.Header.Get("Content-Range")); ok && size == existing && validator == copy.HTTPValidator {
 				s.finishBuiltinDownload(ctx, taskID, localPath, existing)
 				return
 			}
-			if err := os.Truncate(localPath, 0); err != nil {
-				s.failBuiltinTask(taskID, fmt.Sprintf("重置无效断点失败: %v", err))
-				return
-			}
 			_ = resp.Body.Close()
 			s.executeBuiltinURLDownloadAttempt(ctx, taskID, true)
 			return
 		}
-		s.failBuiltinTask(taskID, fmt.Sprintf("下载地址返回 HTTP %d", resp.StatusCode))
+		fallthrough
+	default:
+		s.failBuiltinTask(ctx, taskID, fmt.Sprintf("下载地址返回 HTTP %d", resp.StatusCode))
 		return
-	}
-
-	resumed := existing > 0 && resp.StatusCode == http.StatusPartialContent
-	if resp.StatusCode == http.StatusPartialContent {
-		if start, _, _, ok := parseContentRange(resp.Header.Get("Content-Range")); !ok || start != existing {
-			if restarted {
-				s.failBuiltinTask(taskID, "下载地址返回的分片范围不正确")
-				return
-			}
-			if err := os.Truncate(localPath, 0); err != nil {
-				s.failBuiltinTask(taskID, fmt.Sprintf("重置不匹配断点失败: %v", err))
-				return
-			}
-			_ = resp.Body.Close()
-			s.executeBuiltinURLDownloadAttempt(ctx, taskID, true)
-			return
-		}
-	}
-	if existing > 0 && !resumed {
-		existing = 0
 	}
 	file, err := openBuiltinTempFile(localPath, resumed)
 	if err != nil {
-		s.failBuiltinTask(taskID, err.Error())
+		s.failBuiltinTask(ctx, taskID, err.Error())
 		return
 	}
 	defer func() {
@@ -544,13 +548,10 @@ func (s *Service) executeBuiltinURLDownloadAttempt(ctx context.Context, taskID s
 			_ = file.Close()
 		}
 	}()
-	if resumed {
-		if _, err := file.Seek(existing, io.SeekStart); err != nil {
-			s.failBuiltinTask(taskID, err.Error())
-			return
-		}
+	if validator != copy.HTTPValidator && !s.patchBuiltinTask(taskID, func(t *Task) { t.HTTPValidator = validator }) {
+		s.failBuiltinTask(ctx, taskID, "保存下载校验信息失败")
+		return
 	}
-
 	totalBytes := totalFromResponse(resp, existing)
 	fileName := builtinFileName(copy.Name, copy.Source, resp)
 	speed := speedsmoother.NewDefault()
@@ -562,13 +563,15 @@ func (s *Service) executeBuiltinURLDownloadAttempt(ctx context.Context, taskID s
 		if ctx.Err() != nil {
 			return
 		}
+		idle.Reset(idleTimeout)
 		n, readErr := resp.Body.Read(buf)
+		idle.Stop()
 		if n > 0 {
 			if err := s.downloadLimiter.wait(ctx, n, builtinSpeedLimitBytes(s.settings)); err != nil {
 				return
 			}
 			if _, err := file.Write(buf[:n]); err != nil {
-				s.failBuiltinTask(taskID, err.Error())
+				s.failBuiltinTask(ctx, taskID, err.Error())
 				return
 			}
 			downloaded += int64(n)
@@ -598,27 +601,27 @@ func (s *Service) executeBuiltinURLDownloadAttempt(ctx context.Context, taskID s
 			break
 		}
 		if readErr != nil {
-			s.failBuiltinTask(taskID, translateBuiltinErr(readErr))
+			s.failBuiltinTask(ctx, taskID, translateBuiltinErr(readErr))
 			return
 		}
 	}
 	if downloaded <= 0 {
-		s.failBuiltinTask(taskID, "下载结果为空文件")
+		s.failBuiltinTask(ctx, taskID, "下载结果为空文件")
 		return
 	}
 	if totalBytes <= 0 {
 		totalBytes = downloaded
 	}
 	if downloaded != totalBytes {
-		s.failBuiltinTask(taskID, fmt.Sprintf("下载大小不完整：实际 %d 字节，预期 %d 字节", downloaded, totalBytes))
+		s.failBuiltinTask(ctx, taskID, fmt.Sprintf("下载大小不完整：实际 %d 字节，预期 %d 字节", downloaded, totalBytes))
 		return
 	}
 	if err := file.Sync(); err != nil {
-		s.failBuiltinTask(taskID, fmt.Sprintf("刷新本地文件失败: %v", err))
+		s.failBuiltinTask(ctx, taskID, fmt.Sprintf("刷新本地文件失败: %v", err))
 		return
 	}
 	if err := file.Close(); err != nil {
-		s.failBuiltinTask(taskID, fmt.Sprintf("关闭本地文件失败: %v", err))
+		s.failBuiltinTask(ctx, taskID, fmt.Sprintf("关闭本地文件失败: %v", err))
 		return
 	}
 	file = nil
@@ -659,7 +662,7 @@ func (s *Service) finishBuiltinDownload(ctx context.Context, taskID, localPath s
 		return false
 	}
 	if uploads == nil {
-		s.failBuiltinTask(taskID, "上传服务未就绪")
+		s.failBuiltinTask(ctx, taskID, "上传服务未就绪")
 		return false
 	}
 	_, err := uploads.CreateServerLocalTask(ctx, upload.ServerLocalCreateParams{
@@ -678,7 +681,7 @@ func (s *Service) finishBuiltinDownload(ctx context.Context, taskID, localPath s
 		ConflictPolicy:    "overwrite",
 	})
 	if err != nil {
-		s.failBuiltinTask(taskID, err.Error())
+		s.failBuiltinTask(ctx, taskID, err.Error())
 		return false
 	}
 	s.completeBuiltinHandoff(ctx, taskID)
@@ -701,7 +704,7 @@ func (s *Service) handoffBuiltinMagnetResult(ctx context.Context, taskID, baseDi
 		return false
 	}
 	if uploads == nil {
-		s.failBuiltinTask(taskID, "上传服务未就绪")
+		s.failBuiltinTask(ctx, taskID, "上传服务未就绪")
 		return false
 	}
 	totalBytes := int64(0)
@@ -750,11 +753,11 @@ func (s *Service) handoffBuiltinMagnetResult(ctx context.Context, taskID, baseDi
 		return nil
 	})
 	if walkErr != nil {
-		s.failBuiltinTask(taskID, fmt.Sprintf("检查磁力下载结果失败: %v", walkErr))
+		s.failBuiltinTask(ctx, taskID, fmt.Sprintf("检查磁力下载结果失败: %v", walkErr))
 		return false
 	}
 	if len(files) == 0 {
-		s.failBuiltinTask(taskID, "磁力内容中没有可上传的文件")
+		s.failBuiltinTask(ctx, taskID, "磁力内容中没有可上传的文件")
 		return false
 	}
 	sort.Slice(files, func(i, j int) bool { return filepath.ToSlash(files[i].rel) < filepath.ToSlash(files[j].rel) })
@@ -774,7 +777,7 @@ func (s *Service) handoffBuiltinMagnetResult(ctx context.Context, taskID, baseDi
 	dirIDs := map[string]string{topDir: snapshot.TargetParentID}
 	topItem, err := s.ensureMagnetDir(ctx, snapshot.AccountID, snapshot.TargetParentID, topName)
 	if err != nil {
-		s.failBuiltinTask(taskID, fmt.Sprintf("创建种子目录失败: %v", err))
+		s.failBuiltinTask(ctx, taskID, fmt.Sprintf("创建种子目录失败: %v", err))
 		return false
 	}
 	dirIDs[topDir] = topItem.ID
@@ -782,7 +785,7 @@ func (s *Service) handoffBuiltinMagnetResult(ctx context.Context, taskID, baseDi
 		current := filepath.Join(topDir, relDir)
 		item, createErr := s.ensureMagnetDir(ctx, snapshot.AccountID, dirIDs[filepath.Dir(current)], filepath.Base(current))
 		if createErr != nil {
-			s.failBuiltinTask(taskID, fmt.Sprintf("创建目录 %s 失败: %v", relDir, createErr))
+			s.failBuiltinTask(ctx, taskID, fmt.Sprintf("创建目录 %s 失败: %v", relDir, createErr))
 			return false
 		}
 		dirIDs[current] = item.ID
@@ -813,7 +816,7 @@ func (s *Service) handoffBuiltinMagnetResult(ctx context.Context, taskID, baseDi
 		})
 	}
 	if _, err := uploads.CreateServerLocalTasks(ctx, uploadParams); err != nil {
-		s.failBuiltinTask(taskID, fmt.Sprintf("交棒上传失败: %v", err))
+		s.failBuiltinTask(ctx, taskID, fmt.Sprintf("交棒上传失败: %v", err))
 		return false
 	}
 	s.completeBuiltinHandoff(ctx, taskID)
@@ -848,24 +851,25 @@ func (s *Service) ensureMagnetDir(ctx context.Context, accountID int64, parentID
 	return s.folders.CreateFolder(ctx, accountID, parentID, name)
 }
 
-func (s *Service) patchBuiltinTask(taskID string, apply func(task *Task)) {
+func (s *Service) patchBuiltinTask(taskID string, apply func(task *Task)) bool {
 	s.mu.Lock()
 	task, ok := s.tasks[taskID]
 	if !ok {
 		s.mu.Unlock()
-		return
+		return false
 	}
 	apply(task)
 	task.UpdatedAt = timeutil.UnixFloat(time.Now())
 	copy := *task
 	s.mu.Unlock()
-	if _, err := s.persistTaskUpdate(&copy); err != nil {
-		// persistUpdate/persist 已记录失败；内存状态保留，后续更新继续尝试。
-		return
-	}
+	updated, err := s.persistTaskUpdate(&copy)
+	return err == nil && updated
 }
 
-func (s *Service) failBuiltinTask(taskID, errText string) {
+func (s *Service) failBuiltinTask(ctx context.Context, taskID, errText string) {
+	if ctx.Err() != nil {
+		return
+	}
 	if strings.TrimSpace(errText) == "" {
 		errText = "内置下载失败"
 	}
@@ -887,9 +891,24 @@ func translateBuiltinErr(err error) string {
 	return strings.TrimSpace(err.Error())
 }
 
+func builtinHTTPValidator(h http.Header) string {
+	if tag := h.Get("ETag"); tag != "" {
+		if len(tag) >= 2 && tag[0] == '"' && tag[len(tag)-1] == '"' {
+			return tag
+		}
+		return ""
+	}
+	if modified := h.Get("Last-Modified"); modified != "" {
+		if _, err := http.ParseTime(modified); err == nil {
+			return modified
+		}
+	}
+	return ""
+}
+
 func safeBuiltinFileName(name string) string {
 	name = strings.TrimSpace(name)
-	if name == "" {
+	if name == "" || name == "." || name == ".." {
 		return "download.bin"
 	}
 	name = strings.ReplaceAll(name, "/", "_")

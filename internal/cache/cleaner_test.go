@@ -130,3 +130,29 @@ func TestCleanerSkipsMutationAlreadyHandledByPublisher(t *testing.T) {
 		t.Fatal("上传、离线下载等直接事件仍应由订阅者处理")
 	}
 }
+
+func TestCreateAndSubtreeInvalidation(t *testing.T) {
+	c := NewService(Options{MaxItems: 32})
+	defer c.Close()
+	for _, op := range []string{"create", "rename"} {
+		keys := []string{FileInfoKey(1, "/a/f"), DownloadURLKey(1, "/a/f", "ua")}
+		id := "/a/f"
+		if op == "rename" {
+			id = "/a"
+			keys = append(keys, DirKey(1, id), DirKey(1, "/a/sub"))
+		}
+		other := FileInfoKey(1, "/ab/f")
+		for _, key := range append(keys, other) {
+			c.Set(key, "cached", time.Hour)
+		}
+		ApplyMutation(c, eventbus.FileMutated{Op: op, AccountID: 1, FileID: id})
+		for _, key := range keys {
+			if _, ok := c.Get(key); ok {
+				t.Errorf("%s 后仍缓存 %s", op, key)
+			}
+		}
+		if _, ok := c.Get(other); !ok {
+			t.Fatal("同名前缀被误清")
+		}
+	}
+}

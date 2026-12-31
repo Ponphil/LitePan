@@ -221,13 +221,7 @@ func (d *Driver) createUploadFile(ctx context.Context, parentID, targetName stri
 		"containDir":   false,
 	}
 	var out uploadCreateData
-	err := d.apiCall(ctx, http.MethodPost, pathUploadCreate, nil, body, &out)
-	if err != nil {
-		body["parentFileId"] = body["parentFileID"]
-		delete(body, "parentFileID")
-		err = d.apiCall(ctx, http.MethodPost, pathUploadCreate, nil, body, &out)
-	}
-	if err != nil {
+	if err := d.apiCall(ctx, http.MethodPost, pathUploadCreate, nil, body, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -819,11 +813,7 @@ func (d *Driver) RapidUploadByHash(ctx context.Context, req driver.RapidUploadRe
 			"duplicate":    req.Duplicate,
 		}
 		if err := d.apiCall(ctx, http.MethodPost, pathSha1Reuse, nil, body, &out); err != nil {
-			body["parentFileId"] = body["parentFileID"]
-			delete(body, "parentFileID")
-			if err2 := d.apiCall(ctx, http.MethodPost, pathSha1Reuse, nil, body, &out); err2 != nil {
-				return nil, err2
-			}
+			return nil, err
 		}
 		fileID := firstNonEmptyNumber(out.FileID, out.FileId)
 		msg := "未命中秒传"

@@ -13,7 +13,7 @@ func ParseDataEnvelope(raw []byte, out any) (DataEnvelope, error) {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return env, err
 	}
-	if out != nil && len(env.Data) > 0 && string(env.Data) != "null" {
+	if env.Code == 0 && out != nil && len(env.Data) > 0 && string(env.Data) != "null" {
 		if err := json.Unmarshal(env.Data, out); err != nil {
 			return env, err
 		}

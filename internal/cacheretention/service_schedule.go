@@ -138,7 +138,6 @@ func (s *Service) runTaskAsync(task *domain.CacheRetentionTask) bool {
 	runCtx, cancel := context.WithCancel(s.appCtx)
 	s.running[task.ID] = true
 	s.runningAccounts[task.AccountID] = struct{}{}
-	s.runningTaskAcct[task.ID] = task.AccountID
 	s.taskCancels[task.ID] = cancel
 	s.liveStats[task.ID] = scanStats{}
 	delete(s.pendingRun, task.ID)
@@ -168,8 +167,11 @@ func (s *Service) runTaskAsync(task *domain.CacheRetentionTask) bool {
 		delete(s.running, task.ID)
 		delete(s.taskCancels, task.ID)
 		delete(s.runningAccounts, task.AccountID)
-		delete(s.runningTaskAcct, task.ID)
 		delete(s.liveStats, task.ID)
+		if runCtx.Err() != nil {
+			s.mu.Unlock()
+			return
+		}
 		s.nextRun[task.ID] = time.Now().Add(time.Duration(task.RefreshInterval) * time.Minute)
 		s.mu.Unlock()
 

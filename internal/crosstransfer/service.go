@@ -678,6 +678,9 @@ func (s *Service) ExecuteStream(ctx context.Context, in ExecuteInput, emit func(
 	}
 
 	for i := range in.Files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		item := s.executeTransferFile(ctx, executeFileInput{
 			file:              &in.Files[i],
 			methodID:          in.MethodID,
@@ -703,6 +706,9 @@ func (s *Service) ExecuteStream(ctx context.Context, in ExecuteInput, emit func(
 		}
 		if item["success"] == true {
 			markKeptDir(keptDirs, in.Files[i].RelDir)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if err := emit(item); err != nil {
 			return err
@@ -789,6 +795,9 @@ func (s *Service) executeTransferFile(ctx context.Context, in executeFileInput) 
 		return transferItemResult(base, false, "skip", "", "缺少指纹")
 	}
 
+	if err := ctx.Err(); err != nil {
+		return transferItemResult(base, false, "error", "", err.Error())
+	}
 	reuse, fileID, err := s.tryRapidUpload(ctx, in.targetAccountID, folderID, f.Name, in.methodID, fileHash, f.Size, in.duplicate)
 	if err != nil {
 		// 超时可能发生在网盘已经落盘之后，列表也可能尚未刷新；这次创建的目录不能按“空目录”递归清理。
@@ -829,6 +838,9 @@ func (s *Service) fallbackTransferResult(ctx context.Context, in executeFileInpu
 }
 
 func (s *Service) enqueueRelayTask(ctx context.Context, in executeFileInput) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f := in.file
 	_, err := s.enqueueRelay(ctx, upload.CreateParams{
 		AccountID:         in.targetAccountID,

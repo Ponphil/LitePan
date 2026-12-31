@@ -669,6 +669,7 @@ func mapToUploadPreData(m map[string]any) *uploadPreData {
 		UploadURL: uploadutil.AnyString(m["upload_url"]),
 		FID:       uploadutil.AnyString(m["fid"]),
 		AuthInfo:  uploadutil.AnyString(m["auth_info"]),
+		Callback:  json.RawMessage(uploadutil.AnyString(m["callback"])),
 	}
 }
 
@@ -684,6 +685,7 @@ func uploadPreToMap(pre *uploadPreData) map[string]any {
 		"upload_url": pre.UploadURL,
 		"fid":        pre.FID,
 		"auth_info":  pre.AuthInfo,
+		"callback":   string(pre.Callback),
 	}
 }
 

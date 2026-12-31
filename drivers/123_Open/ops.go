@@ -142,14 +142,8 @@ func (d *Driver) copySingleFile(ctx context.Context, fileID, targetParentID stri
 		"targetDirId": targetParentID,
 	}
 	var out copyResp
-	err := d.apiCall(ctx, http.MethodPost, pathCopy, nil, body, &out)
-	if err != nil {
-		body["targetDirID"] = targetParentID
-		delete(body, "targetDirId")
-		err = d.apiCall(ctx, http.MethodPost, pathCopy, nil, body, &out)
-		if err != nil {
-			return "", err
-		}
+	if err := d.apiCall(ctx, http.MethodPost, pathCopy, nil, body, &out); err != nil {
+		return "", err
 	}
 	return out.targetFileID(), nil
 }
@@ -160,14 +154,8 @@ func (d *Driver) copyMultipleFiles(ctx context.Context, fileIDs []string, target
 		"targetDirId": targetParentID,
 	}
 	var out asyncCopyResp
-	err := d.apiCall(ctx, http.MethodPost, pathAsyncCopy, nil, body, &out)
-	if err != nil {
-		body["targetDirID"] = targetParentID
-		delete(body, "targetDirId")
-		err = d.apiCall(ctx, http.MethodPost, pathAsyncCopy, nil, body, &out)
-		if err != nil {
-			return err
-		}
+	if err := d.apiCall(ctx, http.MethodPost, pathAsyncCopy, nil, body, &out); err != nil {
+		return err
 	}
 	return d.waitAsyncCopyDone(ctx, out.taskID())
 }

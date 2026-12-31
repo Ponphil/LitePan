@@ -733,3 +733,19 @@ func (d *rapidHitDriver) RapidUploadByHash(_ context.Context, req driver.RapidUp
 	d.parents[fileID] = req.ParentID
 	return &driver.RapidUploadResult{Reuse: true, FileID: fileID}, nil
 }
+
+func TestCanceledRapidUploadStopsBeforeFallback(t *testing.T) {
+	s := newCleanupService(t, newCleanupDriver())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := s.ExecuteStream(ctx, ExecuteInput{MethodID: "md5", Fallback: true, Files: []TransferFile{{Name: "a", SourceFileID: "1"}}}, func(e StreamEvent) error {
+		if e["event"] != "start" {
+			t.Fatal("取消后仍处理文件")
+		}
+		cancel()
+		return nil
+	})
+	if err != context.Canceled || s.enqueueRelayTask(ctx, executeFileInput{}) != context.Canceled {
+		t.Fatal("取消后仍尝试排队")
+	}
+}

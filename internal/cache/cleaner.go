@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"log/slog"
+	"strings"
 
 	"litepan/internal/eventbus"
 )
@@ -41,13 +42,29 @@ func ApplyMutation(c *Service, e eventbus.FileMutated) {
 
 	switch e.Op {
 	case "create":
+		invalidateMutationFiles(c, acc, mutationFileIDs(e))
 		if tryUpsertDirOnCreate(c, e) {
 			c.ClearDirCooling(acc, e.ParentID)
 			break
 		}
 		invalidateMutationDirs(c, acc, e.ParentID)
 	case "delete", "rename", "move", "copy":
-		invalidateMutationFiles(c, acc, mutationFileIDs(e))
+		ids := mutationFileIDs(e)
+		invalidateMutationFiles(c, acc, ids)
+		if e.Op != "copy" {
+			for _, id := range ids {
+				if id == "" {
+					continue
+				}
+				InvalidateDirKeys(c, acc, id)
+				if strings.HasPrefix(id, "/") && id != "/" {
+					prefix := strings.TrimSuffix(id, "/") + "/"
+					c.InvalidatePrefix(DirKey(acc, prefix))
+					c.InvalidatePrefix(FileInfoKey(acc, prefix))
+					c.InvalidatePrefix(strings.TrimSuffix(DownloadURLPrefix(acc, prefix), sep))
+				}
+			}
+		}
 		parentIDs := []string{e.ParentID}
 		if (e.Op == "move" || e.Op == "copy") && e.OldParentID != e.ParentID {
 			parentIDs = append(parentIDs, e.OldParentID)

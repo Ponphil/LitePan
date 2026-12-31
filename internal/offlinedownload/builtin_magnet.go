@@ -528,7 +528,7 @@ func (s *Service) executeBuiltinMagnetDownload(ctx context.Context, taskID strin
 	root := s.BuiltinTempDir()
 	baseDir := filepath.Join(root, copy.TaskID)
 	if err := os.MkdirAll(baseDir, 0o755); err != nil {
-		s.failBuiltinTask(taskID, err.Error())
+		s.failBuiltinTask(ctx, taskID, err.Error())
 		return
 	}
 	cleanResume := consumeBuiltinMagnetResumeClean(baseDir)
@@ -541,7 +541,7 @@ func (s *Service) executeBuiltinMagnetDownload(ctx context.Context, taskID strin
 	}
 	spec, err := gotorrent.TorrentSpecFromMagnetUri(copy.Source)
 	if err != nil {
-		s.failBuiltinTask(taskID, fmt.Sprintf("解析磁力任务失败: %v", err))
+		s.failBuiltinTask(ctx, taskID, fmt.Sprintf("解析磁力任务失败: %v", err))
 		return
 	}
 	addedTrackerCount, trackerCount := addDefaultMagnetTrackers(spec)
@@ -551,17 +551,17 @@ func (s *Service) executeBuiltinMagnetDownload(ctx context.Context, taskID strin
 
 	client, err := s.builtinMagnetClient(root)
 	if err != nil {
-		s.failBuiltinTask(taskID, fmt.Sprintf("初始化磁力下载器失败: %v", err))
+		s.failBuiltinTask(ctx, taskID, fmt.Sprintf("初始化磁力下载器失败: %v", err))
 		return
 	}
 
 	tor, release, err := addBuiltinMagnetTorrent(client, spec, baseDir)
 	if err != nil {
 		if errors.Is(err, errBuiltinMagnetAlreadyActive) {
-			s.failBuiltinTask(taskID, err.Error())
+			s.failBuiltinTask(ctx, taskID, err.Error())
 			return
 		}
-		s.failBuiltinTask(taskID, fmt.Sprintf("添加磁力任务失败: %v", err))
+		s.failBuiltinTask(ctx, taskID, fmt.Sprintf("添加磁力任务失败: %v", err))
 		return
 	}
 	handoffComplete := false
@@ -594,17 +594,22 @@ func (s *Service) executeBuiltinMagnetDownload(ctx context.Context, taskID strin
 	})
 
 	if err := s.waitBuiltinMagnetInfo(ctx, taskID, client, tor, trackerCount, addedTrackerCount, waitingMessage); err != nil {
-		s.failBuiltinTask(taskID, err.Error())
+		s.failBuiltinTask(ctx, taskID, err.Error())
 		return
 	}
 	info := tor.Info()
 	if info == nil {
-		s.failBuiltinTask(taskID, "磁力文件信息获取失败")
+		s.failBuiltinTask(ctx, taskID, "磁力文件信息获取失败")
+		return
+	}
+	name := info.BestName()
+	if safeBuiltinFileName(name) != name || strings.EqualFold(name, builtinMagnetMetainfoName) || strings.EqualFold(name, builtinMagnetCompletionName) || strings.EqualFold(name, builtinMagnetResumeMarkerName) {
+		s.failBuiltinTask(ctx, taskID, "磁力文件名无效")
 		return
 	}
 	totalBytes := info.TotalLength()
 	if totalBytes <= 0 {
-		s.failBuiltinTask(taskID, "磁力内容为空")
+		s.failBuiltinTask(ctx, taskID, "磁力内容为空")
 		return
 	}
 	completedBytes := tor.BytesCompleted()
@@ -632,14 +637,14 @@ func (s *Service) executeBuiltinMagnetDownload(ctx context.Context, taskID strin
 			if ctx.Err() != nil {
 				return
 			}
-			s.failBuiltinTask(taskID, fmt.Sprintf("校验已有磁力数据失败: %v", err))
+			s.failBuiltinTask(ctx, taskID, fmt.Sprintf("校验已有磁力数据失败: %v", err))
 			return
 		}
 		if err := waitBuiltinMagnetVerificationSettled(ctx, tor); err != nil {
 			if ctx.Err() != nil {
 				return
 			}
-			s.failBuiltinTask(taskID, fmt.Sprintf("等待磁力数据校验完成失败: %v", err))
+			s.failBuiltinTask(ctx, taskID, fmt.Sprintf("等待磁力数据校验完成失败: %v", err))
 			return
 		}
 		completedBytes = tor.BytesCompleted()
@@ -731,7 +736,7 @@ func (s *Service) executeBuiltinMagnetDownload(ctx context.Context, taskID strin
 	}
 	completedBytes = tor.BytesCompleted()
 	if completedBytes <= 0 {
-		s.failBuiltinTask(taskID, "磁力下载结果为空")
+		s.failBuiltinTask(ctx, taskID, "磁力下载结果为空")
 		return
 	}
 	s.patchBuiltinTask(taskID, func(task *Task) {

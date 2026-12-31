@@ -37,10 +37,6 @@ func tryUpsertDirOnCreate(c *Service, e eventbus.FileMutated) bool {
 	}
 	key := DirKey(e.AccountID, e.ParentID)
 	raw, ok := c.Get(key)
-	if !ok && NormalizeDirParentID(e.ParentID) == "" {
-		key = DirKey(e.AccountID, "0")
-		raw, ok = c.Get(key)
-	}
 	if !ok {
 		return false
 	}
@@ -76,20 +72,20 @@ func tryUpsertDirOnCreate(c *Service, e eventbus.FileMutated) bool {
 		item.ModTime = time.Now()
 	}
 	updated := UpsertDirListItem(list, item)
-	ttl, ok := c.RemainingTTL(key)
-	if !ok {
+	// 排序期间若已有另一项写入或目录失效，放弃增量更新，由调用方使目录失效。
+	size := entrySize(key, updated)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el := c.items[key]
+	if el == nil {
 		return false
 	}
-	c.Set(key, updated, ttl)
-	if NormalizeDirParentID(e.ParentID) == "" {
-		for _, aliasKey := range []string{DirKey(e.AccountID, ""), DirKey(e.AccountID, "0")} {
-			if aliasKey == key {
-				continue
-			}
-			if ttl2, ok2 := c.RemainingTTL(aliasKey); ok2 {
-				c.Set(aliasKey, updated, ttl2)
-			}
-		}
+	en := el.Value.(*entry)
+	current, ok := en.value.(DirList)
+	if !ok || len(current) != len(list) || &current[0] != &list[0] {
+		return false
 	}
+	c.loadEpoch.Add(1)
+	c.setEntryLocked(key, updated, size, en.expiresAt)
 	return true
 }

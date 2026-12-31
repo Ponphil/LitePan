@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -65,16 +64,7 @@ func (d *Driver) DeleteFiles(ctx context.Context, fileIDs []string) error {
 			return domain.Errorf(domain.CodeValidation, "根目录不支持删除")
 		}
 	}
-	payload, err := json.Marshal(paths)
-	if err != nil {
-		return domain.Wrap(domain.CodeInternal, err)
-	}
-	form := urlValues(map[string]string{
-		"async":    "0",
-		"filelist": string(payload),
-	})
-	params := urlValues(map[string]string{"opera": "delete"})
-	return d.apiCall(ctx, http.MethodPost, opFileMgr, params, form, nil)
+	return d.manageFiles(ctx, "delete", "", paths)
 }
 
 func (d *Driver) MoveFiles(ctx context.Context, fileIDs []string, targetParentID, _ string) error {
@@ -124,16 +114,18 @@ func (d *Driver) transferFiles(ctx context.Context, opera string, fileIDs []stri
 	return d.manageFiles(ctx, opera, ondup, filelist)
 }
 
-func (d *Driver) manageFiles(ctx context.Context, opera, ondup string, filelist []map[string]string) error {
+func (d *Driver) manageFiles(ctx context.Context, opera, ondup string, filelist any) error {
 	payload, err := json.Marshal(filelist)
 	if err != nil {
 		return domain.Wrap(domain.CodeInternal, err)
 	}
 	form := urlValues(map[string]string{
 		"async":    "0",
-		"ondup":    ondup,
 		"filelist": string(payload),
 	})
+	if ondup != "" {
+		form.Set("ondup", ondup)
+	}
 	params := urlValues(map[string]string{"opera": opera})
 	var result struct{ Info []map[string]json.RawMessage }
 	if err := d.apiCall(ctx, http.MethodPost, opFileMgr, params, form, &result); err != nil {
@@ -231,26 +223,20 @@ func (d *Driver) getDownloadMeta(ctx context.Context, fileID string) (fileEntry,
 
 func (d *Driver) getDownloadMetaByPath(ctx context.Context, path string) (fileEntry, error) {
 	parent := d.parentPath(path)
-	params := urlValues(map[string]string{
-		"dir":       parent,
-		"folder":    "0",
-		"start":     "0",
-		"limit":     strconv.Itoa(defaultListPageSize),
-		"order":     "time",
-		"desc":      "1",
-		"web":       "1",
-		"showempty": "1",
-	})
-	var resp listResp
-	if err := d.apiCall(ctx, http.MethodGet, opFileList, params, nil, &resp); err != nil {
-		return fileEntry{}, err
-	}
-	for _, f := range resp.List {
-		if d.normalizePath(f.Path) == path {
-			return d.getDownloadMetaByFsID(ctx, strings.TrimSpace(f.FsID.String()))
+	for start := 0; ; start += defaultListPageSize {
+		page, err := d.listPage(ctx, parent, start)
+		if err != nil {
+			return fileEntry{}, err
+		}
+		for _, f := range page {
+			if d.normalizePath(f.Path) == path {
+				return d.getDownloadMetaByFsID(ctx, strings.TrimSpace(f.FsID.String()))
+			}
+		}
+		if len(page) < defaultListPageSize {
+			return fileEntry{}, domain.Errf(domain.CodeNotFound)
 		}
 	}
-	return fileEntry{}, domain.Errf(domain.CodeNotFound)
 }
 
 func (d *Driver) getDownloadMetaByFsID(ctx context.Context, fsID string) (fileEntry, error) {

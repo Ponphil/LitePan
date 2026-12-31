@@ -1421,6 +1421,11 @@ func TestRecordRoundTripPreservesMagnetDiagnostics(t *testing.T) {
 }
 
 func TestBuiltinHelpersHandleNamesAndRanges(t *testing.T) {
+	for _, name := range []string{".", "..", " .. "} {
+		if safeBuiltinFileName(name) != "download.bin" {
+			t.Fatalf("文件名可指向目录: %q", name)
+		}
+	}
 	if got := builtinMagnetTaskName("磁力链接任务", "真实电影.mkv", ""); got != "真实电影.mkv" {
 		t.Fatalf("占位名不应覆盖磁力元数据文件名: %q", got)
 	}
@@ -1504,6 +1509,11 @@ func TestBuiltinStopCancelsActiveDownload(t *testing.T) {
 	}
 	svc.mu.Lock()
 	running := len(svc.builtinRun)
+	for _, task := range svc.tasks {
+		if task.Status == "failed" {
+			t.Error("服务停止误记为下载失败")
+		}
+	}
 	svc.mu.Unlock()
 	if running != 0 {
 		t.Fatalf("停止后仍有 %d 个下载协程", running)
@@ -1745,5 +1755,54 @@ func TestValidateSchemesAcceptsThunderAndMagnet(t *testing.T) {
 func TestDisplayNameForThunder(t *testing.T) {
 	if got := displayNameForURL("thunder://QUFodHRwOi8vZXhhbXBsZS5jb20v"); got != "迅雷链接任务" {
 		t.Fatalf("thunder 显示名错误: %q", got)
+	}
+}
+
+func TestBuiltinHTTPResumeChecksVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name, validator string
+		change          bool
+		want            string
+	}{
+		{"同一版本续传", `"v1"`, false, "abcdef"},
+		{"源已更新", `"v1"`, true, "uvwxyz"},
+		{"无版本重下", "", false, "uvwxyz"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Range") != "" {
+					if r.Header.Get("If-Range") != `"v1"` || tc.validator == "" || r.Header.Get("Range") != "bytes=3-" {
+						t.Error("断点缺少版本或位置校验")
+					}
+					w.Header().Set("ETag", `"v1"`)
+					if tc.change {
+						w.Header().Set("ETag", `"v2"`)
+					}
+					w.Header().Set("Content-Range", "bytes 3-5/6")
+					w.WriteHeader(206)
+					_, _ = w.Write([]byte("def"))
+					return
+				}
+				w.Header().Set("ETag", `"v2"`)
+				_, _ = w.Write([]byte("uvwxyz"))
+			}))
+			defer server.Close()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "movie")
+			if err := os.WriteFile(path, []byte("abc"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			repo := newOfflineTaskRepo()
+			task := &Task{TaskID: "test", Name: "movie", LocalTempPath: path, Source: server.URL, ProviderKind: ProviderBuiltin, HTTPValidator: tc.validator}
+			if err := repo.Upsert(t.Context(), recordFromTask(task)); err != nil {
+				t.Fatal(err)
+			}
+			svc := New(Options{DataDir: dir, Repo: repo})
+			svc.executeBuiltinURLDownload(t.Context(), task.TaskID)
+			got, err := os.ReadFile(path)
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("断点文件=%q, err=%v", got, err)
+			}
+		})
 	}
 }

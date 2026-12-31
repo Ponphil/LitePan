@@ -31,7 +31,6 @@ type Service struct {
 	mu              sync.Mutex
 	running         map[int64]bool
 	runningAccounts map[int64]struct{}
-	runningTaskAcct map[int64]int64
 	taskCancels     map[int64]context.CancelFunc
 	nextRun         map[int64]time.Time
 	pendingRun      map[int64]struct{}
@@ -71,7 +70,6 @@ func NewService(opts Options) *Service {
 		scan:            scanner{files: opts.Files, cache: opts.Cache},
 		running:         make(map[int64]bool),
 		runningAccounts: make(map[int64]struct{}),
-		runningTaskAcct: make(map[int64]int64),
 		taskCancels:     make(map[int64]context.CancelFunc),
 		nextRun:         make(map[int64]time.Time),
 		pendingRun:      make(map[int64]struct{}),

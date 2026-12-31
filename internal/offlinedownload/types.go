@@ -73,6 +73,7 @@ type Task struct {
 	Size              int64              `json:"size"`
 	DownloadedBytes   int64              `json:"downloaded_bytes,omitempty"`
 	SpeedBytes        float64            `json:"speed_bytes,omitempty"`
+	HTTPValidator     string             `json:"-"`
 	LocalTempPath     string             `json:"local_temp_path,omitempty"`
 	MagnetDiagnostics *MagnetDiagnostics `json:"magnet_diagnostics,omitempty"`
 	FileID            string             `json:"file_id,omitempty"`

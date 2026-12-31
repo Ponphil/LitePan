@@ -23,6 +23,7 @@ type OfflineDownloadTaskRecord struct {
 	Size                  int64
 	DownloadedBytes       int64
 	SpeedBytes            float64
+	HTTPValidator         string
 	LocalTempPath         string
 	MagnetDiagnosticsJSON string
 	FileID                string

@@ -108,13 +108,17 @@ func (s *Service) ToggleTask(ctx context.Context, id int64) (*domain.CacheRetent
 		}
 		task.Status = domain.RetentionStatusRunning
 		task.PausedReason = ""
-		s.mu.Lock()
-		s.nextRun[id] = time.Now()
-		s.mu.Unlock()
 	}
 	if err := s.repo.Update(ctx, task); err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
+	if task.Status == domain.RetentionStatusPaused {
+		s.forceStopLocked(id)
+	} else {
+		s.nextRun[id] = time.Now()
+	}
+	s.mu.Unlock()
 	return s.repo.Get(ctx, id)
 }
 
@@ -197,12 +201,7 @@ func (s *Service) forceStopLocked(id int64) {
 	if cancel, ok := s.taskCancels[id]; ok {
 		cancel()
 	}
-	if acct, ok := s.runningTaskAcct[id]; ok {
-		delete(s.runningAccounts, acct)
-		delete(s.runningTaskAcct, id)
-	}
-	delete(s.running, id)
-	delete(s.taskCancels, id)
+	// 运行占用由扫描协程退出时释放。
 	delete(s.pendingRun, id)
 	delete(s.liveStats, id)
 }

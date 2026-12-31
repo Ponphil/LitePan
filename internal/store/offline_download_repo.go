@@ -17,9 +17,9 @@ func (r *offlineDownloadTaskRepo) Upsert(ctx context.Context, rec *domain.Offlin
 INSERT INTO offline_download_tasks(
     task_id, account_id, account_name, driver_type, provider_kind, executor_type, source_kind, source, name,
     provider_task_id, info_hash, target_parent_id, target_display_path, status,
-    phase, progress, size, downloaded_bytes, speed_bytes, local_temp_path, magnet_diagnostics_json,
+    phase, progress, size, downloaded_bytes, speed_bytes, local_temp_path, http_validator, magnet_diagnostics_json,
     file_id, message, error, remote_delete, created_at, updated_at
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(task_id) DO UPDATE SET
     account_id=excluded.account_id,
     account_name=excluded.account_name,
@@ -40,6 +40,7 @@ ON CONFLICT(task_id) DO UPDATE SET
     downloaded_bytes=excluded.downloaded_bytes,
     speed_bytes=excluded.speed_bytes,
     local_temp_path=excluded.local_temp_path,
+    http_validator=excluded.http_validator,
     magnet_diagnostics_json=excluded.magnet_diagnostics_json,
     file_id=excluded.file_id,
     message=excluded.message,
@@ -49,7 +50,7 @@ ON CONFLICT(task_id) DO UPDATE SET
     updated_at=excluded.updated_at`,
 		rec.TaskID, rec.AccountID, rec.AccountName, rec.DriverType, rec.ProviderKind, rec.ExecutorType, rec.SourceKind, rec.Source, rec.Name,
 		rec.ProviderTaskID, rec.InfoHash, rec.TargetParentID, rec.TargetDisplayPath, rec.Status,
-		rec.Phase, rec.Progress, rec.Size, rec.DownloadedBytes, rec.SpeedBytes, rec.LocalTempPath, rec.MagnetDiagnosticsJSON,
+		rec.Phase, rec.Progress, rec.Size, rec.DownloadedBytes, rec.SpeedBytes, rec.LocalTempPath, rec.HTTPValidator, rec.MagnetDiagnosticsJSON,
 		rec.FileID, rec.Message, rec.Error, rec.RemoteDelete, rec.CreatedAt, rec.UpdatedAt,
 	)
 	return wrapDB(err)
@@ -64,12 +65,12 @@ func (r *offlineDownloadTaskRepo) Update(ctx context.Context, rec *domain.Offlin
 UPDATE offline_download_tasks SET
     account_id=?, account_name=?, driver_type=?, provider_kind=?, executor_type=?, source_kind=?, source=?, name=?,
     provider_task_id=?, info_hash=?, target_parent_id=?, target_display_path=?, status=?,
-    phase=?, progress=?, size=?, downloaded_bytes=?, speed_bytes=?, local_temp_path=?, magnet_diagnostics_json=?,
+    phase=?, progress=?, size=?, downloaded_bytes=?, speed_bytes=?, local_temp_path=?, http_validator=?, magnet_diagnostics_json=?,
     file_id=?, message=?, error=?, remote_delete=?, created_at=?, updated_at=?
 WHERE task_id=?`,
 		rec.AccountID, rec.AccountName, rec.DriverType, rec.ProviderKind, rec.ExecutorType, rec.SourceKind, rec.Source, rec.Name,
 		rec.ProviderTaskID, rec.InfoHash, rec.TargetParentID, rec.TargetDisplayPath, rec.Status,
-		rec.Phase, rec.Progress, rec.Size, rec.DownloadedBytes, rec.SpeedBytes, rec.LocalTempPath, rec.MagnetDiagnosticsJSON,
+		rec.Phase, rec.Progress, rec.Size, rec.DownloadedBytes, rec.SpeedBytes, rec.LocalTempPath, rec.HTTPValidator, rec.MagnetDiagnosticsJSON,
 		rec.FileID, rec.Message, rec.Error, rec.RemoteDelete, rec.CreatedAt, rec.UpdatedAt, rec.TaskID,
 	)
 	if err != nil {
@@ -100,7 +101,7 @@ func (r *offlineDownloadTaskRepo) List(ctx context.Context) ([]*domain.OfflineDo
 	rows, err := r.db.read.QueryContext(ctx, `
 SELECT task_id, account_id, account_name, driver_type, provider_kind, executor_type, source_kind, source, name,
        provider_task_id, info_hash, target_parent_id, target_display_path, status,
-       phase, progress, size, downloaded_bytes, speed_bytes, local_temp_path, magnet_diagnostics_json,
+       phase, progress, size, downloaded_bytes, speed_bytes, local_temp_path, http_validator, magnet_diagnostics_json,
        file_id, message, error, remote_delete, created_at, updated_at
 FROM offline_download_tasks ORDER BY created_at DESC`)
 	if err != nil {
@@ -123,7 +124,7 @@ func scanOfflineDownloadTask(rows *sql.Rows) (*domain.OfflineDownloadTaskRecord,
 	err := rows.Scan(
 		&rec.TaskID, &rec.AccountID, &rec.AccountName, &rec.DriverType, &rec.ProviderKind, &rec.ExecutorType, &rec.SourceKind, &rec.Source, &rec.Name,
 		&rec.ProviderTaskID, &rec.InfoHash, &rec.TargetParentID, &rec.TargetDisplayPath, &rec.Status,
-		&rec.Phase, &rec.Progress, &rec.Size, &rec.DownloadedBytes, &rec.SpeedBytes, &rec.LocalTempPath, &rec.MagnetDiagnosticsJSON,
+		&rec.Phase, &rec.Progress, &rec.Size, &rec.DownloadedBytes, &rec.SpeedBytes, &rec.LocalTempPath, &rec.HTTPValidator, &rec.MagnetDiagnosticsJSON,
 		&rec.FileID, &rec.Message, &rec.Error, &rec.RemoteDelete, &rec.CreatedAt, &rec.UpdatedAt,
 	)
 	if err != nil {

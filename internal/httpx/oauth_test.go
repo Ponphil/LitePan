@@ -127,3 +127,14 @@ func TestRefreshOAuthTokenErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestDataEnvelopeDecodesOnlySuccess(t *testing.T) {
+	var v struct{ ID int }
+	env, err := ParseDataEnvelope([]byte(`{"code":401,"data":"expired"}`), &v)
+	if err != nil || env.Code != 401 {
+		t.Fatalf("业务错误被覆盖: %+v %v", env, err)
+	}
+	if _, err := ParseDataEnvelope([]byte(`{"code":0,"data":"bad"}`), &v); err == nil {
+		t.Fatal("未检查成功响应的结构")
+	}
+}
