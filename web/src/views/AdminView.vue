@@ -1,12 +1,5 @@
 <script setup lang="ts">
-import {
-  computed,
-  defineAsyncComponent,
-  onMounted,
-  ref,
-  watch,
-  type Component,
-} from "vue";
+import { computed, onMounted, ref, watch, type Component } from "vue";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import AdminShell from "@/components/admin/AdminShell.vue";
 import WarningBanner from "@/components/admin/WarningBanner.vue";
@@ -22,6 +15,11 @@ import {
   resolveAdminPages,
   type AdminMenuOverrides,
 } from "@/config/adminMenu";
+import { logout, fetchSystemConfig } from "@/api/auth";
+import { useAuthStore } from "@/stores/auth";
+import { provideAdminPageContext, useAdminPageLoader } from "@/composables/useAdminLoadingBar";
+import { useUnsavedChanges } from "@/composables/useUnsavedChanges";
+import { toast } from "@/composables/useToast";
 
 const adminPageLoaders = {
   dashboard: () => import("@/components/admin/DashboardManagement.vue"),
@@ -32,18 +30,6 @@ const adminPageLoaders = {
   "cross-transfer": () => import("@/components/admin/CrossDriveTransferPage.vue"),
   share: () => import("@/components/admin/FileShareManagement.vue"),
 };
-const DashboardManagement = defineAsyncComponent(adminPageLoaders.dashboard);
-const AccountManagement = defineAsyncComponent(adminPageLoaders.accounts);
-const SystemSettings = defineAsyncComponent(adminPageLoaders.settings);
-const TaskManagement = defineAsyncComponent(adminPageLoaders.tasks);
-const AuxToolsManagement = defineAsyncComponent(adminPageLoaders.tools);
-const CrossDriveTransferPage = defineAsyncComponent(adminPageLoaders["cross-transfer"]);
-const FileShareManagement = defineAsyncComponent(adminPageLoaders.share);
-import { logout, fetchSystemConfig } from "@/api/auth";
-import { useAuthStore } from "@/stores/auth";
-import { provideAdminPageContext } from "@/composables/useAdminLoadingBar";
-import { useUnsavedChanges } from "@/composables/useUnsavedChanges";
-import { toast } from "@/composables/useToast";
 
 const BROWSER_LOCATION_STORAGE_KEY = "litepan:index:browser-location";
 const BROWSER_LOCATION_RESET_ONCE_KEY = "litepan:index:reset-once";
@@ -95,12 +81,16 @@ function normalize(value: unknown): string {
 const page = ref(normalize(route.query.page));
 provideAdminPageContext(page);
 
+const adminPage = useAdminPageLoader("admin", page);
+const SystemSettings = adminPage(adminPageLoaders.settings);
+const CrossDriveTransferPage = adminPage(adminPageLoaders["cross-transfer"]);
+const FileShareManagement = adminPage(adminPageLoaders.share);
 const adminHomeReturnMode = ref<"sidebar" | "top_icon">("top_icon");
 const cachedPageComponents: Record<string, Component> = {
-  dashboard: DashboardManagement,
-  accounts: AccountManagement,
-  tasks: TaskManagement,
-  tools: AuxToolsManagement,
+  dashboard: adminPage(adminPageLoaders.dashboard),
+  accounts: adminPage(adminPageLoaders.accounts),
+  tasks: adminPage(adminPageLoaders.tasks),
+  tools: adminPage(adminPageLoaders.tools),
 };
 const cachedPageComponent = computed(() => cachedPageComponents[page.value] ?? null);
 

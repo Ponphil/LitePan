@@ -16,7 +16,7 @@ import type { Crumb } from "@/stores/browser";
 import SvgIcon from "@/components/icons/SvgIcon.vue";
 
 const props = defineProps<{
-  open: boolean;
+  mappings: LocalUploadMapping[] | null;
   accountId: number | null;
   targetPath: string;
   targetDisplayPath: string;
@@ -35,25 +35,24 @@ const emit = defineEmits<{
 }>();
 
 const activeTab = ref<"terminal" | "local">("terminal");
-const mappings = ref<LocalUploadMapping[]>([]);
 const mappingIndex = ref(0);
+const currentMapping = computed(() => props.mappings?.[mappingIndex.value]);
 const browsePath = ref("");
-const entries = ref<LocalUploadEntry[]>([]);
+const entries = ref<LocalUploadEntry[]>();
 const selected = ref<Set<string>>(new Set());
 const loading = ref(false);
 const uploading = ref(false);
 const dragOver = ref(false);
 const terminalFiles = ref<string[]>([]);
 
-const visibleEntries = computed(() =>
-  props.uploadKind === "folder"
-    ? entries.value.filter((e) => e.is_dir)
-    : entries.value,
-);
+const visibleEntries = computed(() => {
+  const items = entries.value ?? [];
+  return props.uploadKind === "folder" ? items.filter((e) => e.is_dir) : items;
+});
 
 const crumbs = computed<Crumb[]>(() => {
   const parts = browsePath.value.split("/").filter(Boolean);
-  const name = mappings.value[mappingIndex.value]?.name || "目录";
+  const name = currentMapping.value?.name || "目录";
   return [
     { id: "0", name },
     ...parts.map((p, i) => ({ id: String(i + 1), name: p })),
@@ -61,71 +60,61 @@ const crumbs = computed<Crumb[]>(() => {
 });
 
 const mappingOptions = computed(() =>
-  mappings.value.map((m, i) => ({ value: i, label: m.name })),
+  props.mappings?.map((m, i) => ({ value: i, label: m.name })) ?? [],
 );
 
 watch(
-  () => props.open,
-  async (open) => {
-    if (!open) return;
+  () => props.mappings,
+  (mappings) => {
+    if (!mappings) return;
     activeTab.value = "terminal";
     selected.value = new Set();
     browsePath.value = "";
     terminalFiles.value = [];
-    try {
-      const cfg = await localUploadApi.getConfig();
-      mappings.value = cfg.mappings;
-      if (mappings.value.length > 0) {
-        // 保留上次选中的映射，但需同步浏览其目录并防止映射列表变化导致越界，
-        // 否则会出现下拉显示目录 A、内容却是目录 B 的错位。
-        if (mappingIndex.value >= mappings.value.length) {
-          mappingIndex.value = 0;
-        }
-        await loadBrowse(mappingIndex.value);
-      }
-    } catch (e) {
-      toast.error(getApiErrorMessage(e, "加载本机上传配置失败"));
-    }
+    entries.value = undefined;
+    loading.value = false;
+    if (mappingIndex.value >= mappings.length) mappingIndex.value = 0;
   },
 );
 
-async function loadBrowse(idx: number) {
-  if (!mappings.value[idx]) return;
-  loading.value = true;
-  try {
-    const res = await localUploadApi.browse(mappings.value[idx].name, browsePath.value);
-    entries.value = res.items;
-  } catch (e) {
-    toast.error(getApiErrorMessage(e, "读取服务器目录失败"));
-    entries.value = [];
-  } finally {
-    loading.value = false;
-  }
+function openServerTab() {
+  activeTab.value = "local";
+  if (!entries.value) void loadBrowse();
 }
 
-function selectMapping() {
-  selected.value = new Set();
-  browsePath.value = "";
-  void loadBrowse(mappingIndex.value);
+async function loadBrowse() {
+  const mapping = currentMapping.value;
+  if (!mapping) return;
+  entries.value = [];
+  loading.value = true;
+  const result = await localUploadApi.browse(mapping.name, browsePath.value).catch((e) => {
+    if (mapping === currentMapping.value) toast.error(getApiErrorMessage(e, "读取服务器目录失败"));
+    return null;
+  });
+  if (mapping !== currentMapping.value) return;
+  entries.value = result?.items;
+  loading.value = false;
 }
 
 function onMappingChange(value: string | number | boolean) {
   mappingIndex.value = Number(value);
-  selectMapping();
+  selected.value = new Set();
+  browsePath.value = "";
+  void loadBrowse();
 }
 
 function openEntry(entry: LocalUploadEntry) {
   if (!entry.is_dir) return;
   browsePath.value = entry.rel_path;
   selected.value = new Set();
-  void loadBrowse(mappingIndex.value);
+  void loadBrowse();
 }
 
 function jumpCrumb(index: number) {
   const parts = browsePath.value.split("/").filter(Boolean);
   browsePath.value = parts.slice(0, index).join("/");
   selected.value = new Set();
-  void loadBrowse(mappingIndex.value);
+  void loadBrowse();
 }
 
 function toggleItem(entry: LocalUploadEntry, checked: boolean) {
@@ -277,14 +266,14 @@ async function startLocalUpload() {
     toast.error("请先勾选要上传的文件");
     return;
   }
-  const m = mappings.value[mappingIndex.value];
+  const m = currentMapping.value;
   if (!m) return;
   uploading.value = true;
   const isFolder = props.uploadKind === "folder";
   const batchKey = "local-" + Date.now();
   const items = [...selected.value].map((rel) => ({
     rel_path: rel,
-    is_dir: entries.value.find((e) => e.rel_path === rel)?.is_dir ?? false,
+    is_dir: visibleEntries.value.find((e) => e.rel_path === rel)?.is_dir ?? false,
   }));
   try {
     const res = await localUploadApi.upload({
@@ -314,7 +303,7 @@ async function startLocalUpload() {
 </script>
 
 <template>
-  <div v-if="open" class="local-upload-overlay">
+  <div v-if="mappings" class="local-upload-overlay">
     <aside class="local-upload-drawer">
       <div class="local-upload-drawer__head">
         <div class="local-upload-seg">
@@ -330,7 +319,7 @@ async function startLocalUpload() {
             type="button"
             class="local-upload-seg__item"
             :class="{ 'is-active': activeTab === 'local' }"
-            @click="activeTab = 'local'"
+            @click="openServerTab"
           >
             从服务器上传
           </button>

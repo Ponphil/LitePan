@@ -191,7 +191,8 @@ const logs = ref<MediaOrganizeLogEntry[]>([]);
 const logBodyRef = ref<HTMLElement | null>(null);
 const quickLogBodyRef = ref<HTMLElement | null>(null);
 const logAutoCloseOnFinish = ref(false);
-let logPollTimer: number | null = null;
+type LogPoll = { taskId: string; timer?: number };
+let logPoll: LogPoll | undefined;
 let logAutoCloseTimer: number | null = null;
 
 const planOpen = ref(false);
@@ -647,10 +648,7 @@ async function handleDelete(task: MediaOrganizeTask) {
 async function handleStop(task: MediaOrganizeTask) {
   const idx = tasks.value.findIndex((t) => t.id === task.id);
   if (idx >= 0) tasks.value[idx] = { ...tasks.value[idx], status: "stopping" };
-  if (logTaskId.value === task.id) {
-    void loadLogs(task.id);
-    startLogPolling(task.id);
-  }
+  if (logTaskId.value === task.id) startLogPolling(task.id);
   try {
     await stopMediaOrganizeTask(task.id);
     toast.info("已请求停止");
@@ -681,10 +679,11 @@ function patchTaskFromLogs(taskId: string, status?: string, lastRunResult?: Medi
   }
 }
 
-async function loadLogs(taskId: string) {
+async function loadLogs(poll: LogPoll) {
+  const { taskId } = poll;
   try {
     const data = await fetchMediaOrganizeLogs(taskId);
-    if (logTaskId.value !== taskId) return;
+    if (logPoll !== poll) return;
     if (quickTask.value?.id === taskId && quickRunning.value && !data.is_running) {
       quickRunning.value = false;
       emit("quick-complete");
@@ -693,11 +692,11 @@ async function loadLogs(taskId: string) {
     patchTaskFromLogs(taskId, data.status, data.last_run_result);
     if (!data.is_running && !["running", "planning", "stopping"].includes(data.status)) {
       stopLogPolling();
-      if (logAutoCloseOnFinish.value && logTaskId.value === taskId) {
-        scheduleLogPanelAutoClose();
-      }
+      if (logAutoCloseOnFinish.value) scheduleLogPanelAutoClose();
+      return;
     }
   } catch {}
+  if (logPoll === poll) poll.timer = window.setTimeout(() => void loadLogs(poll), 1000);
 }
 
 function openLogPanel(task: MediaOrganizeTask, options?: { autoCloseOnFinish?: boolean }) {
@@ -706,7 +705,6 @@ function openLogPanel(task: MediaOrganizeTask, options?: { autoCloseOnFinish?: b
   logTaskName.value = task.task_name;
   logs.value = [];
   logAutoCloseOnFinish.value = options?.autoCloseOnFinish ?? isTaskActive(task);
-  void loadLogs(task.id);
   startLogPolling(task.id);
 }
 
@@ -734,17 +732,15 @@ function clearLogAutoCloseTimer() {
 }
 
 function startLogPolling(taskId: string) {
+  if (logPoll?.taskId === taskId) return;
   stopLogPolling();
-  logPollTimer = window.setInterval(() => {
-    void loadLogs(taskId);
-  }, 1000);
+  logPoll = { taskId };
+  void loadLogs(logPoll);
 }
 
 function stopLogPolling() {
-  if (logPollTimer) {
-    window.clearInterval(logPollTimer);
-    logPollTimer = null;
-  }
+  window.clearTimeout(logPoll?.timer);
+  logPoll = undefined;
 }
 
 function startPlanProgressPolling(taskId: string) {
@@ -1015,9 +1011,10 @@ async function removePlanGroup(group: PlanGroup) {
 }
 
 watch(logs, async () => {
-  await nextTick();
   const body = quickLogBodyRef.value ?? logBodyRef.value;
-  if (body) body.scrollTop = body.scrollHeight;
+  if (!body || body.scrollHeight - body.clientHeight - body.scrollTop > 2) return;
+  await nextTick();
+  body.scrollTop = body.scrollHeight;
 });
 
 onMounted(async () => {
@@ -1029,10 +1026,7 @@ let activatedOnce = false;
 onActivated(() => {
   if (activatedOnce) {
     void loadTasks(true);
-    if (logTaskId.value) {
-      void loadLogs(logTaskId.value);
-      startLogPolling(logTaskId.value);
-    }
+    if (logTaskId.value) startLogPolling(logTaskId.value);
     if (planOpen.value && planLoading.value && planTaskId.value) {
       startPlanProgressPolling(planTaskId.value);
     }

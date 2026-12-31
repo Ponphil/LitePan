@@ -91,7 +91,7 @@ const hasMore = ref(false);
 let loadItemsSeq = 0;
 let loadMoreObserver: IntersectionObserver | null = null;
 const loading = ref(false);
-useAdminPageLoading("tools", loading);
+useAdminPageLoading("tools", () => props.active && loading.value);
 const refreshing = ref(false);
 const loadingMore = ref(false);
 const booted = ref(false);
@@ -179,6 +179,19 @@ const sortOptions: { value: SortKey; label: string }[] = [
 const mobileNamingTipOpen = ref(false);
 const searchOpen = ref(false);
 const searchInputEl = ref<HTMLInputElement | null>(null);
+const appliedKeyword = ref("");
+watch(keyword, (value, _, onCleanup) => {
+  const term = value.trim();
+  if (!term) {
+    appliedKeyword.value = "";
+    return;
+  }
+  const timer = window.setTimeout(() => {
+    appliedKeyword.value = term;
+  }, 250);
+  onCleanup(() => window.clearTimeout(timer));
+}, { flush: "sync" });
+
 const currentSortLabel = computed(
   () => sortOptions.find((o) => o.value === sortKey.value)?.label ?? "排序",
 );
@@ -186,7 +199,7 @@ const mobileFilterActive = computed(
   () => typeFilter.value !== "all" || filter.value !== "all" || updatingOnly.value,
 );
 const currentListQuery = computed<StrmScrapeItemListQuery>(() => ({
-  keyword: keyword.value.trim(),
+  keyword: appliedKeyword.value,
   status: filter.value === "all" ? "" : filter.value,
   media_type: typeFilter.value === "all" ? "" : typeFilter.value,
   tv_state: updatingOnly.value ? "updating" : "",
@@ -391,6 +404,11 @@ function hideBrokenImage(event: Event) {
   (event.target as HTMLImageElement).hidden = true;
 }
 
+// 虚拟列表移除节点后，浏览器仍可能继续下载离屏图片。
+const vReleaseImage = {
+  beforeUnmount: (img: HTMLImageElement) => img.removeAttribute("src"),
+};
+
 const totalCount = computed(() => stats.value.total);
 const loadedCount = computed(() => items.value.length);
 const running = computed(() => Boolean(progress.value?.running));
@@ -404,7 +422,7 @@ const {
   offsetY: wallOffsetY,
   visibleItems: wallVisibleItems,
   gridStyle: wallGridStyle,
-} = useVirtualPosterWall(items);
+} = useVirtualPosterWall(items, () => props.active);
 
 function setWallRootEl(el: unknown) {
   wallRootEl.value = el instanceof HTMLElement ? el : null;
@@ -993,9 +1011,10 @@ defineExpose({
       >
         <img
           v-if="currentFeatured?.backdrop_url"
+          v-release-image
           :key="currentFeatured.backdrop_url"
           class="scrape-feature__art"
-          :src="currentFeatured.backdrop_url"
+          :src="active ? currentFeatured.backdrop_url : undefined"
           alt=""
           @error="hideBrokenImage"
         />
@@ -1234,7 +1253,8 @@ defineExpose({
             <span class="scrape-feature__caption">最近入库</span>
             <h3>
               <span :class="{ 'scrape-title-fallback': currentFeatured.logo_url }">{{ currentFeatured.item.title }}</span>
-              <img v-if="currentFeatured.logo_url" :key="currentFeatured.logo_url" :src="currentFeatured.logo_url" alt=""
+              <img v-if="currentFeatured.logo_url" v-release-image :key="currentFeatured.logo_url"
+                :src="active ? currentFeatured.logo_url : undefined" alt=""
                 @error="hideBrokenImage"
               />
             </h3>
@@ -1297,7 +1317,7 @@ defineExpose({
                 @click="openWork(item, $event)"
               >
                 <span class="scrape-card__poster">
-                  <img v-if="item.poster_url" :src="item.poster_url" alt="" loading="lazy" decoding="async" />
+                  <img v-if="item.poster_url" v-release-image :src="active ? item.poster_url : undefined" alt="" loading="lazy" decoding="async" />
                   <span v-else class="scrape-card__placeholder">{{ item.title.slice(0, 1) }}</span>
                   <span class="scrape-card__mark" :class="`scrape-card__mark--${item.status}`" :title="statusMarkTitle(item)">
                     {{ statusLabel(item) }}

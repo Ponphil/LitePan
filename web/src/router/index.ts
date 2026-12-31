@@ -42,10 +42,10 @@ router.beforeEach(async (to) => {
     }
     try {
       const status = await fetchAuthStatus();
+      auth.applyStatus(status);
       if (!status.is_admin) {
         return { path: "/login", query: { redirect: to.fullPath } };
       }
-      auth.applyStatus(status);
       return true;
     } catch {
       return { path: "/login", query: { redirect: to.fullPath } };
@@ -54,6 +54,8 @@ router.beforeEach(async (to) => {
 
   if (to.meta.guestOnly) {
     if (auth.loaded && auth.sessionAdmin) return "/admin";
+    // 从后台或非公开首页转来时，本次导航已确认访客身份。
+    if (to.redirectedFrom && auth.loaded) return true;
     try {
       const status = await fetchAuthStatus();
       if (status.is_admin) {

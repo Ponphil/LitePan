@@ -802,9 +802,7 @@ async function loadPublicSystemConfig() {
   }
 }
 
-async function restoreTaskPanelFromRoute() {
-  const rawPanel = typeof route.query.taskPanel === "string" ? route.query.taskPanel : "";
-  if (!rawPanel) return;
+async function restoreTaskPanelFromRoute(rawPanel: string) {
   const nextQuery = { ...route.query };
   delete nextQuery.taskPanel;
   if (!isAdmin.value) {
@@ -1167,14 +1165,16 @@ async function initializeBrowser() {
   window.requestAnimationFrame(() => {
     favoritesTransitionReady.value = true;
   });
-  if (isAdmin.value) {
+  browserContextReady.value = true;
+  const panel = route.query.taskPanel;
+  if (typeof panel === "string" && panel) {
+    void restoreTaskPanelFromRoute(panel);
+  } else if (isAdmin.value) {
     void Promise.allSettled([
       uploadApi.fetchUploadTasks(),
       offline.fetchTasks(false, true),
     ]);
   }
-  browserContextReady.value = true;
-  void restoreTaskPanelFromRoute();
 }
 
 onUnmounted(() => {
@@ -1561,7 +1561,7 @@ homeFooterStatus.onOpenTaskPanel(openTaskPanel);
     />
 
     <CloudLocalUploadPanel
-      :open="uploadEntry.localUploadPanelOpen.value"
+      :mappings="uploadEntry.localUploadMappings.value"
       :account-id="currentAccountId"
       :target-path="currentParentId"
       :target-display-path="getCurrentDisplayPath()"

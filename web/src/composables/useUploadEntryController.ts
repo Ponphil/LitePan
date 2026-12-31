@@ -1,5 +1,5 @@
 import { ref } from "vue";
-import { localUploadApi } from "@/api/cloudTools";
+import { localUploadApi, type LocalUploadMapping } from "@/api/cloudTools";
 
 type UploadKind = "file" | "folder";
 
@@ -12,27 +12,19 @@ type UseUploadEntryControllerOptions = {
 };
 
 export function useUploadEntryController(options: UseUploadEntryControllerOptions) {
-  const localUploadPanelOpen = ref(false);
+  const localUploadMappings = ref<LocalUploadMapping[] | null>(null);
   const localUploadKind = ref<UploadKind>("file");
 
-  async function localUploadEnabledNow(): Promise<boolean> {
-    try {
-      const cfg = await localUploadApi.getConfig();
-      return cfg.enabled;
-    } catch {
-      return false;
-    }
-  }
-
   function closeLocalUploadPanel() {
-    localUploadPanelOpen.value = false;
+    localUploadMappings.value = null;
   }
 
   async function openUploadEntry(kind: UploadKind) {
-    if (await localUploadEnabledNow()) {
+    const cfg = await localUploadApi.getConfig().catch(() => null);
+    if (cfg?.enabled) {
       if (!(await options.ensureUploadNoticeConfirmed())) return;
       localUploadKind.value = kind;
-      localUploadPanelOpen.value = true;
+      localUploadMappings.value = cfg.mappings ?? [];
       return;
     }
     if (kind === "folder") {
@@ -61,7 +53,7 @@ export function useUploadEntryController(options: UseUploadEntryControllerOption
   }
 
   return {
-    localUploadPanelOpen,
+    localUploadMappings,
     localUploadKind,
     closeLocalUploadPanel,
     handleUploadFile,

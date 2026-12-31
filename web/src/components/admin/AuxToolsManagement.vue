@@ -4,15 +4,13 @@ import { useRoute } from "vue-router";
 import AppTabBar from "@/components/base/AppTabBar.vue";
 import AdminSettingsDrawer from "@/components/admin/AdminSettingsDrawer.vue";
 import SvgIcon from "@/components/icons/SvgIcon.vue";
+import { useAdminPageLoader } from "@/composables/useAdminLoadingBar";
 import { useSectionTabRoute } from "@/composables/useSectionTabRoute";
 import { getAdminPageTabs } from "@/config/adminMenu";
 import { useSettingsPageDirty } from "@/composables/useSettingsPageDirty";
 import { readPanelSaving, type SettingsPanelExpose } from "@/composables/useSettingsForm";
 
-const StrmScrapePanel = defineAsyncComponent(() => import("@/components/admin/StrmScrapePanel.vue"));
 const StrmScrapeSettings = defineAsyncComponent(() => import("@/components/admin/StrmScrapeSettings.vue"));
-const CloudToolsPanel = defineAsyncComponent(() => import("@/components/admin/CloudToolsPanel.vue"));
-const BackupRestorePanel = defineAsyncComponent(() => import("@/components/admin/BackupRestorePanel.vue"));
 
 const SCRAPE_TAB = "scrape";
 const PROXY_TAB = "proxy";
@@ -56,6 +54,11 @@ const { activeTab, setActiveTab } = useSectionTabRoute(
     },
   },
 );
+
+const toolPanel = useAdminPageLoader("tools", activeTab);
+const StrmScrapePanel = toolPanel(() => import("@/components/admin/StrmScrapePanel.vue"));
+const CloudToolsPanel = toolPanel(() => import("@/components/admin/CloudToolsPanel.vue"));
+const BackupRestorePanel = toolPanel(() => import("@/components/admin/BackupRestorePanel.vue"));
 
 // 重面板首次访问时才挂载，之后只隐藏不销毁，保留已加载状态。
 // 但增强工具的搜索筛选不能跟着留下来：离开这个标签页就清掉，回来看到的是全部卡片。
@@ -200,7 +203,7 @@ async function handleDrawerSave() {
     <StrmScrapePanel
       v-if="tabsVisited[SCRAPE_TAB]"
       v-show="isScrapeTab"
-      :active="isScrapeTab"
+      :active="isScrapeTab && route.query.page === 'tools'"
       @open-settings="openScrapeSettings"
     />
     <CloudToolsPanel

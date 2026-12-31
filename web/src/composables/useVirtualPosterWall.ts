@@ -1,4 +1,4 @@
-import { computed, onMounted, onUnmounted, ref, watch, type Ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from "vue";
 
 function findScrollParent(el: HTMLElement | null): HTMLElement | Window {
   let node = el?.parentElement ?? null;
@@ -21,7 +21,7 @@ function viewBounds(scrollParent: HTMLElement | Window): { top: number; bottom: 
 }
 
 /** 跟随页面（或后台主区）滚动的虚拟海报墙，不另开内部滚动条。 */
-export function useVirtualPosterWall<T>(items: Ref<readonly T[]>) {
+export function useVirtualPosterWall<T>(items: Ref<readonly T[]>, active: () => boolean) {
   const MIN_COL = 155;
   const GAP = 14;
   const Y_PAD = 16;
@@ -81,16 +81,28 @@ export function useVirtualPosterWall<T>(items: Ref<readonly T[]>) {
   });
 
   let scrollParent: HTMLElement | Window = window;
+  let scrollTop = 0;
 
   function measure() {
     const el = rootEl.value;
-    if (!el) return;
+    if (!active() || !el?.clientWidth) return;
+    scrollTop = scrollParent instanceof HTMLElement ? scrollParent.scrollTop : window.scrollY;
     viewportW.value = el.clientWidth;
     const rect = el.getBoundingClientRect();
     const { top: viewTop, bottom: viewBottom } = viewBounds(scrollParent);
     localTop.value = Math.max(0, viewTop - rect.top);
     localBottom.value = Math.min(totalHeight.value, Math.max(0, viewBottom - rect.top));
   }
+
+  // 标签共用滚动容器，等 v-show 恢复海报墙高度后再还原位置。
+  watch(active, async (visible) => {
+    if (!visible) return;
+    await nextTick();
+    if (!rootEl.value) return;
+    bindScrollParent(rootEl.value);
+    scrollParent.scrollTo({ top: scrollTop });
+    measure();
+  });
 
   function bindScrollParent(el: HTMLElement) {
     const next = findScrollParent(el);

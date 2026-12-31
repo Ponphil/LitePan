@@ -1,10 +1,14 @@
 import {
+  defineAsyncComponent,
   inject,
   onBeforeUnmount,
   provide,
+  reactive,
   readonly,
   ref,
   watch,
+  type AsyncComponentLoader,
+  type Component,
   type InjectionKey,
   type Ref,
   type WatchSource,
@@ -68,7 +72,7 @@ export function provideAdminPageContext(activePage: Ref<string>) {
 }
 
 export function useAdminPageLoading(pageKey: string, source: WatchSource<boolean>) {
-  const activePage = inject(activePageKey);
+  const activePage = inject(activePageKey, null);
   const id = Symbol(pageKey);
   let pending = false;
 
@@ -91,6 +95,23 @@ export function useAdminPageLoading(pageKey: string, source: WatchSource<boolean
     stopPage?.();
     setPending(id, false);
   });
+}
+
+export function useAdminPageLoader(pageKey: string, active: Ref<string>) {
+  const loading = reactive(new Set<string>());
+  useAdminPageLoading(pageKey, () => loading.has(active.value));
+
+  return function <T extends Component>(loader: AsyncComponentLoader<T>) {
+    return defineAsyncComponent<T>(async () => {
+      const key = active.value;
+      loading.add(key);
+      try {
+        return await loader();
+      } finally {
+        loading.delete(key);
+      }
+    });
+  };
 }
 
 export function useAdminLoadingBar() {

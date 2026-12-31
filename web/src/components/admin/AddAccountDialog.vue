@@ -38,6 +38,7 @@ const step = ref<AddAccountStep>(1);
 const driverType = ref("");
 const name = ref("");
 const formValues = ref<Record<string, unknown>>({});
+const loadingDrivers = ref(false);
 const submitting = ref(false);
 const connectionState = ref<ConnectionTestState>("testing");
 const connectionError = ref("");
@@ -135,16 +136,33 @@ function resetDialog() {
 
 watch(
   () => props.open,
-  (open) => {
+  async (open, _, onCleanup) => {
     if (!open) {
       cancelOAuth();
       return;
     }
-    store.loadDrivers();
-    store.loadAccounts();
+    resetDialog();
     if (props.editing) {
-      resetConnectionTest();
+      step.value = 2;
       driverType.value = props.editing.driver_type;
+    }
+    let active = true;
+    onCleanup(() => { active = false; });
+    loadingDrivers.value = true;
+    let loadError = "";
+    try {
+      await store.loadDrivers();
+    } catch (e) {
+      loadError = getApiErrorMessage(e, "驱动列表加载失败");
+    }
+    if (!active) return;
+    if (loadError || (props.editing && !selectedDriver.value)) {
+      toast.error(loadError || "未找到账号对应的驱动");
+      emit("close");
+      return;
+    }
+    loadingDrivers.value = false;
+    if (props.editing) {
       name.value = props.editing.name;
       let preset: Record<string, unknown> = {};
       try {
@@ -153,10 +171,7 @@ watch(
         preset = {};
       }
       initialConfig = preset;
-      initForm(store.driverOf(props.editing.driver_type)?.fields ?? [], preset);
-      step.value = 2;
-    } else {
-      resetDialog();
+      initForm(fields.value, preset);
     }
   },
 );
@@ -379,9 +394,10 @@ function handleClose() {
 
         <div
           class="account-dialog__content"
-          :class="{ 'account-dialog__content--connection': step === 3 }"
+          :class="{ 'account-dialog__content--connection': loadingDrivers || step === 3 }"
         >
-          <template v-if="step === 1">
+          <BusySpinner v-if="loadingDrivers" />
+          <template v-else-if="step === 1">
             <p class="account-dialog__kicker">01 / CHOOSE A SERVICE</p>
             <h2>这次连接哪个网盘？</h2>
             <p class="account-dialog__lead">选一个服务商，认证方式会随网盘自动切换。</p>
@@ -480,7 +496,7 @@ function handleClose() {
           </template>
         </div>
 
-        <footer class="account-dialog__footer">
+        <footer v-if="!loadingDrivers" class="account-dialog__footer">
           <div class="account-dialog__auth-actions">
             <AppButton
               v-if="step === 2 && supportsOAuth"

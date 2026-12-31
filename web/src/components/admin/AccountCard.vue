@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { Account, DriverInfo } from "@/api/types";
+import type { Account } from "@/api/types";
 import { formatTime } from "@/utils/format";
 import DriverIcon from "@/components/driver/DriverIcon.vue";
 import AppDropdown from "@/components/base/AppDropdown.vue";
 import type { DropdownMenuItem } from "@/types/menu";
 
-const props = defineProps<{ account: Account; driver?: DriverInfo }>();
+const props = defineProps<{ account: Account }>();
 const emit = defineEmits<{
   edit: [Account];
   remove: [Account];
@@ -15,11 +15,8 @@ const emit = defineEmits<{
   refreshProfile: [Account];
 }>();
 
-const driverLabel = computed(() => props.driver?.display_name || props.account.driver_type);
-const color = computed(() => props.driver?.card_color || "");
-const logo = computed(() => props.driver?.card_logo || "");
 const watermark = computed(() => {
-  const source = (props.account.driver_type || props.driver?.name || driverLabel.value || "").trim();
+  const source = props.account.driver_type.trim();
   return source ? source.split(/[_\s-]+/)[0].toUpperCase() : "";
 });
 const createdAt = computed(() =>
@@ -107,7 +104,12 @@ function onMenuSelect(key: string) {
     </div>
 
     <div class="acc-card__head">
-      <DriverIcon :name="driverLabel" :color="color" :logo="logo" :size="48" />
+      <DriverIcon
+        :name="account.driver_card_name || account.driver_type"
+        :color="account.driver_card_color"
+        :logo="account.driver_card_logo"
+        :size="48"
+      />
       <div class="acc-card__meta">
         <h4 class="acc-card__name">
           {{ account.name }}

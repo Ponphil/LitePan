@@ -101,7 +101,6 @@ async function loadAccounts() {
     loadError.value = getApiErrorMessage(e, "账号列表加载失败");
     return;
   }
-  void store.loadDrivers().catch((e) => toast.error(getApiErrorMessage(e, "驱动列表加载失败")));
   // 补读后台刷新的账号资料，失败时保留刚加载的列表。
   refreshTimer = window.setTimeout(() => store.loadAccounts().catch(() => {}), 1200);
 }
@@ -122,7 +121,6 @@ onBeforeUnmount(() => window.clearTimeout(refreshTimer));
         :key="acc.id"
         :data-dust-key="`account-${acc.id}`"
         :account="acc"
-        :driver="store.driverOf(acc.driver_type)"
         @edit="openEdit"
         @remove="remove"
         @toggle="toggle"
