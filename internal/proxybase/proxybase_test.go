@@ -270,3 +270,21 @@ func TestPatchBaseHTMLPlayer(t *testing.T) {
 		t.Fatalf("响应头错误: %v", resp.Header)
 	}
 }
+
+func TestViewerIsolation(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/Videos/1/stream?MediaSourceId=1", nil)
+	r.Header.Set("X-Emby-Authorization", "MediaBrowser Client=\"LitePan\"")
+	if PlaybackViewer(r) != "" {
+		t.Fatal("客户端名称不是播放凭据")
+	}
+	r.Header.Set("X-Emby-Token", "viewer")
+	key := PlaybackViewer(r)
+	r.Header.Set("Range", "bytes=42-")
+	if key == "" || PlaybackViewer(r) != key {
+		t.Fatal("同一账号跳转进度应复用播放缓存")
+	}
+	r.Header.Set("X-Emby-Token", "other")
+	if PlaybackViewer(r) == key {
+		t.Fatal("不同账号不得复用缓存")
+	}
+}

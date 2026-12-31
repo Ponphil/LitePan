@@ -475,7 +475,7 @@ func TestPrepareCredentialUpdatesWithoutUsernamePreservesAdminUsername(t *testin
 		t.Fatal(err)
 	}
 	compact := true
-	username, updates, err := svc.prepareCredentialUpdates(ctx, UpdateCredentialsRequest{CompactHomeEnabled: &compact})
+	username, updates, err := svc.prepareCredentialUpdates(ctx, UpdateCredentialsRequest{CompactHomeEnabled: &compact}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -561,5 +561,16 @@ func TestInvalidateConfigCacheLoadsExternalSetting(t *testing.T) {
 	}
 	if cfg.OAuthServerURL != "https://settings.example.test" {
 		t.Fatalf("失效后应读到新设置，得到 %q", cfg.OAuthServerURL)
+	}
+}
+
+func TestMustChangeRequiresActualPassword(t *testing.T) {
+	svc, _, ctx := newBareTestAuth(t)
+	if _, _, err := svc.prepareCredentialUpdates(ctx, UpdateCredentialsRequest{AdminUsername: stringPointerForTest("new-user")}, nil); err == nil {
+		t.Fatal("只改名不能解除默认密码限制")
+	}
+	svc, _, ctx = newTestAuth(t)
+	if _, _, err := svc.prepareCredentialUpdates(ctx, UpdateCredentialsRequest{}, &Session{MustChangePassword: true}); err == nil {
+		t.Fatal("临时密码会话不能空提交")
 	}
 }

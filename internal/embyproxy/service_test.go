@@ -99,10 +99,25 @@ func testEmbyProxyService(t *testing.T, embyURL string) *Service {
 	return New(Options{Settings: settingsSvc})
 }
 
+func mockPlaybackAccess(w http.ResponseWriter, r *http.Request) bool {
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/Sessions"):
+		fmt.Fprint(w, "[{\"UserId\":\"viewer\",\"DeviceId\":\"tv\"}]")
+	case strings.HasSuffix(r.URL.Path, "/Users/viewer"):
+		fmt.Fprint(w, "{\"Policy\":{\"EnableMediaPlayback\":true}}")
+	default:
+		return false
+	}
+	return true
+}
+
 func TestRedirectSTRMStreamResolvesLitePanSTRMOnServer(t *testing.T) {
 	fileID := "file-1"
 	litepanURL := fmt.Sprintf("http://192.168.60.8:5211/api/strm/play/12/%s/t/token/n/demo.mkv", strm.EncodeFileKey(fileID))
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mockPlaybackAccess(w, r) {
+			return
+		}
 		if !strings.HasSuffix(r.URL.Path, "/Items") {
 			http.NotFound(w, r)
 			return
@@ -150,6 +165,9 @@ func TestRedirectSTRMStreamMatchedClientReadsOriginalSTRM(t *testing.T) {
 	fileID := "file-direct-client"
 	litepanURL := fmt.Sprintf("https://litepan.example:8888/api/strm/play/12/%s/t/token/n/demo.mkv", strm.EncodeFileKey(fileID))
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mockPlaybackAccess(w, r) {
+			return
+		}
 		if !strings.HasSuffix(r.URL.Path, "/Items") {
 			http.NotFound(w, r)
 			return
@@ -168,7 +186,7 @@ func TestRedirectSTRMStreamMatchedClientReadsOriginalSTRM(t *testing.T) {
 	req.Header.Set("User-Agent", "XXXPlay/1.0")
 	req.Header.Set("Range", "bytes=0-")
 	rec := httptest.NewRecorder()
-	svc.redirectSTRMStream(rec, req, Config{EmbyURL: upstream.URL, APIKey: "test-key", DirectSTRMClients: "XXXPlay"}, strings.TrimPrefix(req.URL.RequestURI(), "/"))
+	svc.redirectSTRMStream(rec, req, Config{EmbyURL: upstream.URL, APIKey: "test-key", DirectSTRMClients: "XXXPlay"}, strings.TrimPrefix(req.URL.Path, "/"))
 
 	resp := rec.Result()
 	defer resp.Body.Close()
@@ -187,6 +205,9 @@ func TestRedirectSTRMStreamMatchedClientReadsOriginalSTRM(t *testing.T) {
 func TestRedirectSTRMStreamUsesPlaybackResponseForProxyMode(t *testing.T) {
 	litepanURL := fmt.Sprintf("http://192.168.60.8:5211/api/strm/play/9/%s/t/token/n/demo.mkv", strm.EncodeFileKey("file-9"))
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mockPlaybackAccess(w, r) {
+			return
+		}
 		if !strings.HasSuffix(r.URL.Path, "/Items") {
 			http.NotFound(w, r)
 			return
@@ -247,6 +268,8 @@ func TestPlaybackInfoCacheKeepsSelectedMultiVersionSource(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case mockPlaybackAccess(w, r):
+			return
 		case strings.HasSuffix(r.URL.Path, "/Items/2257/PlaybackInfo"):
 			_, _ = io.WriteString(w, fmt.Sprintf(`{"MediaSources":[{"Id":"mediasource_2257","Path":%q},{"Id":"mediasource_2258","Path":%q}]}`, firstURL, secondURL))
 		case strings.HasSuffix(r.URL.Path, "/Items"):
@@ -276,7 +299,7 @@ func TestPlaybackInfoCacheKeepsSelectedMultiVersionSource(t *testing.T) {
 
 	streamReq := httptest.NewRequest(http.MethodGet, "http://litepan.test:8097/emby/Videos/2257/stream?MediaSourceId=mediasource_2258&api_key=test-key", nil)
 	streamRec := httptest.NewRecorder()
-	svc.redirectSTRMStream(streamRec, streamReq, cfg, strings.TrimPrefix(streamReq.URL.RequestURI(), "/"))
+	svc.redirectSTRMStream(streamRec, streamReq, cfg, strings.TrimPrefix(streamReq.URL.Path, "/"))
 	if gotFileID != "file-2160p" {
 		t.Fatalf("切换第二版本后 file_id=%q，期望 file-2160p", gotFileID)
 	}
@@ -287,6 +310,9 @@ func TestRedirectSTRMStreamAcceptsLitePanURLWithSpaces(t *testing.T) {
 	fileName := "10间敢死队 (2026) [2160p].mkv"
 	litepanURL := fmt.Sprintf("http://192.168.60.8:5211/api/strm/play/12/%s/t/token/n/%s", strm.EncodeFileKey(fileID), url.PathEscape(fileName))
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mockPlaybackAccess(w, r) {
+			return
+		}
 		if !strings.HasSuffix(r.URL.Path, "/Items") {
 			http.NotFound(w, r)
 			return
@@ -514,6 +540,9 @@ func TestEmbyForKodiDoubleSlashStreamPathRedirects(t *testing.T) {
 	fileID := "file-double-slash"
 	litepanURL := fmt.Sprintf("http://192.168.60.8:5211/api/strm/play/12/%s/t/token/n/demo.mkv", strm.EncodeFileKey(fileID))
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mockPlaybackAccess(w, r) {
+			return
+		}
 		if !strings.HasSuffix(r.URL.Path, "/Items") {
 			http.NotFound(w, r)
 			return
@@ -711,5 +740,113 @@ func TestProxyRequestForwardsBodyHeadersQueryLocationAndErrors(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("上游响应头超时应返回 502，got=%d", resp.StatusCode)
+	}
+}
+
+func TestDirectPathOnlyKeepsViewerQuery(t *testing.T) {
+	for _, query := range []string{"", "api_key=viewer", "ApiKey=viewer"} {
+		r := httptest.NewRequest(http.MethodPost, "/Items/1/PlaybackInfo?"+query, nil)
+		r.Header.Set("X-Emby-Token", "viewer")
+		u, err := url.Parse(proxiedVideoPath(r, "1", "ms1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range []string{"api_key", "ApiKey"} {
+			if u.Query().Get(k) != r.URL.Query().Get(k) {
+				t.Fatal("播放地址不应补入服务端密钥")
+			}
+		}
+	}
+}
+
+func TestStreamRequiresViewerAndDoesNotUseServerKey(t *testing.T) {
+	const playURL = "https://litepan.example/api/strm/play/3/f/t/t/n/a.mp4"
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.RawQuery, "server-key") || strings.Contains(r.Header.Get("Authorization"), "server-key") {
+			t.Error("取流代入了管理密钥")
+		}
+		if mockPlaybackAccess(w, r) {
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/Items") && r.URL.Query().Get("api_key") == "viewer" {
+			_, _ = io.WriteString(w, fmt.Sprintf("{\"Items\":[{\"Id\":\"42\",\"MediaSources\":[{\"Id\":\"ms1\",\"Path\":%q}]}]}", playURL))
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer up.Close()
+	s := testEmbyProxyService(t, up.URL)
+	cfg := Config{EmbyURL: up.URL, APIKey: "server-key", DirectSTRMClients: "Infuse"}
+	for _, k := range []string{"viewer", "other", ""} {
+		r := httptest.NewRequest(http.MethodGet, "/Videos/42/stream?MediaSourceId=ms1", nil)
+		if k != "" {
+			r.URL.RawQuery += "&api_key=" + k
+		}
+		r.Header.Set("User-Agent", "Infuse")
+		w := httptest.NewRecorder()
+		s.redirectSTRMStream(w, r, cfg, "Videos/42/stream")
+		if (k == "viewer") != strings.Contains(w.Body.String(), playURL) || k != "viewer" && w.Code != http.StatusForbidden {
+			t.Fatalf("身份隔离失败 %q %d", k, w.Code)
+		}
+	}
+}
+
+func TestPlaybackInfoRequiresVisibleItem(t *testing.T) {
+	const secret = "https://litepan.example/api/strm/play/1/ZmlsZQ/t/private/n/movie.mp4"
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/PlaybackInfo"):
+			fmt.Fprintf(w, "{\"MediaSources\":[{\"Id\":\"ms1\",\"Path\":%q}]}", secret)
+		case strings.HasSuffix(r.URL.Path, "/Items"):
+			if r.URL.Query().Get("api_key") == "limited" {
+				fmt.Fprint(w, "{\"Items\":[{\"Id\":\"42\"}]}")
+			} else {
+				fmt.Fprint(w, "{\"Items\":[]}")
+			}
+		case strings.HasSuffix(r.URL.Path, "/Sessions"):
+			fmt.Fprint(w, "[{\"UserId\":\"1\"}]")
+		case strings.HasSuffix(r.URL.Path, "/Users/1"):
+			fmt.Fprint(w, "{\"Policy\":{\"EnableMediaPlayback\":false}}")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer up.Close()
+	s := testEmbyProxyService(t, up.URL)
+	for _, viewer := range []string{"hidden", "limited"} {
+		for _, path := range []string{"/Items/42/PlaybackInfo?UserId=1", "/Videos/42/stream?"} {
+			r := httptest.NewRequest(http.MethodGet, path+"&api_key="+viewer+"&MediaSourceId=ms1", nil)
+			w := httptest.NewRecorder()
+			s.handle(w, r)
+			if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), secret) {
+				t.Fatalf("未阻止不可播放项目 %s %s %d", viewer, path, w.Code)
+			}
+		}
+	}
+}
+
+func TestPlaybackAccessMultipleUsers(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Sessions":
+			fmt.Fprint(w, `[{"UserId":"limited","DeviceId":"phone"},{"UserId":"viewer","DeviceId":"tv"}]`)
+		case "/Users/viewer":
+			fmt.Fprint(w, `{"Policy":{"EnableMediaPlayback":true}}`)
+		case "/Users/limited":
+			fmt.Fprint(w, `{"Policy":{"EnableMediaPlayback":false}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer up.Close()
+	s := &Service{client: up.Client()}
+	req, _ := http.NewRequest(http.MethodGet, up.URL+"/Items", nil)
+	for _, device := range []string{"tv", "phone", ""} {
+		r := httptest.NewRequest(http.MethodGet, "/Videos/1/stream?api_key=viewer", nil)
+		r.Header.Set("X-Emby-Authorization", fmt.Sprintf(`MediaBrowser Client="App", DeviceId="%s"`, device))
+		if ok, denied := s.playbackAccess(req, r); ok != (device == "tv") || denied != (device == "phone") {
+			t.Fatalf("设备 %q 播放授权错误，允许 %v，拒绝 %v", device, ok, denied)
+		}
 	}
 }

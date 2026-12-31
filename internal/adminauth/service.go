@@ -511,7 +511,7 @@ type configBatchWriter interface {
 }
 
 func (s *Service) UpdateCredentials(ctx context.Context, r *http.Request, w http.ResponseWriter, req UpdateCredentialsRequest, sess *Session) error {
-	username, updates, err := s.prepareCredentialUpdates(ctx, req)
+	username, updates, err := s.prepareCredentialUpdates(ctx, req, sess)
 	if err != nil {
 		return err
 	}
@@ -540,7 +540,7 @@ func (s *Service) UpdateCredentials(ctx context.Context, r *http.Request, w http
 	return s.refreshSession(ctx, r, w, username, sess)
 }
 
-func (s *Service) prepareCredentialUpdates(ctx context.Context, req UpdateCredentialsRequest) (string, []configUpdate, error) {
+func (s *Service) prepareCredentialUpdates(ctx context.Context, req UpdateCredentialsRequest, sess *Session) (string, []configUpdate, error) {
 	username := ""
 	usernameProvided := req.AdminUsername != nil
 	if usernameProvided {
@@ -559,13 +559,13 @@ func (s *Service) prepareCredentialUpdates(ctx context.Context, req UpdateCreden
 	if !usernameProvided {
 		username = currentUsername
 	}
-	currentState := security.AssessAdminCredentialState(username, currentPassword)
+	currentState := security.AssessAdminCredentialState(currentUsername, currentPassword)
 	if req.SessionTimeout != nil {
 		if *req.SessionTimeout < 0.5 || *req.SessionTimeout > 24 {
 			return "", nil, domain.Errorf(domain.CodeValidation, "会话超时时间必须在0.5-24小时之间")
 		}
 	}
-	if password == "" && currentState.MustChangePassword {
+	if password == "" && (currentState.MustChangePassword || sess != nil && sess.MustChangePassword) {
 		return "", nil, domain.Errorf(domain.CodeValidation, "当前管理员密码需要升级，请先设置新密码后再保存其他设置")
 	}
 	if password != "" && len(password) < 6 {

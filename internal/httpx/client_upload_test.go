@@ -1,9 +1,13 @@
 package httpx
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -40,5 +44,13 @@ func TestNewUploadClientProtocolPolicy(t *testing.T) {
 				t.Fatalf("protocol = %s, want %s", resp.Proto, tc.wantProto)
 			}
 		})
+	}
+}
+
+func TestRequestErrorRedactsOnlyURLQuery(t *testing.T) {
+	e := &url.Error{Op: "Get", URL: "https://example.com/file?accessToken=secret&sign=value", Err: context.DeadlineExceeded}
+	got := requestError(e)
+	if strings.Contains(got.Error(), "secret") || strings.Contains(got.Error(), "sign=") || !errors.Is(got, context.DeadlineExceeded) || !strings.Contains(e.URL, "secret") {
+		t.Fatal("错误脱敏或错误链不正确")
 	}
 }

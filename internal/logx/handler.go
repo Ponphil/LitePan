@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const sensitiveKeys = `(?:access_token|refresh_token|token|auth_key|signature|api_?key)`
+const sensitiveKeys = `(?:access_?token|refresh_?token|token|auth_key|signature|api_?key)`
 
 var sensitiveQueryRe = regexp.MustCompile(`(?i)((?:^|[?&])` + sensitiveKeys + `=)[^&\s"'<>]+`)
 var sensitiveFieldRe = regexp.MustCompile(`(?i)^` + sensitiveKeys + `$`)

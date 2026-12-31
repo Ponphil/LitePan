@@ -4,6 +4,7 @@ package proxybase
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"io"
 	"log/slog"
 	"net"
@@ -295,6 +296,13 @@ func EmbyClientName(r *http.Request) string {
 	if r == nil {
 		return ""
 	}
+	if client := EmbyAuthorizationField(r, "Client"); client != "" {
+		return client
+	}
+	return strings.TrimSpace(r.Header.Get("X-Emby-Client"))
+}
+
+func EmbyAuthorizationField(r *http.Request, field string) string {
 	for _, key := range []string{"X-Emby-Authorization", "Authorization"} {
 		raw := strings.TrimSpace(r.Header.Get(key))
 		if raw == "" {
@@ -305,12 +313,12 @@ func EmbyClientName(r *http.Request) string {
 			if len(part) >= len("MediaBrowser ") && strings.EqualFold(part[:len("MediaBrowser ")], "MediaBrowser ") {
 				part = strings.TrimSpace(part[len("MediaBrowser "):])
 			}
-			if len(part) >= len("Client=") && strings.EqualFold(part[:len("Client=")], "Client=") {
-				return strings.Trim(part[len("Client="):], `"' `)
+			if key, value, ok := strings.Cut(part, "="); ok && strings.EqualFold(strings.TrimSpace(key), field) {
+				return strings.Trim(value, `"' `)
 			}
 		}
 	}
-	return strings.TrimSpace(r.Header.Get("X-Emby-Client"))
+	return ""
 }
 
 // NormalizeClientKeywords 规范化用分号分隔的客户端关键字列表。
@@ -364,4 +372,37 @@ func splitClientKeywords(value string) []string {
 		}
 	}
 	return keywords
+}
+
+// ViewerQuery 只把播放器的认证参数带给条目查询。
+func ViewerQuery(r *http.Request) url.Values {
+	q := r.URL.Query()
+	for key := range q {
+		switch strings.ToLower(key) {
+		case "api_key", "apikey", "x-emby-token", "x-mediabrowser-token", "access_token":
+		default:
+			delete(q, key)
+		}
+	}
+	return q
+}
+
+// PlaybackViewer 仅用于隔离上游已授权的播放缓存，不单独作为授权依据。
+func PlaybackViewer(r *http.Request) string {
+	q := ViewerQuery(r)
+	for _, key := range []string{"Authorization", "X-Emby-Authorization", "X-Emby-Token", "X-MediaBrowser-Token", "Cookie"} {
+		for _, v := range r.Header.Values(key) {
+			if strings.HasPrefix(strings.ToLower(v), "mediabrowser ") && !strings.Contains(strings.ToLower(v), "token=") {
+				continue
+			}
+			if v != "" {
+				q.Add("header:"+key, v)
+			}
+		}
+	}
+	if len(q) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(q.Encode()))
+	return string(sum[:])
 }

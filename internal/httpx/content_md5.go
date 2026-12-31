@@ -61,12 +61,12 @@ func ProbeContentMD5(ctx context.Context, client *http.Client, rawURL string, he
 func requestContentMD5(ctx context.Context, client *http.Client, method, rawURL string, headers http.Header) (string, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
-		return "", false, err
+		return "", false, requestError(err)
 	}
 	req.Header = cloneHTTPHeader(headers)
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", false, err
+		return "", false, requestError(err)
 	}
 	defer resp.Body.Close()
 

@@ -304,7 +304,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return false
 	}
-	if !s.checkCredentials(r.Context(), user, pass) {
+	if (user == "admin" && pass == "admin") || !s.checkCredentials(r.Context(), user, pass) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="LitePan WebDAV"`)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return false

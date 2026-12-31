@@ -189,3 +189,15 @@ func TestNormalizePropfindErrorResponseKeepsRealNon405Status(t *testing.T) {
 		t.Fatalf("非 405 响应不应被修改: status=%d body=%q", w.statusCode, w.body)
 	}
 }
+
+func TestDefaultAdminCannotReadWebDAV(t *testing.T) {
+	conf := propfindConfig{password: security.HashPassword("admin")}
+	srv := New(Deps{Configs: conf})
+	req := httptest.NewRequest("PROPFIND", "/dav/", nil)
+	req.SetBasicAuth("admin", "admin")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("默认密码应拒绝访问，实际 %d", w.Code)
+	}
+}
