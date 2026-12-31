@@ -133,12 +133,19 @@ func clearManualComplete(g workGroup) {
 
 // 清除错误匹配只处理读写逻辑能明确归属到本作品的文件。换媒体类型时也清理旧类型的 NFO。
 func (s *Service) clearScrapedMetadata(ctx context.Context, g workGroup) error {
+	if err := s.removeOwnedArtifacts(ctx, g, scrapedMetadataPaths(g)); err != nil {
+		return err
+	}
+	clearPendingMarker(g)
+	return nil
+}
+
+func (s *Service) removeOwnedArtifacts(ctx context.Context, g workGroup, paths []string) error {
 	repo := s.artifacts(g)
 	owned, err := repo.list(ctx)
 	if err != nil {
 		return err
 	}
-	paths := scrapedMetadataPaths(g)
 	protected, protectedFiles, err := otherFlatWorkMetadataPaths(g)
 	if err != nil {
 		return err
@@ -186,11 +193,7 @@ func (s *Service) clearScrapedMetadata(ctx context.Context, g workGroup) error {
 			return err
 		}
 	}
-	if err := repo.update(ctx, forget); err != nil {
-		return err
-	}
-	clearPendingMarker(g)
-	return nil
+	return repo.update(ctx, forget)
 }
 
 func scrapedMetadataPaths(g workGroup) []string {

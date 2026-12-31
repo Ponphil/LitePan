@@ -66,8 +66,13 @@ func playURLPath(value string) string {
 		if err != nil {
 			return ""
 		}
-		return u.EscapedPath()
+		text = u.EscapedPath()
 	}
-	pathValue, _, _ := strings.Cut(text, "?")
-	return pathValue
+	if strings.HasPrefix(text, "/") {
+		if start, end, ok := playPathRange(text); ok {
+			return text[start:end]
+		}
+	}
+	path, _, _ := strings.Cut(text, "?")
+	return path
 }

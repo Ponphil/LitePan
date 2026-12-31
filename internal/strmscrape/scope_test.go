@@ -308,3 +308,24 @@ func TestScrapeExcludesSeasonBeforeGrouping(t *testing.T) {
 		t.Fatalf("所有季均被排除后仍可按旧 ID 操作：%v", err)
 	}
 }
+
+func TestRemoveOnlyOwnedTVNFO(t *testing.T) {
+	svc, dir := scopedScrapeService(t, "")
+	g := workGroup{taskID: 1, relKey: "系列", absDir: dir}
+	path := filepath.Join(dir, "tvshow.nfo")
+	poster := filepath.Join(dir, "poster.jpg")
+	mustWrite(t, poster, "保留")
+	for _, modified := range []bool{true, false} {
+		mustWrite(t, path, "原始")
+		registerTestArtifacts(t, svc, 1, "系列", dir, path, poster)
+		if modified {
+			mustWrite(t, path, "用户编辑")
+		}
+		if err := svc.removeOwnedArtifacts(t.Context(), g, []string{path}); err != nil {
+			t.Fatal(err)
+		}
+		if fileExists(path) != modified || !fileExists(poster) {
+			t.Fatal("旧剧集 NFO 清理范围错误")
+		}
+	}
+}

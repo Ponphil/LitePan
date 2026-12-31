@@ -18,6 +18,8 @@ func TestDirectoryMutationInvalidatesCachedSubtree(t *testing.T) {
 			cache.m["show"] = "电视剧/藏锋 (2026)"
 			cache.m["season1"] = "电视剧/藏锋 (2026)/Season 01"
 			cache.m["episodeExtras"] = "电视剧/藏锋 (2026)/花絮"
+			cache.ancestors["season1"] = []string{"show", "season1"}
+			cache.ancestors["episodeExtras"] = []string{"show", "episodeExtras"}
 			cache.m["other"] = "电视剧/藏锋2 (2026)"
 			svc := NewService(ServiceOptions{DirCache: cache})
 
@@ -131,5 +133,23 @@ func TestReconcileDirCacheKeepsCanonicalPath(t *testing.T) {
 	})
 	if _, ok, _ := cache.Get(ctx, 1, "child-slash"); ok {
 		t.Fatal("名字带斜杠的子目录不应写入目录缓存")
+	}
+}
+
+func TestInvalidateMissingAncestor(t *testing.T) {
+	svc, st := testService(t)
+	svc.dirCache = st.StrmDirCache
+	ctx := t.Context()
+	if err := st.StrmDirCache.UpsertBatch(ctx, []domain.StrmDirCacheEntry{
+		{AccountID: 1, DirID: "s", DirPath: "剧/第一季", AncestorIDs: []string{"0", "show", "s"}},
+		{AccountID: 2, DirID: "s", DirPath: "剧/第一季", AncestorIDs: []string{"0", "show", "s"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc.OnFileMutated(ctx, eventbus.FileMutated{AccountID: 1, Op: "rename", FileID: "show"})
+	for a := int64(1); a <= 2; a++ {
+		if n, err := st.StrmDirCache.CountByAccount(ctx, a); err != nil || n != a-1 {
+			t.Fatalf("账号 %d 条数 %d，%v", a, n, err)
+		}
 	}
 }

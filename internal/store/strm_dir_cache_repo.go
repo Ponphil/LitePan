@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"strings"
 	"time"
@@ -12,18 +11,19 @@ import (
 
 type strmDirCacheRepo struct{ db *DB }
 
-func (r *strmDirCacheRepo) Get(ctx context.Context, accountID int64, dirID string) (string, bool, error) {
-	var path string
-	err := r.db.read.QueryRowContext(ctx,
-		`SELECT dir_path FROM strm_remote_dir_cache WHERE account_id=? AND dir_id=?`,
-		accountID, dirID).Scan(&path)
-	if err == sql.ErrNoRows {
-		return "", false, nil
+// 清单不一定含中间目录本身，按解析时保存的祖先 ID 一次失效整批子树。
+func (r *strmDirCacheRepo) DeleteSubtrees(ctx context.Context, accountID int64, dirIDs []string) error {
+	if len(dirIDs) == 0 {
+		return nil
 	}
+	raw, err := json.Marshal(dirIDs)
 	if err != nil {
-		return "", false, wrapDB(err)
+		return err
 	}
-	return path, true, nil
+	_, err = r.db.write.ExecContext(ctx, `WITH changed AS (SELECT value FROM json_each(?))
+		DELETE FROM strm_remote_dir_cache WHERE account_id=? AND
+		(dir_id IN changed OR EXISTS (SELECT 1 FROM json_each(ancestor_ids) WHERE value IN changed))`, string(raw), accountID)
+	return wrapDB(err)
 }
 
 func (r *strmDirCacheRepo) GetBatch(ctx context.Context, accountID int64, dirIDs []string) (map[string]domain.StrmDirCacheEntry, error) {

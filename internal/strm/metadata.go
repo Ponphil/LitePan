@@ -239,7 +239,7 @@ func migrateLegacyMetadata(root string, item metadataItem, record scanChangeReco
 
 func writeMetadataFile(root, relPath string, body []byte) (bool, error) {
 	dest := filepath.Join(root, relPath)
-	if _, err := os.Stat(dest); err == nil {
+	if info, err := os.Lstat(dest); err == nil && (!info.Mode().IsRegular() || info.Size() != 0) {
 		return false, nil
 	}
 	dir := filepath.Dir(dest)
@@ -258,6 +258,10 @@ func writeMetadataFile(root, relPath string, body []byte) (bool, error) {
 	}
 	if err := tmp.Close(); err != nil {
 		return false, err
+	}
+	if info, err := os.Lstat(dest); err == nil && info.Mode().IsRegular() && info.Size() == 0 && len(body) > 0 {
+		err = os.Rename(tmpPath, dest)
+		return err == nil, err
 	}
 	return publishMetadata(tmpPath, dest, os.Link)
 }

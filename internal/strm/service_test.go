@@ -693,6 +693,9 @@ func TestUpdateTaskRejectsWhileTaskFileOperationIsBusy(t *testing.T) {
 	}
 	defer release()
 
+	if err := svc.DeleteTask(t.Context(), task.ID, true); err == nil {
+		t.Fatal("占用期间允许删除")
+	}
 	input := *task
 	input.GroupDir = ""
 	_, err := svc.UpdateTask(context.Background(), task.ID, &input)
@@ -808,5 +811,36 @@ func TestTaskFileOperationLock(t *testing.T) {
 		t.Fatal("释放后应允许再次加锁")
 	} else {
 		releaseAgain()
+	}
+}
+
+func TestScanStateKeepsResultAndPause(t *testing.T) {
+	s, db := testService(t)
+	ctx := t.Context()
+	aid, err := db.Accounts.Create(ctx, &domain.Account{Name: "测试", DriverType: "mock", Config: "{}", IsActive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := db.StrmTasks.Create(ctx, &domain.StrmTask{Name: "测试", AccountID: aid, Status: domain.StrmStatusActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := domain.StrmScanPatch{Status: domain.StrmStatusActive, ScannedCount: 13, LastScan: time.Now(), LastScanStatus: "ok"}
+	if err := s.repo.UpdateScan(ctx, id, patch); err != nil {
+		t.Fatal(err)
+	}
+	for _, running := range []bool{true, false, true} {
+		if err := s.repo.SetRunning(ctx, id, running); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if task, err := s.ToggleTask(ctx, id); err != nil || task.Status != domain.StrmStatusPaused || task.ScannedCount != 13 || task.LastScan.IsZero() {
+		t.Fatalf("暂停时结果丢失 %v %v", task, err)
+	}
+	if err := s.repo.UpdateScan(ctx, id, patch); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := s.repo.Get(ctx, id); err != nil || task.Status != domain.StrmStatusPaused {
+		t.Fatalf("收尾覆盖暂停 %v %v", task, err)
 	}
 }

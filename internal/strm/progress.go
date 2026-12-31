@@ -208,9 +208,7 @@ func (s *Service) FixStaleRunningAsync(taskID int64) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := s.repo.UpdateScan(ctx, taskID, domain.StrmScanPatch{
-			Status: domain.StrmStatusActive,
-		}); err != nil {
+		if err := s.repo.SetRunning(ctx, taskID, false); err != nil {
 			s.log.Warn("STRM 修复残留运行状态失败", "task_id", taskID, "err", err)
 		}
 	}()
@@ -228,9 +226,7 @@ func (s *Service) recoverStaleRunningTasks(ctx context.Context) {
 		if task.Status != domain.StrmStatusRunning {
 			continue
 		}
-		if err := s.repo.UpdateScan(persistCtx, task.ID, domain.StrmScanPatch{
-			Status: domain.StrmStatusActive,
-		}); err != nil {
+		if err := s.repo.SetRunning(persistCtx, task.ID, false); err != nil {
 			s.log.Warn("STRM 恢复残留运行任务失败", "task_id", task.ID, "err", err)
 		}
 	}

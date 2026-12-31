@@ -75,7 +75,7 @@ func sampleLocalStrmFiles(root string, limit int) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || !strings.EqualFold(filepath.Ext(d.Name()), ".strm") {
+		if !d.Type().IsRegular() || !strings.EqualFold(filepath.Ext(d.Name()), ".strm") {
 			return nil
 		}
 		all = append(all, path)
@@ -292,20 +292,21 @@ func RepairAccountReferences(ctx context.Context, files accountRepairFiles, strm
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || !strings.EqualFold(filepath.Ext(d.Name()), ".strm") {
+		if !d.Type().IsRegular() || !strings.EqualFold(filepath.Ext(d.Name()), ".strm") {
 			return nil
 		}
 		out.Total++
+		info, statErr := d.Info()
+		if statErr != nil || !info.Mode().IsRegular() {
+			out.Failed++
+			return nil
+		}
 		content, readErr := os.ReadFile(path)
 		if readErr != nil {
 			out.Failed++
 			return nil
 		}
 		lines := strings.Split(string(content), "\n")
-		if len(lines) == 0 {
-			out.Skipped++
-			return nil
-		}
 		parsed, ok := parseStrmPlayURL(strings.TrimSpace(lines[0]))
 		if !ok || parsed.AccountID != in.OldAccountID {
 			out.Skipped++
@@ -320,7 +321,7 @@ func RepairAccountReferences(ctx context.Context, files accountRepairFiles, strm
 		if !strings.HasSuffix(outText, "\n") {
 			outText += "\n"
 		}
-		if writeErr := os.WriteFile(path, []byte(outText), 0o644); writeErr != nil {
+		if writeErr := replaceStrmFile(path, outText, info.Mode().Perm()); writeErr != nil {
 			out.Failed++
 			return nil
 		}

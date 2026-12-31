@@ -158,7 +158,6 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 		var outcome StrmRunOutcome
 		var afterRelease func()
 		defer func() {
-			releaseFiles()
 			if afterRelease != nil {
 				afterRelease()
 			}
@@ -176,6 +175,7 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 			s.runOutcomes[task.ID] = outcome
 			s.mu.Unlock()
 		}()
+		defer releaseFiles()
 		defer cancel()
 		ctx := driver.WithExtraAPIDelay(runCtx, task.ApiInterval)
 		reportProgress := s.beginLiveScan(task.ID)
@@ -186,9 +186,7 @@ func (s *Service) runTaskAsync(task *domain.StrmTask) {
 			recordChange = audit.record
 		}
 
-		_ = s.updateScanPersist(task.ID, domain.StrmScanPatch{
-			Status: domain.StrmStatusRunning,
-		})
+		_ = s.repo.SetRunning(ctx, task.ID, true)
 		token, err := s.ensureToken(ctx)
 		if err != nil {
 			audit.finish(scanPatchAfterRun(err, ScanResult{}), nil)
@@ -313,12 +311,6 @@ func taskRunContext(parent context.Context) (context.Context, context.CancelFunc
 	return context.WithCancel(parent)
 }
 
-func (s *Service) updateScanPersist(taskID int64, patch domain.StrmScanPatch) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return s.repo.UpdateScan(ctx, taskID, patch)
-}
-
 func (s *Service) finalizeScanPersist(taskID int64, patch domain.StrmScanPatch) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -326,14 +318,6 @@ func (s *Service) finalizeScanPersist(taskID int64, patch domain.StrmScanPatch) 
 	if err != nil {
 		return false, err
 	}
-	paused := false
-	if task.Status == domain.StrmStatusPaused {
-		paused = true
-		patch.Status = task.Status
-		patch.PausedReason = task.PausedReason
-		if patch.ErrorMessage == "" {
-			patch.ErrorMessage = task.ErrorMessage
-		}
-	}
+	paused := task.Status == domain.StrmStatusPaused
 	return paused, s.repo.UpdateScan(ctx, taskID, patch)
 }

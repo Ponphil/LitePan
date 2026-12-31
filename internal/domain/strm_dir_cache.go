@@ -22,7 +22,7 @@ type RemoteDirPath struct {
 
 // StrmDirCacheRepository 维护 pid→路径 翻译表，避免每次清单模式都调用目录详情接口。
 type StrmDirCacheRepository interface {
-	Get(ctx context.Context, accountID int64, dirID string) (string, bool, error)
+	DeleteSubtrees(ctx context.Context, accountID int64, dirIDs []string) error
 	// GetBatch 批量读取；返回命中集合，缺失的由调用方反查。
 	GetBatch(ctx context.Context, accountID int64, dirIDs []string) (map[string]StrmDirCacheEntry, error)
 	// UpsertBatch 写入或更新路径，并刷新 last_seen_at。

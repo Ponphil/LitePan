@@ -436,7 +436,11 @@ func (s *Service) DeleteTask(ctx context.Context, id int64, deleteStrmFiles bool
 	if err != nil {
 		return err
 	}
-	stopped, _ := s.ForceStopTask(ctx, id)
+	release, ok := s.TryBeginTaskFileOperation(id)
+	if !ok {
+		return domain.Errorf(domain.CodeValidation, "当前任务正在处理本地文件，请停止后再删除")
+	}
+	defer release()
 	outputFolder := TaskRelDir(task.GroupDir, task.OutputFolder)
 	if deleteStrmFiles {
 		if err := s.validateTaskOutputUnused(ctx, id, outputFolder); err != nil {
@@ -450,13 +454,10 @@ func (s *Service) DeleteTask(ctx context.Context, id int64, deleteStrmFiles bool
 		return err
 	}
 	_ = removeStrmScrapeIndex(s.dataDir, id)
-	if !stopped {
-		// 真正运行的扫描会在协程退出时自行清理占用；不能在取消后立刻释放账号锁。
-		s.mu.Lock()
-		s.clearTaskRunState(id, task.AccountID)
-		s.mu.Unlock()
-		s.endLiveScan(id)
-	}
+	s.mu.Lock()
+	s.clearTaskRunState(id, task.AccountID)
+	s.mu.Unlock()
+	s.endLiveScan(id)
 	return nil
 }
 
@@ -471,15 +472,15 @@ func (s *Service) ToggleTask(ctx context.Context, id int64) (*domain.StrmTask, e
 		task.PausedReason = ""
 		task.ErrorMessage = ""
 	default:
-		if task.Status == domain.StrmStatusRunning {
-			_, _ = s.ForceStopTask(ctx, id)
-		}
 		task.Status = domain.StrmStatusPaused
 		task.PausedReason = string(domain.PauseReasonUser)
 		task.ErrorMessage = ""
 	}
 	if err := s.repo.Update(ctx, task); err != nil {
 		return nil, err
+	}
+	if task.Status == domain.StrmStatusPaused {
+		_, _ = s.ForceStopTask(ctx, id)
 	}
 	return s.repo.Get(ctx, id)
 }

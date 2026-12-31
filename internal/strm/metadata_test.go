@@ -700,3 +700,19 @@ func TestMetadataWithoutHardLinks(t *testing.T) {
 		t.Fatal("未清理不完整的目标文件")
 	}
 }
+
+func TestMetadataReplacesOnlyEmptyRegularFile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "movie.nfo")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"new", "other"} {
+		if ok, err := writeMetadataFile(root, "movie.nfo", []byte(v)); err != nil || ok != (v == "new") {
+			t.Fatalf("写入 %q %v %v", v, ok, err)
+		}
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "new" {
+		t.Fatalf("结果 %q %v", b, err)
+	}
+}

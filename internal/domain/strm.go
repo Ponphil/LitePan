@@ -116,6 +116,7 @@ type StrmTaskRepository interface {
 	Get(ctx context.Context, id int64) (*StrmTask, error)
 	List(ctx context.Context) ([]*StrmTask, error)
 	ListByAccount(ctx context.Context, accountID int64) ([]*StrmTask, error)
+	SetRunning(ctx context.Context, id int64, running bool) error
 	UpdateScan(ctx context.Context, id int64, patch StrmScanPatch) error
 }
 

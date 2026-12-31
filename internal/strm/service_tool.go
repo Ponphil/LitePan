@@ -75,7 +75,13 @@ func (s *Service) ReconcileDirCache(ctx context.Context, accountID int64, parent
 	if len(updates) == 0 {
 		return
 	}
-	_ = s.dirCache.UpsertBatch(ctx, updates)
+	ids = ids[:0]
+	for _, update := range updates {
+		ids = append(ids, update.DirID)
+	}
+	if s.dirCache.DeleteSubtrees(ctx, accountID, ids) == nil {
+		_ = s.dirCache.UpsertBatch(ctx, updates)
+	}
 }
 
 // reconcileCandidates 构造浏览时待比对的候选（当前目录 + 直接子目录）。

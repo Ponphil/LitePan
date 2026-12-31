@@ -1655,3 +1655,5 @@ func TestNormalizeRuleAllowsUpTo16Actions(t *testing.T) {
 		t.Fatalf("第 17 个动作应被拒绝，实际错误：%v", err)
 	}
 }
+
+func (r *strmTaskRepo) SetRunning(context.Context, int64, bool) error { return nil }

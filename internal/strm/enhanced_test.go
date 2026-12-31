@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -722,7 +723,7 @@ func TestEnhancedScanPersistsResolvedMappingsBeforeFatalError(t *testing.T) {
 	}
 	files := file.NewService(driverexec.New(enhancedTestProvider{drv: drv}, nil), nil, nil, nil, nil, nil)
 	cache := newMemDirCache()
-	_, _, err := resolveDirPaths(context.Background(), ScanDeps{Files: files, DirCache: cache}, 1, "lib", describeEnhancedDirs(drv.entries))
+	_, _, err := resolveDirPaths(context.Background(), ScanDeps{Files: files, DirCache: cache}, 1, "lib", describeEnhancedDirs(drv.entries), nil)
 	if err == nil {
 		t.Fatal("非目录不存在错误应中断本次扫描")
 	}
@@ -862,4 +863,29 @@ func TestCleanupCaseAliasKeepsSameFile(t *testing.T) {
 		}
 	}
 	check(0)
+}
+
+func TestEnhancedMetadataAncestors(t *testing.T) {
+	cache := newMemDirCache()
+	cache.m["season"] = "库/剧/第一季"
+	cache.ancestors["season"] = []string{"0", "lib", "show", "season"}
+	dirs := map[string]metadataDirectory{}
+	_, _, err := resolveDirPaths(t.Context(), ScanDeps{DirCache: cache}, 1, "lib", map[string]unresolvedEnhancedDir{"season": {}}, dirs)
+	if err != nil || dirs[dirKey([]string{"剧"})].parentID != "show" || len(dirs) != 3 {
+		t.Fatalf("祖先目录 %v, %v", dirs, err)
+	}
+}
+
+func (c *memDirCache) DeleteSubtrees(ctx context.Context, accountID int64, ids []string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.m {
+		for _, id := range ids {
+			if id == k || slices.Contains(c.ancestors[k], id) {
+				delete(c.m, k)
+				break
+			}
+		}
+	}
+	return nil
 }

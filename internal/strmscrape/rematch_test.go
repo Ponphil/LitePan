@@ -329,3 +329,5 @@ func TestPickTMDBScrapeMatchPrefersExactYear(t *testing.T) {
 		t.Fatalf("完全相等年份必须优先且不存疑，id=%q doubt=%v", id, doubt)
 	}
 }
+
+func (r *rematchTaskRepo) SetRunning(context.Context, int64, bool) error { return nil }

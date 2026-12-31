@@ -100,10 +100,22 @@ func (r *strmTaskRepo) ListByAccount(ctx context.Context, accountID int64) ([]*d
 	return out, wrapDB(rows.Err())
 }
 
+// 只切换活动和运行状态，避免迟到的轮询或启动覆盖暂停原因和上次扫描结果。
+func (r *strmTaskRepo) SetRunning(ctx context.Context, id int64, running bool) error {
+	from, to := domain.StrmStatusRunning, domain.StrmStatusActive
+	if running {
+		from, to = to, from
+	}
+	_, err := r.db.write.ExecContext(ctx, `UPDATE strm_tasks SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?`, to, id, from)
+	return wrapDB(err)
+}
+
 func (r *strmTaskRepo) UpdateScan(ctx context.Context, id int64, patch domain.StrmScanPatch) error {
 	_, err := r.db.write.ExecContext(ctx,
 		`UPDATE strm_tasks
-		 SET status=?,paused_reason=?,error_message=?,
+		 SET status=CASE WHEN status='paused' THEN status ELSE ? END,
+		     paused_reason=CASE WHEN status='paused' THEN paused_reason ELSE ? END,
+		     error_message=CASE WHEN status='paused' THEN error_message ELSE ? END,
 		     scanned_count=?,generated_count=?,updated_count=?,removed_count=?,
 		     last_scan=?,last_scan_status=?,initial_scan_done=MAX(initial_scan_done,?),updated_at=CURRENT_TIMESTAMP
 		 WHERE id=?`,

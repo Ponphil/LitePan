@@ -292,6 +292,18 @@ func (s *Service) applyRematch(ctx context.Context, req RematchRequest, root str
 	if err != nil {
 		return nil, err
 	}
+	if mediaType == MediaTypeMovie && g.flatFile == "" {
+		tvNFO, _ := workMetaPaths(g, MediaTypeTV)
+		movieNFO, _ := workMetaPaths(g, MediaTypeMovie)
+		if !strings.EqualFold(tvNFO, movieNFO) && fileExists(tvNFO) {
+			if err := s.removeOwnedArtifacts(scrapeCtx, g, []string{tvNFO}); err != nil {
+				return nil, err
+			}
+			if fileExists(tvNFO) {
+				return nil, domain.Errorf(domain.CodeValidation, "已保留非本次刮削管理的 tvshow.nfo，请确认后手动移除")
+			}
+		}
+	}
 	clearManualComplete(g)
 	s.upsertIndexItem(scrapeCtx, req.StrmTaskID, root, g)
 	item := buildItem(req.StrmTaskID, root, g)
