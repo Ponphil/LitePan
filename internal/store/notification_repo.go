@@ -24,7 +24,7 @@ func (r *notificationRepo) Create(ctx context.Context, n *domain.Notification) (
 	return id, nil
 }
 
-func (r *notificationRepo) List(ctx context.Context, limit, offset int) ([]*domain.Notification, error) {
+func (r *notificationRepo) List(ctx context.Context, limit, offset int, unreadOnly bool) ([]*domain.Notification, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -34,11 +34,11 @@ func (r *notificationRepo) List(ctx context.Context, limit, offset int) ([]*doma
 	if offset < 0 {
 		offset = 0
 	}
-	rows, err := r.db.read.QueryContext(ctx,
-		`SELECT id, level, category, title, message, account_id, ref_id, is_read, created_at
-		 FROM notifications
-		 ORDER BY created_at DESC, id DESC
-		 LIMIT ? OFFSET ?`, limit, offset)
+	query := `SELECT id, level, category, title, message, account_id, ref_id, is_read, created_at FROM notifications`
+	if unreadOnly {
+		query += ` WHERE is_read=0`
+	}
+	rows, err := r.db.read.QueryContext(ctx, query+` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
 		return nil, wrapDB(err)
 	}

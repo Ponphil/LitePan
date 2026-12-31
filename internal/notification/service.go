@@ -151,11 +151,11 @@ func (s *Service) Register(bus *eventbus.Bus) {
 	eventbus.Subscribe(bus, s.onOrganizeCompleted)
 }
 
-func (s *Service) List(ctx context.Context, limit, offset int) ([]*domain.Notification, error) {
+func (s *Service) List(ctx context.Context, limit, offset int, unreadOnly bool) ([]*domain.Notification, error) {
 	if s.repo == nil {
 		return nil, domain.Errorf(domain.CodeInternal, "通知仓储未就绪")
 	}
-	return s.repo.List(ctx, limit, offset)
+	return s.repo.List(ctx, limit, offset, unreadOnly)
 }
 
 func (s *Service) UnreadCount(ctx context.Context) (int, error) {

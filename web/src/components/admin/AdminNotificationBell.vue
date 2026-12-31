@@ -14,6 +14,7 @@ import {
   isStrmDeleteConfirmNotification,
   markAllNotificationsRead,
   markNotificationRead,
+  notificationSummary,
   parseStrmScanFailures,
   parseStrmScrapeFailures,
   strmScanFailureKindLabel,
@@ -42,7 +43,6 @@ const open = ref(false);
 const loading = ref(false);
 const items = ref<NotificationItem[]>([]);
 const detailItem = ref<NotificationItem | null>(null);
-const detailOpen = ref(false);
 const detailBusy = ref(false);
 
 const isMain = computed(() => props.variant === "main");
@@ -157,19 +157,17 @@ async function handleClearAll() {
     await deleteAllNotifications();
     items.value = [];
     await refreshUnread();
-    if (detailOpen.value) closeDetail();
+    closeDetail();
   } catch {}
 }
 
 function closeDetail() {
-  detailOpen.value = false;
   detailItem.value = null;
   detailBusy.value = false;
 }
 
 async function openDetail(item: NotificationItem) {
   detailItem.value = item;
-  detailOpen.value = true;
   if (!item.is_read) {
     try {
       await markNotificationRead(item.id);
@@ -261,16 +259,6 @@ async function handleStrmDelete(action: "confirm" | "cancel") {
   }
 }
 
-function notifyListMessage(item: NotificationItem): string {
-  if (isStrmScanWarnNotification(item)) {
-    return parseStrmScanFailures(item.message).summary || item.message;
-  }
-  if (isStrmScrapeWarnNotification(item)) {
-    return parseStrmScrapeFailures(item.message).summary || item.message;
-  }
-  return item.message;
-}
-
 function handleDocumentClick(e: MouseEvent) {
   const el = e.target as HTMLElement | null;
   if (!open.value || !el) return;
@@ -351,7 +339,7 @@ onUnmounted(() => {
           <span class="notify-item__icon">{{ levelIcon(item.level) }}</span>
           <div class="notify-item__body">
             <div class="notify-item__title">{{ item.title }}</div>
-            <div class="notify-item__msg">{{ notifyListMessage(item) }}</div>
+            <div class="notify-item__msg">{{ notificationSummary(item) }}</div>
             <div class="notify-item__time">{{ formatTimeShort(item.created_at) }}</div>
           </div>
           <button
@@ -367,7 +355,7 @@ onUnmounted(() => {
       </ul>
     </div>
 
-    <AppModal :open="detailOpen" size="md" @close="closeDetail">
+    <AppModal :open="!!detailItem" size="md" @close="closeDetail">
       <template v-if="detailItem" #header>
         <div class="notify-detail__head">
           <span

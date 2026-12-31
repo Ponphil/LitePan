@@ -24,7 +24,7 @@ export function useStrmScanPlan(tasks: Ref<StrmTask[]>) {
   });
 
   const upcoming = computed(() => {
-    const entries: Array<{ name: string; at: Date; mode: string }> = [];
+    const entries: Array<{ task: StrmTask; name: string; at: Date; mode: string }> = [];
     for (const task of tasks.value) {
       if (!isStrmTaskEnabled(task)) continue;
       const raw = task.next_run_at;
@@ -32,7 +32,7 @@ export function useStrmScanPlan(tasks: Ref<StrmTask[]>) {
       const at = new Date(raw);
       if (Number.isNaN(at.getTime())) continue;
       entries.push({
-        name: task.name,
+        task, name: task.name,
         at,
         mode: SCAN_MODES.find((item) => item.value === task.scan_mode)?.label ?? task.scan_mode ?? "",
       });

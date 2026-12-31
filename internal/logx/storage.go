@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -466,20 +467,27 @@ func (s *Storage) StatsRecent(minLevel int, ackAfter string) Stats {
 	return st
 }
 
-// computeRecentStats 只扫最近两天日志文件，全部计数按 24 小时过滤，第二个返回值是实际读取文件数。
-func (s *Storage) computeRecentStats(minLevel int, ackAfter string) (Stats, int) {
+func newRecentStats(start time.Time) Stats {
 	st := Stats{
 		ByLevel:  map[string]int{},
 		ByModule: map[string]int{},
+		Hourly:   make([]HourStats, recentStatsWindow/time.Hour),
 	}
+	for i := range st.Hourly {
+		st.Hourly[i].Start = start.Add(time.Duration(i) * time.Hour)
+	}
+	return st
+}
+
+// computeRecentStats 只扫最近两天日志文件，全部计数按 24 小时过滤，第二个返回值是实际读取文件数。
+func (s *Storage) computeRecentStats(minLevel int, ackAfter string) (Stats, int) {
+	cutoff := time.Now().Truncate(time.Second).Add(-recentStatsWindow)
+	st := newRecentStats(cutoff)
 	files, err := s.listFiles()
 	if err != nil {
 		return st, 0
 	}
-	now := time.Now()
-	cutoff := now.Add(-recentStatsWindow).Format(time.RFC3339)
-	// 最近 24 小时最多跨两个自然日：比「昨天」更早的文件不可能含窗口内的记录。
-	oldestDay := now.AddDate(0, 0, -1).Format("2006-01-02")
+	oldestDay := cutoff.Format("2006-01-02")
 	scanned := 0
 	budget := int64(recentStatsByteBudget)
 	for _, name := range files {
@@ -487,7 +495,7 @@ func (s *Storage) computeRecentStats(minLevel int, ackAfter string) (Stats, int)
 			continue
 		}
 		scanned++
-		read, exhausted := s.scanRecentFile(name, minLevel, ackAfter, cutoff, &st, budget)
+		read, exhausted := s.scanRecentFile(name, minLevel, ackAfter, &st, budget)
 		budget -= read
 		if exhausted {
 			// 预算用尽：结果只是下界，明确标出。
@@ -499,28 +507,32 @@ func (s *Storage) computeRecentStats(minLevel int, ackAfter string) (Stats, int)
 }
 
 // scanRecentFile 把窗口内记录累加进 st，最多读 budget 字节，返回已读字节数，预算用尽返回 exhausted。
-func (s *Storage) scanRecentFile(name string, minLevel int, ackAfter, cutoff string, st *Stats, budget int64) (int64, bool) {
+func (s *Storage) scanRecentFile(name string, minLevel int, ackAfter string, st *Stats, budget int64) (int64, bool) {
+	cutoff := st.Hourly[0].Start
 	var read int64
 	exhausted := false
 	_, _ = scanLinesReverse(filepath.Join(s.dir, name), func(line []byte) bool {
 		read += int64(len(line)) + 1
 		var e Entry
-		if err := json.Unmarshal(line, &e); err != nil {
-			if read >= budget {
-				exhausted = true
-				return false
-			}
-			return true
+		if json.Unmarshal(line, &e) != nil {
+			exhausted = read >= budget
+			return !exhausted
 		}
+		timestamp, err := time.Parse(time.RFC3339, e.Timestamp)
+		elapsed := timestamp.Sub(cutoff)
 		// 单个日志文件按时间顺序写入；倒序读到窗口外即可停止。
-		if e.Timestamp < cutoff {
+		if err == nil && elapsed < 0 {
 			return false
 		}
-		if e.Level >= minLevel {
+		if err == nil && elapsed <= recentStatsWindow && e.Level >= minLevel {
+			// 日志时间精确到秒，恰好落在当前秒的记录计入最后一小时。
+			hour := &st.Hourly[min(int(elapsed/time.Hour), len(st.Hourly)-1)]
+			hour.Total++
 			st.Total++
 			st.ByLevel[LevelName(e.Level)]++
 			st.ByModule[e.Module]++
 			if e.Level >= LevelError {
+				hour.Errors++
 				st.RecentErrors++
 				if st.LastRecentErrorAt == "" || e.Timestamp > st.LastRecentErrorAt {
 					st.LastRecentErrorAt = e.Timestamp
@@ -530,11 +542,8 @@ func (s *Storage) scanRecentFile(name string, minLevel int, ackAfter, cutoff str
 				}
 			}
 		}
-		if read >= budget {
-			exhausted = true
-			return false
-		}
-		return true
+		exhausted = read >= budget
+		return !exhausted
 	})
 	return read, exhausted
 }
@@ -587,6 +596,7 @@ func (s *Storage) computeStatsFiltered(minLevel int, ackAfter string) Stats {
 
 func cloneStats(st Stats) Stats {
 	clone := st
+	clone.Hourly = slices.Clone(st.Hourly)
 	clone.ByLevel = make(map[string]int, len(st.ByLevel))
 	for key, value := range st.ByLevel {
 		clone.ByLevel[key] = value

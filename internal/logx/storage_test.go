@@ -147,24 +147,61 @@ func TestStatsFilteredTracksRecentUnacknowledgedErrors(t *testing.T) {
 	}
 }
 
-func TestScanRecentFileBudgetKeepsNewestEntries(t *testing.T) {
+func TestStatsRecentHourly(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
+	at := func(age time.Duration) string { return now.Add(-age).Format(time.RFC3339) }
+	ack := at(23*time.Hour + time.Minute)
+	writeLogEntries(t, dir, now.Format("2006-01-02")+".log", []Entry{
+		{Timestamp: at(25 * time.Hour), Level: LevelError, Module: "system"},
+		{Timestamp: ack, Level: LevelError, Module: "system"},
+		{Timestamp: at(90 * time.Minute), Level: LevelWarn, Module: "cache"},
+		{Timestamp: at(45 * time.Minute), Level: LevelDebug, Module: "cache"},
+		{Timestamp: at(30 * time.Minute), Level: LevelInfo, Module: "cache"},
+		{Timestamp: at(15 * time.Minute), Level: LevelError, Module: "system"},
+	})
+
+	storage := &Storage{dir: dir}
+	got := storage.StatsRecent(LevelInfo, ack)
+	if len(got.Hourly) != 24 || got.Total != 4 || got.RecentErrors != 2 || got.RecentUnacknowledgedErrors != 1 {
+		t.Fatalf("最近 24 小时统计不符：%+v", got)
+	}
+	var total, errs int
+	for i, hour := range got.Hourly {
+		if !hour.Start.Equal(got.Hourly[0].Start.Add(time.Duration(i) * time.Hour)) {
+			t.Fatalf("第 %d 个小时起点不符：%v", i, hour.Start)
+		}
+		total += hour.Total
+		errs += hour.Errors
+	}
+	if total != got.Total || errs != got.RecentErrors || got.Hourly[0].Errors != 1 ||
+		got.Hourly[22].Total != 1 || got.Hourly[23].Total != 2 || got.Hourly[23].Errors != 1 {
+		t.Fatalf("小时分布与总计不符：%+v", got)
+	}
+	got.Hourly[23].Total = 99
+	if cached := storage.StatsRecent(LevelInfo, ack); cached.Hourly[23].Total != 2 {
+		t.Fatal("小时分布修改影响了缓存")
+	}
+}
+
+func TestScanRecentFileBudgetKeepsNewestEntries(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().Truncate(time.Second)
 	name := now.Format("2006-01-02") + ".log"
 	old := now.Add(-time.Hour).Format(time.RFC3339)
-	newest := now.Add(-time.Minute).Format(time.RFC3339)
+	newest := now.Format(time.RFC3339)
 	writeLogEntries(t, dir, name, []Entry{
 		{Timestamp: old, Level: LevelInfo, Module: "system", Message: strings.Repeat("x", 256)},
 		{Timestamp: newest, Level: LevelError, Module: "system", Message: "newest-error"},
 	})
 
 	storage := &Storage{dir: dir}
-	stats := Stats{ByLevel: map[string]int{}, ByModule: map[string]int{}}
-	_, exhausted := storage.scanRecentFile(name, LevelInfo, "", now.Add(-24*time.Hour).Format(time.RFC3339), &stats, 64)
+	stats := newRecentStats(now.Add(-recentStatsWindow))
+	_, exhausted := storage.scanRecentFile(name, LevelInfo, "", &stats, 64)
 	if !exhausted {
 		t.Fatal("小预算应提前结束统计")
 	}
-	if stats.RecentErrors != 1 || stats.LastRecentErrorAt != newest {
+	if stats.RecentErrors != 1 || stats.LastRecentErrorAt != newest || stats.Hourly[23].Errors != 1 {
 		t.Fatalf("应优先保留最新错误，实际 %+v", stats)
 	}
 }

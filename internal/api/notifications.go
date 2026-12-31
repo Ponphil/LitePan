@@ -63,7 +63,7 @@ func (h *Handler) listNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	items, err := h.notifications.List(r.Context(), limit, offset)
+	items, err := h.notifications.List(r.Context(), limit, offset, false)
 	if err != nil {
 		writeErr(w, err)
 		return

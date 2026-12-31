@@ -9,7 +9,9 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"litepan/internal/automation"
 	"litepan/internal/domain"
+	"litepan/internal/driver"
 	"litepan/internal/logx"
 	"litepan/internal/settings"
 )
@@ -25,16 +27,34 @@ type dashboardCacheStats struct {
 }
 
 type dashboardOverviewDTO struct {
-	Accounts            []accountDTO           `json:"accounts"`
-	CacheStats          dashboardCacheStats    `json:"cache_stats"`
-	CacheRetentionTasks []retentionTaskDTO     `json:"cache_retention_tasks"`
-	CacheRetentionStats map[string]any         `json:"cache_retention_stats"`
-	FuseMounts          []fuseMountDTO         `json:"fuse_mounts"`
-	StrmTasks           []strmTaskDTO          `json:"strm_tasks"`
-	OrganizeTasks       []mediaOrganizeTaskDTO `json:"organize_tasks"`
-	Notifications       []notificationDTO      `json:"notifications"`
-	UnreadCount         int                    `json:"unread_count"`
-	LogStats            logx.Stats             `json:"log_stats"`
+	Accounts            []accountDTO             `json:"accounts"`
+	CacheStats          dashboardCacheStats      `json:"cache_stats"`
+	CacheRetentionTasks []retentionTaskDTO       `json:"cache_retention_tasks"`
+	CacheRetentionStats map[string]any           `json:"cache_retention_stats"`
+	FuseMounts          []fuseMountDTO           `json:"fuse_mounts"`
+	StrmTasks           []strmTaskDTO            `json:"strm_tasks"`
+	OrganizeTasks       []mediaOrganizeTaskDTO   `json:"organize_tasks"`
+	AutomationCount     int                      `json:"automation_count"`
+	AutomationEnabled   int                      `json:"automation_enabled"`
+	LastAutomation      *dashboardLastAutomation `json:"last_automation,omitempty"`
+	NextAutomation      *dashboardNextAutomation `json:"next_automation,omitempty"`
+	Notifications       []notificationDTO        `json:"notifications"`
+	UnreadCount         int                      `json:"unread_count"`
+	LogStats            logx.Stats               `json:"log_stats"`
+}
+
+type dashboardLastAutomation struct {
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
+	LastRunAt     string `json:"last_run_at,omitempty"`
+	LastRunStatus string `json:"last_run_status"`
+	IsRunning     bool   `json:"is_running"`
+}
+
+type dashboardNextAutomation struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	NextRunAt string `json:"next_run_at"`
 }
 
 // degradeOverviewSection 单个分块失败时记警告并保留空数据，避免整个仪表盘变成 500。
@@ -71,7 +91,7 @@ func (h *Handler) dashboardOverview(w http.ResponseWriter, r *http.Request) {
 		items := make([]accountDTO, 0, len(views))
 		for _, view := range views {
 			dto := viewToDTO(view)
-			dto.Config = dashboardAccountConfig(view.Config)
+			dto.Config = dashboardAccountConfig(dto.DriverType, view.Config)
 			items = append(items, dto)
 		}
 		out.Accounts = items
@@ -108,10 +128,27 @@ func (h *Handler) dashboardOverview(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		items := make([]strmTaskDTO, 0, len(tasks))
+		now := time.Now()
 		for _, task := range tasks {
+			meta := h.strm.TaskListMeta(task.ID, task.Status)
+			status := task.Status
+			if meta.StaleRunning {
+				status = domain.StrmStatusActive
+			}
+			var next string
+			if !meta.IsScanning {
+				next = nextRunAtString(h, task, now)
+			}
+			// 概况会缓存在浏览器，省略目录、当前文件名和原始报错。
 			items = append(items, strmTaskDTO{
-				Status: task.Status, GeneratedCount: task.GeneratedCount,
-				LastScan: FormatAPITime(task.LastScan),
+				ID: task.ID, Name: task.Name, AccountID: task.AccountID, Status: status,
+				ScanMode: task.ScanMode, NextRunAt: next,
+				GeneratedCount: task.GeneratedCount, UpdatedCount: task.UpdatedCount, RemovedCount: task.RemovedCount,
+				LastScan: FormatAPITime(task.LastScan), LastScanStatus: task.LastScanStatus,
+				IsScanning: meta.IsScanning, StartedAt: FormatAPITime(meta.StartedAt),
+				ScanPhase: meta.Phase, CurrentDurationMs: meta.CurrentDurationMs,
+				ScannedDirs: meta.ScannedDirs, ScannedFiles: meta.ScannedFiles,
+				MetadataDone: meta.MetadataDone, MetadataTotal: meta.MetadataTotal,
 			})
 		}
 		out.StrmTasks = items
@@ -134,6 +171,7 @@ func (h *Handler) dashboardOverview(w http.ResponseWriter, r *http.Request) {
 			}
 			items = append(items, mediaOrganizeTaskDTO{
 				ID: task.ID, TaskName: task.TaskName, Status: task.Status,
+				IsRunning: h.mediaOrganize.IsRunning(task.ID),
 				LastRunAt: FormatAPITime(task.LastRunAt), LastRunResult: lastResult,
 			})
 		}
@@ -157,12 +195,20 @@ func (h *Handler) dashboardOverview(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	group.Go(func() error {
-		if h.notifications == nil {
+		if h.automation == nil {
 			return nil
 		}
-		items, err := h.notifications.List(ctx, 1, 0)
+		rules, err := h.automation.ListRules(ctx)
 		if err != nil {
-			degradeOverviewSection(ctx, "notifications", err)
+			degradeOverviewSection(ctx, "automation", err)
+			return nil
+		}
+		out.AutomationCount = len(rules)
+		out.LastAutomation, out.NextAutomation, out.AutomationEnabled = dashboardAutomations(rules, time.Now())
+		return nil
+	})
+	group.Go(func() error {
+		if h.notifications == nil {
 			return nil
 		}
 		count, err := h.notifications.UnreadCount(ctx)
@@ -170,8 +216,16 @@ func (h *Handler) dashboardOverview(w http.ResponseWriter, r *http.Request) {
 			degradeOverviewSection(ctx, "notifications_unread", err)
 			return nil
 		}
-		out.Notifications = toNotificationDTOs(items)
 		out.UnreadCount = count
+		if count == 0 {
+			return nil
+		}
+		items, err := h.notifications.List(ctx, 3, 0, true)
+		if err != nil {
+			degradeOverviewSection(ctx, "notifications", err)
+			return nil
+		}
+		out.Notifications = toNotificationDTOs(items)
 		return nil
 	})
 
@@ -204,18 +258,65 @@ func (h *Handler) dashboardOverview(w http.ResponseWriter, r *http.Request) {
 // slowOverviewStatsThreshold 超过该阈值就把日志统计耗时记进日志，用于定位仪表盘请求超时。
 const slowOverviewStatsThreshold = 2 * time.Second
 
-func dashboardAccountConfig(raw string) string {
-	var values map[string]json.RawMessage
-	if json.Unmarshal([]byte(raw), &values) != nil {
-		return `{}`
-	}
-	safe := make(map[string]json.RawMessage, 2)
-	for _, key := range []string{"download_mode", "downloadMode"} {
-		if value, ok := values[key]; ok {
-			safe[key] = value
+func dashboardAutomations(rules []automation.RuleView, now time.Time) (*dashboardLastAutomation, *dashboardNextAutomation, int) {
+	var last, next *automation.RuleView
+	enabled := 0
+	// RuleView 的时间均为 UTC、秒精度的 RFC3339 字符串。
+	current := FormatAPITime(now)
+	for i := range rules {
+		rule := &rules[i]
+		if last == nil || rule.IsRunning || (!last.IsRunning && rule.LastRunAt > last.LastRunAt) {
+			last = rule
+		}
+		if rule.Status != domain.AutomationStatusRunning {
+			continue
+		}
+		enabled++
+		if rule.NextRunAt <= current {
+			continue
+		}
+		switch rule.TriggerType {
+		case domain.AutomationTriggerDaily, domain.AutomationTriggerInterval, domain.AutomationTriggerAdvanced:
+			if next == nil || rule.NextRunAt < next.NextRunAt {
+				next = rule
+			}
 		}
 	}
-	encoded, _ := json.Marshal(safe)
+	if last == nil {
+		return nil, nil, 0
+	}
+	recent := &dashboardLastAutomation{
+		ID: last.ID, Name: last.Name, LastRunAt: last.LastRunAt, LastRunStatus: last.LastRunStatus, IsRunning: last.IsRunning,
+	}
+	if next == nil {
+		return recent, nil, enabled
+	}
+	return recent, &dashboardNextAutomation{ID: next.ID, Name: next.Name, NextRunAt: next.NextRunAt}, enabled
+}
+
+func dashboardAccountConfig(driverType, raw string) string {
+	var config struct {
+		Mode       string `json:"download_mode"`
+		LegacyMode string `json:"downloadMode"`
+	}
+	_ = json.Unmarshal([]byte(raw), &config)
+	mode := strings.TrimSpace(config.Mode)
+	if mode == "" {
+		mode = strings.TrimSpace(config.LegacyMode)
+	}
+	if mode == "" {
+		info, _ := driver.Lookup(driverType)
+		for _, field := range info.Fields {
+			if field.Name == "download_mode" {
+				mode = field.Default
+				break
+			}
+		}
+	}
+	if mode == "" {
+		return `{}`
+	}
+	encoded, _ := json.Marshal(map[string]string{"download_mode": mode})
 	return string(encoded)
 }
 

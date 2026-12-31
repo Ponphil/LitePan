@@ -34,11 +34,14 @@ func (r *fakeRepo) Create(_ context.Context, n *domain.Notification) (int64, err
 	return n.ID, nil
 }
 
-func (r *fakeRepo) List(_ context.Context, _, _ int) ([]*domain.Notification, error) {
+func (r *fakeRepo) List(_ context.Context, _, _ int, unreadOnly bool) ([]*domain.Notification, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make([]*domain.Notification, 0, len(r.items))
 	for _, it := range r.items {
+		if unreadOnly && it.IsRead {
+			continue
+		}
 		clone := *it
 		out = append(out, &clone)
 	}

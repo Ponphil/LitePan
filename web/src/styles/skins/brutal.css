@@ -29,7 +29,8 @@
   border-bottom: var(--brutal-bw) solid var(--brutal-ink);
 }
 
-:root[data-skin="brutal"] .dashboard-page .dashboard-panel {
+:root[data-skin="brutal"] .dashboard-page :is(.sheet, .signals .panel) {
+  border-radius: 0;
   border: var(--brutal-bw) solid var(--brutal-ink);
   box-shadow: none;
 }
@@ -55,28 +56,11 @@
   box-shadow: 1px 1px 0 var(--brutal-ink);
 }
 
-:root[data-skin="brutal"] .dashboard-page .task-row {
-  border-bottom-width: var(--brutal-bw);
-  border-bottom-color: var(--brutal-ink);
-}
-
-:root[data-skin="brutal"] .dashboard-page .task-progress {
-  background: var(--surface-sunken);
-  border: 1px solid color-mix(in srgb, var(--brutal-ink) 12%, var(--surface-sunken));
-  border-radius: 0;
-}
-
-:root[data-skin="brutal"] .dashboard-page .task-progress span {
-  border-radius: 0;
-}
-
-:root[data-skin="brutal"] .dashboard-page .account-row {
-  border: 0;
-  box-shadow: none;
-}
-
-:root[data-skin="brutal"] .dashboard-page .dashboard-link-button {
-  color: var(--brutal-ink);
+:root[data-skin="brutal"] .dashboard-overview {
+  --surface: #fff;
+  --ink: var(--brutal-ink);
+  --line: var(--brutal-ink);
+  background: transparent;
 }
 
 /* ===== 跨盘秒传：限定 .cross-transfer，不用大偏移阴影，避免布局与边缘露色 ===== */

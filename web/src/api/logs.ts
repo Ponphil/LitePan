@@ -19,6 +19,8 @@ export interface LogStats {
   total: number;
   by_level: Record<string, number>;
   by_module: Record<string, number>;
+  /** 仅运行概况返回，从最早的小时段开始排列。 */
+  hourly?: { start: string; total: number; errors: number }[];
   recent_errors: number;
   recent_unacknowledged_errors: number;
   last_recent_error_at?: string;

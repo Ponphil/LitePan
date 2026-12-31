@@ -75,6 +75,11 @@ export function isStrmDeleteConfirmNotification(item: NotificationItem): boolean
   return item.category === NOTIFICATION_CATEGORY_STRM_DELETE_CONFIRM && (item.ref_id ?? 0) > 0;
 }
 
+export function notificationSummary(item: NotificationItem): string {
+  if (!isStrmScanWarnNotification(item) && !isStrmScrapeWarnNotification(item)) return item.message;
+  return item.message.split(STRM_SCAN_DETAIL_SEP, 1)[0].trim() || item.title;
+}
+
 function parseFailureDetails<T>(message: string): { summary: string; items: T[] } {
   const text = (message ?? "").trim();
   const idx = text.indexOf(STRM_SCAN_DETAIL_SEP);

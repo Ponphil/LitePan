@@ -27,7 +27,7 @@ type ConfigRepository interface {
 
 type NotificationRepository interface {
 	Create(ctx context.Context, n *Notification) (int64, error)
-	List(ctx context.Context, limit, offset int) ([]*Notification, error)
+	List(ctx context.Context, limit, offset int, unreadOnly bool) ([]*Notification, error)
 	UnreadCount(ctx context.Context) (int, error)
 	MarkRead(ctx context.Context, id int64) error
 	MarkAllRead(ctx context.Context) (int64, error)

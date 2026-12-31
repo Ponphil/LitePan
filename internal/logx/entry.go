@@ -1,5 +1,7 @@
 package logx
 
+import "time"
+
 type Entry struct {
 	Timestamp  string         `json:"timestamp"`
 	Level      int            `json:"level"`
@@ -22,11 +24,19 @@ type QueryFilter struct {
 	Offset    int
 }
 
+// HourStats 是近 24 小时中从 Start 开始的一小时统计。
+type HourStats struct {
+	Start  time.Time `json:"start"`
+	Total  int       `json:"total"`
+	Errors int       `json:"errors"`
+}
+
 // Stats 是日志统计摘要。
 type Stats struct {
 	Total                      int            `json:"total"`
 	ByLevel                    map[string]int `json:"by_level"`
 	ByModule                   map[string]int `json:"by_module"`
+	Hourly                     []HourStats    `json:"hourly,omitempty"`
 	RecentErrors               int            `json:"recent_errors"`
 	RecentUnacknowledgedErrors int            `json:"recent_unacknowledged_errors"`
 	LastRecentErrorAt          string         `json:"last_recent_error_at,omitempty"`
