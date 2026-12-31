@@ -121,8 +121,15 @@ func (s *Service) configureManualMatchPlanner(p *planner.Planner) {
 
 func bindingFindManualMatchGroup(plan *Plan, groupUID, mediaKind string) planner.ManualMatchGroup {
 	group := planner.ManualMatchGroup{
-		GroupUID:  groupUID,
-		MediaKind: strings.TrimSpace(mediaKind),
+		GroupUID:     groupUID,
+		MediaKind:    strings.TrimSpace(mediaKind),
+		OtherTargets: make(map[[2]string]string),
+	}
+	for i := range plan.Actions {
+		a := &plan.Actions[i]
+		if a.Kind == moplan.ActionKindRelocate && a.Status != "skipped" && a.Metadata["kind_label"] == "dir_rename" && a.Metadata["group_uid"] != groupUID {
+			group.OtherTargets[[2]string{a.TargetParentID, a.TargetName}] = a.SourceID
+		}
 	}
 	if entry, ok := bindingFindDiagnosticEntry(plan, "needs_match", groupUID); ok {
 		return bindingFillManualMatchGroup(group, entry)

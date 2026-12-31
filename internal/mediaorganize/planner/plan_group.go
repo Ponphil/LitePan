@@ -25,6 +25,13 @@ type plannedGroup struct {
 	promotedMovieParent, targetWorkRef   string
 }
 
+// 文件名已合规，等作品合并、季目录展平确定最终位置后再决定是否跳过。
+type namedFile struct {
+	entry  batchEntry
+	action moplan.PlanAction
+	reason string
+}
+
 func (p *Planner) planGroupWithMatch(
 	key groupKey,
 	items []batchEntry,
@@ -321,13 +328,30 @@ func (p *Planner) planGroupFile(
 		p.skip(entry.item, moplan.SkipAbnormal, "无法识别集数")
 		return
 	}
-	if p.actionType == "rename" && rules.IsAlreadyOrganized(entry.item.Name, p.marker) &&
+	isRename := p.actionType == "rename"
+	action := moplan.PlanAction{
+		Kind:           moplan.ActionKindRelocate,
+		SourceID:       entry.item.ID,
+		SourceName:     entry.item.Name,
+		SourceParentID: entry.sourceDirID,
+		Reason:         p.buildReason(key, group.match.tmdbID, group.displayTitle, currentSeason, currentEpisode, isRename),
+		Confidence:     group.match.confidenceOr(0.6, group.match.tmdbID),
+		Metadata: mergeMeta(map[string]any{
+			"tmdb_id":    group.match.tmdbID,
+			"media_kind": key.mediaKind,
+			"title":      group.shortTitle,
+			"mode":       p.actionType,
+			"season":     currentSeason,
+			"episode":    currentEpisode,
+		}, group.metadata),
+	}
+	if isRename && rules.IsAlreadyOrganized(entry.item.Name, p.marker) &&
 		!p.renameEntryNeedsPlacement(key, entry) &&
 		!p.shouldKeepStructuredFileForTMDBDir(entry, items, group.match.tmdbID) {
 		if p.useTMDB && p.tmdbAvailable && group.match.tmdbID == "" && p.findExistingTMDBIDInGroup(items) == "" {
 			p.skip(entry.item, moplan.SkipAbnormal, "未匹配 TMDB")
 		} else {
-			p.skip(entry.item, moplan.SkipNormal, "已整理")
+			p.namedFiles = append(p.namedFiles, namedFile{entry, action, "已整理"})
 		}
 		return
 	}
@@ -366,37 +390,15 @@ func (p *Planner) planGroupFile(
 	newFilename := composeFilename(newBase, mediaInfoTag, ext)
 	newFilename = rules.FitFilenameBytes(newFilename, p.tmdbLang)
 
-	isRename := p.actionType == "rename"
 	targetParent, deps := p.resolveGroupFileTarget(key, entry, group, currentSeason, seasonDirCache)
-	mode := "move"
-	if isRename {
-		mode = "rename"
-		if rules.IsSameGeneratedName(entry.item.Name, newFilename) && targetParent == entry.sourceDirID {
-			p.skip(entry.item, moplan.SkipNormal, "已是目标名")
-			return
-		}
+	if isRename && targetParent == entry.sourceDirID && rules.IsSameGeneratedName(entry.item.Name, newFilename) {
+		p.namedFiles = append(p.namedFiles, namedFile{entry, action, "已是目标名"})
+		return
 	}
 
-	action := p.add(moplan.PlanAction{
-		ID:             p.nextID(),
-		Kind:           moplan.ActionKindRelocate,
-		SourceID:       entry.item.ID,
-		SourceName:     entry.item.Name,
-		SourceParentID: entry.sourceDirID,
-		TargetParentID: targetParent,
-		TargetName:     newFilename,
-		Reason:         p.buildReason(key, group.match.tmdbID, group.displayTitle, currentSeason, currentEpisode, isRename),
-		Confidence:     group.match.confidenceOr(0.6, group.match.tmdbID),
-		DependsOn:      deps,
-		Metadata: mergeMeta(map[string]any{
-			"tmdb_id":    group.match.tmdbID,
-			"media_kind": key.mediaKind,
-			"title":      group.shortTitle,
-			"mode":       mode,
-			"season":     currentSeason,
-			"episode":    currentEpisode,
-		}, group.metadata),
-	})
+	action.ID = p.nextID()
+	action.TargetParentID, action.TargetName, action.DependsOn = targetParent, newFilename, deps
+	p.add(action)
 	if seasonDirRename != nil {
 		deps := append([]string(nil), seasonDirRename.DependsOn...)
 		deps = append(deps, action.ID)
@@ -510,14 +512,14 @@ func (p *Planner) isAlreadyOrganizedRenameGroup(key groupKey, items []batchEntry
 		if !rules.IsAlreadyOrganized(entry.item.Name, p.marker) {
 			return false
 		}
-		if p.seasonDirNeedsStandardization(entry) || p.renameEntryNeedsPlacement(key, entry) {
+		if entry.standaloneMovieDirID != "" || p.seasonDirNeedsStandardization(key, entry) || p.renameEntryNeedsPlacement(key, entry) {
 			return false
 		}
 	}
 	return true
 }
 
-func (p *Planner) seasonDirNeedsStandardization(entry batchEntry) bool {
+func (p *Planner) seasonDirNeedsStandardization(key groupKey, entry batchEntry) bool {
 	if entry.sourceDirName == "" || entry.fileParsed.Season == nil {
 		return false
 	}
@@ -525,7 +527,8 @@ func (p *Planner) seasonDirNeedsStandardization(entry batchEntry) bool {
 		return false
 	}
 	targetName := rules.BuildSeasonFolderName(entry.fileParsed.Season, p.seasonFolderTpl)
-	return targetName != "" && !rules.IsSameGeneratedName(entry.sourceDirName, targetName)
+	return targetName != "" && (!rules.IsSameGeneratedName(entry.sourceDirName, targetName) ||
+		p.flattenSeasonParent(p.scannedDirParents[entry.sourceDirID], key.dirID))
 }
 
 func (p *Planner) tvFileNeedsSeasonFolderPlacement(key groupKey, entry batchEntry) bool {

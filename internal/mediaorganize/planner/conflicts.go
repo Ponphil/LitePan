@@ -23,7 +23,7 @@ func (p *Planner) detectSameWorkDirConflicts() {
 		dirRenames = append(dirRenames, a)
 	}
 
-	merged := map[string]string{}
+	merged := map[string]*moplan.PlanAction{}
 	byTarget := map[string][]*moplan.PlanAction{}
 	for _, a := range dirRenames {
 		key := a.TargetParentID + "\x00" + a.TargetName
@@ -38,7 +38,7 @@ func (p *Planner) detectSameWorkDirConflicts() {
 		winningDirID := winning.SourceID
 		for _, losing := range conflicts[1:] {
 			losingDirID := losing.SourceID
-			merged[losingDirID] = winningDirID
+			merged[losingDirID] = winning
 			losing.MarkSkipped(moplan.SkipNormal, fmt.Sprintf("作品已在「%s」整理，文件已自动并入", winning.SourceName))
 			for i := range p.actions {
 				fa := &p.actions[i]
@@ -526,7 +526,7 @@ func contains(list []string, v string) bool {
 }
 
 // 跨父目录不能按原地目录改名执行，沿用建目录和逐文件搬运，保留未纳入计划的内容。
-func (p *Planner) planCrossDirFiles(merged map[string]string) {
+func (p *Planner) planCrossDirFiles(merged map[string]*moplan.PlanAction) {
 	targets := map[string]string{}
 	for i := range p.actions {
 		a := &p.actions[i]
@@ -542,22 +542,43 @@ func (p *Planner) planCrossDirFiles(merged map[string]string) {
 		a.DependsOn = nil
 		a.Reason = "确保目录存在: " + a.TargetName
 	}
+	targetDir := func(dir string) string {
+		if id := targets[dir]; id != "" {
+			return id
+		}
+		// 季目录已是标准名时没有改名动作，合并作品仍要保留这一层。
+		winner := merged[p.scannedDirParents[dir]]
+		name := p.scannedDirNames[dir]
+		if winner == nil || !rules.IsSeasonDirName(name) {
+			return ""
+		}
+		id := strings.TrimPrefix(p.ensureDirAction(winner.SourceID, name), "ref:")
+		targets[dir] = id
+		return id
+	}
 	for i, a := range p.actions {
 		if a.Kind != moplan.ActionKindRelocate || a.Status == "skipped" || a.TargetParentID != a.SourceParentID {
 			continue
 		}
-		id := targets[a.SourceParentID]
-		if id == "" {
-			// 季目录已是标准名时没有改名动作，合并作品仍要保留这一层。
-			winner := merged[p.scannedDirParents[a.SourceParentID]]
-			name := p.scannedDirNames[a.SourceParentID]
-			if winner == "" || !rules.IsSeasonDirName(name) {
-				continue
-			}
-			id = strings.TrimPrefix(p.ensureDirAction(winner, name), "ref:")
-			targets[a.SourceParentID] = id
+		if id := targetDir(a.SourceParentID); id != "" {
+			p.actions[i].TargetParentID = "ref:" + id
+			p.actions[i].DependsOn = append(p.actions[i].DependsOn, id)
 		}
-		p.actions[i].TargetParentID = "ref:" + id
-		p.actions[i].DependsOn = append(p.actions[i].DependsOn, id)
+	}
+	for _, f := range p.namedFiles {
+		a := f.action
+		if id := targetDir(a.SourceParentID); id != "" {
+			a.TargetParentID = "ref:" + id
+			a.DependsOn = []string{id}
+		} else if winner := merged[a.SourceParentID]; winner != nil {
+			a.TargetParentID = winner.SourceID
+			a.DependsOn = []string{winner.ID}
+		} else {
+			p.skip(f.entry.item, moplan.SkipNormal, f.reason)
+			continue
+		}
+		a.ID, a.TargetName = p.nextID(), a.SourceName
+		p.add(a)
+		p.planMetaFollowers(f.entry, a.ID)
 	}
 }

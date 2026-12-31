@@ -1,0 +1,34 @@
+{
+  "source": "/测试专用/一人之下",
+  "tmdb": {
+    "tv": {
+      "一人之下": [{"id": 67063, "name": "一人之下", "first_air_date": "2016"}]
+    },
+    "seasons": {
+      "67063": [
+        {"season_number": 1, "air_date": "2016", "episode_count": 12},
+        {"season_number": 2, "air_date": "2017", "episode_count": 24}
+      ]
+    }
+  },
+  "removed": ["/测试专用/一人之下/前五季+番外+剧场版"],
+  "groups": [
+    {
+      "from": "/测试专用/一人之下/前五季+番外+剧场版/第1季（2016）4K",
+      "rename": "/测试专用/一人之下 (2016) {tmdb-67063}/Season 01",
+      "move": "/目标库/电视剧/一人之下 (2016) {tmdb-67063}/Season 01",
+      "files": [
+        {"name": "一人之下 (2016) S01E01.mp4", "want": "一人之下 (2016) {tmdb-67063} S01E01.mp4"},
+        {"name": "一人之下 (2016) S01E01.srt", "want": "一人之下 (2016) {tmdb-67063} S01E01.srt"}
+      ]
+    },
+    {
+      "from": "/测试专用/一人之下/前五季+番外+剧场版/Season 02",
+      "rename": "/测试专用/一人之下 (2016) {tmdb-67063}/Season 02",
+      "move": "/目标库/电视剧/一人之下 (2016) {tmdb-67063}/Season 02",
+      "files": [
+        {"name": "一人之下 (2016) S02E01.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E01.mp4"}
+      ]
+    }
+  ]
+}

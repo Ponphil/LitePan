@@ -249,6 +249,11 @@ func tmdbSuffix(tmdbID string) string {
 
 func intPtr(v int) *int { return &v }
 
+func (p *Planner) flattenSeasonParent(parentID, showDirID string) bool {
+	return showDirID != "" && p.scannedDirParents[parentID] == showDirID &&
+		rules.IsCollectionContainerDir(p.scannedDirNames[parentID])
+}
+
 func (p *Planner) ensureSeasonDirRenameAction(
 	sourceDirID, sourceDirName string,
 	ancestors []rules.Ancestor,
@@ -290,19 +295,16 @@ func (p *Planner) ensureSeasonDirRenameAction(
 		return nil
 	}
 	targetParentID := parentID
-	flattenCollection := false
-	parentName := p.scannedDirNames[parentID]
-	parentParentID := p.scannedDirParents[parentID]
-	if showDirID != "" && parentParentID == showDirID && rules.IsCollectionContainerDir(parentName) {
+	flattenCollection := p.flattenSeasonParent(parentID, showDirID)
+	if flattenCollection {
 		targetParentID = showDirID
-		flattenCollection = true
 	}
 	if rules.IsSameGeneratedName(sourceDirName, targetName) && !flattenCollection {
 		return nil
 	}
 	reason := fmt.Sprintf("季目录标准化 | %s -> %s", sourceDirName, targetName)
 	if flattenCollection {
-		reason = fmt.Sprintf("去除剧集合集层并标准化季目录 | %s/%s -> %s", parentName, sourceDirName, targetName)
+		reason = fmt.Sprintf("去除剧集合集层并标准化季目录 | %s/%s -> %s", p.scannedDirNames[parentID], sourceDirName, targetName)
 	}
 	if tmdbID != "" {
 		reason += " | tmdb-" + tmdbID

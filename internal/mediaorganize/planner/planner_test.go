@@ -2441,6 +2441,43 @@ func TestOrganizeRecognizesShowWithNumberedEpisodes(t *testing.T) {
 	}
 }
 
+func TestSelectedWorkParentChanged(t *testing.T) {
+	fs := &mockFS{dirs: map[string][]domain.FileItem{
+		"0":       {{ID: "library", Name: "新目录", IsDir: true}},
+		"library": {{ID: "show", Name: "一人之下 (2016)", IsDir: true}},
+		"show":    {{ID: "ep", Name: "一人之下.S01E01.mp4"}},
+	}}
+	cfg := planner.TaskConfig{TargetDirectory: "/原目录/一人之下 (2016)/", TargetDirectoryID: "show",
+		TargetRootID: "dst", ActionType: "move"}
+	build := func() (*moplan.Plan, error) {
+		return planner.New(t.Context(), fs, 1, cfg, nil, "selected", nil, nil, nil, nil).Build()
+	}
+	plan, err := build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, a := range plan.Actions {
+		if a.SourceID == "show" {
+			t.Fatalf("移动模式不应操作所选目录本身：%+v", a)
+		}
+		if a.SourceID == "ep" && a.SourceParentID == "show" && a.TargetName == "一人之下 (2016) S01E01.mp4" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("应按所选目录 ID 整理剧集：%+v", plan.Actions)
+	}
+	cfg.ActionType = "rename"
+	if _, err := build(); err == nil {
+		t.Fatal("改名时必须先确认所选目录的上级")
+	}
+	cfg.ActionType, cfg.SourceParentID = "move", "wrong"
+	if _, err := build(); err == nil {
+		t.Fatal("不能忽略右键选择的上级 ID 不匹配")
+	}
+}
+
 func TestSelectedShowPromotesMovieToSibling(t *testing.T) {
 	fs := &mockFS{dirs: map[string][]domain.FileItem{
 		"0":       {{ID: "library", Name: "测试专用", IsDir: true}},
@@ -2458,7 +2495,12 @@ func TestSelectedShowPromotesMovieToSibling(t *testing.T) {
 		"s2":    {{ID: "ep2", Name: "01.mp4"}},
 		"movie": {{ID: "film", Name: "4K.mp4"}},
 	}}
-	for _, parent := range []string{"", "library"} {
+	for _, tc := range []struct{ parent, filename string }{
+		{"", "4K.mp4"}, {"library", "4K.mp4"},
+		{"", "锈铁重现 (2024).mp4"}, {"library", "锈铁重现 (2024).mp4"},
+	} {
+		parent := tc.parent
+		fs.dirs["movie"][0].Name = tc.filename
 		cfg := planner.TaskConfig{TargetDirectory: "/测试专用/一人之下/", TargetDirectoryID: "show",
 			SourceParentID: parent, ActionType: "rename", RenameMarker: "off"}
 		plan, err := planner.New(t.Context(), fs, 1, cfg, nil, "series", nil, nil, nil, nil).Build()
@@ -2479,7 +2521,7 @@ func TestSelectedShowPromotesMovieToSibling(t *testing.T) {
 			}
 		}
 		if movieRef == "" || filmTarget != movieRef || len(plan.Skipped) != 3 {
-			t.Fatalf("上级 ID=%q，电影目标=%q，文件落点=%q，跳过=%v", parent, movieRef, filmTarget, plan.Skipped)
+			t.Fatalf("上级 ID=%q，文件=%q，电影目标=%q，文件落点=%q，跳过=%v", parent, tc.filename, movieRef, filmTarget, plan.Skipped)
 		}
 	}
 }

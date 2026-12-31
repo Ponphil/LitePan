@@ -10,6 +10,7 @@ import (
 	"litepan/internal/mediaorganize/classification"
 	"litepan/internal/mediaorganize/moplan"
 	"litepan/internal/mediaorganize/planner"
+	"litepan/internal/mediaorganize/tmdb"
 )
 
 type bindingClassificationStub struct{}
@@ -353,6 +354,37 @@ func TestBindingReplacePlanGroupMergesRenameTVSeasonsIntoExistingWorkDir(t *test
 	if cleanup == nil || !slices.Contains(cleanup.DependsOn, episode.ID) {
 		t.Fatalf("归并后应在文件迁移完成后清理旧目录: %+v", cleanup)
 	}
+}
+
+func TestManualMatchMergesAlreadyNamedMovie(t *testing.T) {
+	const uid = "movie|movie|千与千寻 4K|千与千寻"
+	const filename = "千与千寻 (2001).mkv"
+	fs := bindingFS{dirs: map[string][]domain.FileItem{"movie": {{ID: "film", Name: filename}}}}
+	plan := &Plan{
+		Actions: []moplan.PlanAction{{
+			ID: "a4", Kind: moplan.ActionKindRelocate, SourceID: "old", SourceParentID: "root",
+			TargetParentID: "root", TargetName: "千与千寻 (2001) {tmdb-129}",
+			Metadata: map[string]any{"kind_label": "dir_rename", "group_uid": "other"},
+		}},
+		Diagnostics: map[string]any{"needs_match": []map[string]any{{
+			"group_uid": uid, "dir_id": "movie", "dir_name": "千与千寻 4K", "title": "千与千寻", "source_ids": []string{"film"},
+		}}},
+	}
+	group := bindingFindManualMatchGroup(plan, uid, "movie")
+	p := planner.New(t.Context(), fs, 1, planner.TaskConfig{TargetDirectoryID: "root", ActionType: "rename",
+		MediaType: "movie", RenameMarker: "off", UseTMDB: true}, planner.Settings{"mo_tmdb_api_key": "test"},
+		"test", tmdb.NewClient(tmdb.Options{APIKey: "test"}), nil, nil, nil)
+	rebuilt, err := p.ReplanMatchedGroup(group, map[string]any{"id": 129, "title": "千与千寻", "release_date": "2001-07-01", "media_type": "movie"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := bindingReplacePlanGroup(plan, uid, rebuilt)
+	for _, a := range result.Actions {
+		if a.SourceID == "film" && a.TargetParentID == "old" && a.TargetName == filename && slices.Contains(a.DependsOn, "a4") {
+			return
+		}
+	}
+	t.Fatalf("手动匹配后已命名的电影应并入已有作品目录：%+v", result.Actions)
 }
 
 func TestManualMatchPlannerKeepsClassificationForMove(t *testing.T) {

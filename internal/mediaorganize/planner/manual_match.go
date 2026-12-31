@@ -10,13 +10,14 @@ import (
 )
 
 type ManualMatchGroup struct {
-	GroupUID  string
-	MediaKind string
-	DirID     string
-	DirName   string
-	Title     string
-	SourceIDs []string
-	Ancestors []rules.Ancestor
+	GroupUID     string
+	MediaKind    string
+	DirID        string
+	DirName      string
+	Title        string
+	SourceIDs    []string
+	Ancestors    []rules.Ancestor
+	OtherTargets map[[2]string]string // [上级 ID, 目标名] → 其他作品组的源目录 ID
 }
 
 func (p *Planner) ReplanMatchedGroup(group ManualMatchGroup, raw map[string]any) (*moplan.Plan, error) {
@@ -68,7 +69,18 @@ func (p *Planner) ReplanMatchedGroup(group ManualMatchGroup, raw map[string]any)
 		return nil, err
 	}
 	if p.actionType == "rename" {
-		p.planCrossDirFiles(nil)
+		// 局部计划合回原计划时才会替换目录和动作 ID，先保留同目标目录下已命名的文件。
+		merged := map[string]*moplan.PlanAction{}
+		for i := range p.actions {
+			dir := &p.actions[i]
+			if dir.Metadata["kind_label"] != "dir_rename" || dir.SourceParentID != dir.TargetParentID {
+				continue
+			}
+			if other := group.OtherTargets[[2]string{dir.TargetParentID, dir.TargetName}]; other != "" && other != dir.SourceID {
+				merged[dir.SourceID] = dir
+			}
+		}
+		p.planCrossDirFiles(merged)
 	}
 	p.planEmptyDirCleanup()
 	return p.finalize(), nil

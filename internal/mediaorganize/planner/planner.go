@@ -31,6 +31,7 @@ type Planner struct {
 
 	actionSeq         int
 	actions           []moplan.PlanAction
+	namedFiles        []namedFile
 	skippedItems      []map[string]any
 	needsMatch        []map[string]any
 	scanFailures      []map[string]any
@@ -469,6 +470,13 @@ func (p *Planner) scanAndPlan(rootID string) error {
 
 func (p *Planner) resolveSelectedDirectory() (string, error) {
 	parentID := p.cfg.SourceParentID
+	// 移动模式已经按 ID 读到源目录，不会改动目录本身。旧路径失效时仍可用末级名称识别作品。
+	missing := func() (string, error) {
+		if p.actionType == "move" && p.cfg.SourceParentID == "" {
+			return path.Base(p.cfg.TargetDirectory), nil
+		}
+		return "", domain.Errorf(domain.CodeNotFound, "所选整理目录已移动或不存在，请重新选择")
+	}
 	if parentID == "" {
 		// 后台任务只保存所选目录的路径和 ID。按路径找上级，最终用 ID 确认作品目录。
 		parts := strings.Split(strings.Trim(p.cfg.TargetDirectory, "/"), "/")
@@ -486,7 +494,7 @@ func (p *Planner) resolveSelectedDirectory() (string, error) {
 				}
 			}
 			if parentID == "" {
-				return "", domain.Errorf(domain.CodeNotFound, "找不到整理目录的上级目录，请重新选择")
+				return missing()
 			}
 		}
 	}
@@ -500,7 +508,7 @@ func (p *Planner) resolveSelectedDirectory() (string, error) {
 			return item.Name, nil
 		}
 	}
-	return "", domain.Errorf(domain.CodeNotFound, "所选整理目录已移动或不存在，请重新选择")
+	return missing()
 }
 
 func (p *Planner) isSelectedWork(name string, items []domain.FileItem) bool {
@@ -514,7 +522,8 @@ func (p *Planner) isSelectedWork(name string, items []domain.FileItem) bool {
 	episodes := map[int]struct{}{}
 	hasExplicitSeason, hasOtherMedia := false, false
 	for _, item := range items {
-		if item.IsDir && (rules.IsSeasonDirName(item.Name) || rules.IsEpisodeRangeDirName(item.Name)) {
+		if item.IsDir && (rules.IsSeasonDirName(item.Name) || rules.IsEpisodeRangeDirName(item.Name) ||
+			strings.Contains(item.Name, "季") && rules.IsCollectionContainerDir(item.Name)) {
 			return true
 		}
 		if !p.isMedia(item) {
