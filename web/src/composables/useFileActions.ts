@@ -1,4 +1,4 @@
-import { reactive, ref, type Ref } from "vue";
+import { reactive, type Ref } from "vue";
 import type { FileItem } from "@/api/types";
 import { filesApi } from "@/api/files";
 import { getApiErrorMessage } from "@/api/client";
@@ -25,8 +25,7 @@ export function buildSelectedCountText(selectedFiles: FileItem[]) {
 
   if (hasFiles && hasFolders) return `${count} 个文件和文件夹`;
   if (hasFolders) return `${count} 个文件夹`;
-  if (hasFiles) return `${count} 个文件`;
-  return `${count} 个项目`;
+  return `${count} 个文件`;
 }
 
 function buildDeleteConfirm(target: FileItem | FileItem[], mode: DeleteMode): ConfirmOptions {
@@ -66,8 +65,6 @@ export function useFileActions(options: {
   // 重新拉取当前目录。移动/复制后需强制刷新（写操作缓存失效是异步的）。
   reloadFiles: (opts?: { forceRefresh?: boolean }) => Promise<boolean>;
 }) {
-  const acting = ref(false);
-
   // 行内「处理中」状态：fileKey -> 操作类型。批量删除、移动、复制据此让被操作的行显示转圈+文案。
   const rowOps = reactive<Record<string, FileRowOperation>>({});
   function markRowOps(keys: string[], op: FileRowOperation) {
@@ -114,9 +111,8 @@ export function useFileActions(options: {
     targetParentId: string,
   ) {
     const accountId = options.getAccountId();
-    if (accountId == null) return false;
+    if (accountId == null || !ids.length) return false;
     const sourceParentId = options.getParentId();
-    if (!ids.length) return false;
     if (action === "move" && targetParentId === sourceParentId) {
       toast.info("目标目录与当前目录相同");
       return false;
@@ -128,33 +124,25 @@ export function useFileActions(options: {
       target_parent_id: targetParentId,
       source_parent_id: sourceParentId,
     };
-    const movedSet = new Set(rowKeys.map(String));
     markRowOps(rowKeys, action);
 
-    acting.value = true;
-    let ok = false;
     try {
       if (action === "move") {
         await filesApi.moveFiles(payload);
       } else {
         await filesApi.copyFiles(payload);
       }
-      ok = true;
     } catch (e) {
       toast.error(getApiErrorMessage(e, action === "move" ? "移动失败" : "复制失败"));
-    } finally {
-      acting.value = false;
-    }
-
-    if (!ok) {
-      unmarkRowOps(rowKeys);
       return false;
+    } finally {
+      unmarkRowOps(rowKeys);
     }
 
     if (action === "move") {
+      const movedSet = new Set(rowKeys.map(String));
       options.selectedIds.value = options.selectedIds.value.filter((id) => !movedSet.has(String(id)));
     }
-    unmarkRowOps(rowKeys);
     toast.success(action === "move" ? `已移动 ${ids.length} 个项目` : `已复制 ${ids.length} 个项目`);
 
     void options.reloadFiles({ forceRefresh: true });
@@ -172,7 +160,6 @@ export function useFileActions(options: {
   }
 
   async function moveTargetsToParent(targets: FileItem[], targetParentId: string) {
-    if (!targets.length) return false;
     const ids = targets.map((file) => file.id);
     const rowKeys = targets.map((file) => fileKey(file));
     return performTransfer("move", ids, rowKeys, targetParentId);
@@ -364,7 +351,6 @@ export function useFileActions(options: {
     }
 
     markRowOps(rowKeys, "delete");
-    acting.value = true;
     try {
       await filesApi.deleteFiles({
         account_id: accountId,
@@ -378,7 +364,6 @@ export function useFileActions(options: {
       toast.error(getApiErrorMessage(e, "批量删除失败"));
     } finally {
       unmarkRowOps(rowKeys);
-      acting.value = false;
     }
   }
 
@@ -399,7 +384,6 @@ export function useFileActions(options: {
   }
 
   return {
-    acting,
     rowOps,
     markExternalDeleteRows,
     clearExternalDeleteRows,

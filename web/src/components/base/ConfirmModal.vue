@@ -24,7 +24,6 @@ const props = withDefaults(
     cancelText?: string;
     danger?: boolean;
     size?: ConfirmSize;
-    loading?: boolean;
     hint?: string;
     checkboxLabel?: string;
     checked?: boolean;
@@ -40,7 +39,6 @@ const props = withDefaults(
     cancelText: "取消",
     danger: true,
     size: "md",
-    loading: false,
     checked: false,
     showCancel: true,
   },
@@ -54,7 +52,7 @@ const emit = defineEmits<{
 }>();
 
 useModalDismiss(computed(() => props.open), () => {
-  if (!props.loading) emit("close");
+  emit("close");
 });
 
 const iconSvg = computed(() => CONFIRM_ICON_SVG[props.icon]);
@@ -82,7 +80,7 @@ function onCheckboxInput(event: Event) {
           >
             <header class="confirm-modal__head">
               <h3 id="confirm-dialog-title" class="confirm-modal__title">{{ title }}</h3>
-              <ModalCloseButton :disabled="loading" @click="emit('close')" />
+              <ModalCloseButton @click="emit('close')" />
             </header>
 
             <div class="confirm-modal__body">
@@ -111,7 +109,7 @@ function onCheckboxInput(event: Event) {
                       <p v-else-if="message" class="confirm-modal__message">{{ message }}</p>
                     </slot>
                     <p v-if="hint" class="confirm-modal__hint">{{ hint }}</p>
-                    <label v-if="checkboxLabel && !isStackPreset" class="confirm-modal__option">
+                    <label v-if="checkboxLabel" class="confirm-modal__option">
                       <input type="checkbox" :checked="checked" @change="onCheckboxInput" />
                       <span>{{ checkboxLabel }}</span>
                     </label>
@@ -129,7 +127,6 @@ function onCheckboxInput(event: Event) {
                     :key="action.id"
                     :variant="action.variant || 'cancel'"
                     class="confirm-modal__btn"
-                    :disabled="loading"
                     @click="emit('action', action.id)"
                   >
                     {{ action.label }}
@@ -140,7 +137,6 @@ function onCheckboxInput(event: Event) {
                     v-if="showCancel"
                     variant="cancel"
                     class="confirm-modal__btn"
-                    :disabled="loading"
                     @click="emit('close')"
                   >
                     {{ cancelText }}
@@ -148,10 +144,9 @@ function onCheckboxInput(event: Event) {
                   <AppButton
                     :variant="danger ? 'danger' : 'primary'"
                     class="confirm-modal__btn"
-                    :disabled="loading"
                     @click="emit('confirm')"
                   >
-                    {{ loading ? `${confirmText}中…` : confirmText }}
+                    {{ confirmText }}
                   </AppButton>
                 </template>
               </slot>

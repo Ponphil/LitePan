@@ -222,14 +222,14 @@ func (s *Server) propfindAccountID(ctx context.Context, webPath string) int64 {
 
 func (s *Server) tryServeCachedPropfind(w http.ResponseWriter, r *http.Request, webPath string) bool {
 	wc := s.wc
-	if wc == nil || !propfindRequestCacheable(r) {
+	if !wc.enabled() || !propfindRequestCacheable(r) {
 		return false
 	}
 	accountID := s.propfindAccountID(r.Context(), webPath)
 	if accountID == 0 {
 		return false
 	}
-	body, ok := wc.getPropfind(accountID, webPath, wc.propfindDepth(r.Header.Get("Depth")))
+	body, ok := wc.getPropfind(accountID, webPath, r.Header.Get("Depth"))
 	if !ok {
 		return false
 	}
@@ -245,14 +245,14 @@ func propfindRequestCacheable(r *http.Request) bool {
 
 func (s *Server) storePropfindCache(r *http.Request, webPath string, status int, body []byte) {
 	wc := s.wc
-	if wc == nil || !propfindRequestCacheable(r) || status != http.StatusMultiStatus || len(body) == 0 {
+	if !wc.enabled() || !propfindRequestCacheable(r) || status != http.StatusMultiStatus || len(body) == 0 {
 		return
 	}
 	accountID := s.propfindAccountID(r.Context(), webPath)
 	if accountID == 0 {
 		return
 	}
-	wc.setPropfind(r.Context(), accountID, webPath, wc.propfindDepth(r.Header.Get("Depth")), body)
+	wc.setPropfind(r.Context(), accountID, webPath, r.Header.Get("Depth"), body)
 }
 
 func (s *Server) useBufferedHandler(method string) bool {

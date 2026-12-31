@@ -352,10 +352,8 @@ func (s *Service) ResetPassword(ctx context.Context, r *http.Request) (map[strin
 	now := time.Now().Unix()
 	ip := security.PeerIP(r)
 	if ip != "" {
-		if last, ok := s.resetIPCooldown.Load(ip); ok {
-			if now-int64(last.(int64)) < resetCooldownSeconds {
-				return nil, domain.Errorf(domain.CodeRateLimited, "操作过于频繁，请稍后再试。")
-			}
+		if last, ok := s.resetIPCooldown.Load(ip); ok && now-last.(int64) < resetCooldownSeconds {
+			return nil, domain.Errorf(domain.CodeRateLimited, "操作过于频繁，请稍后再试。")
 		}
 	}
 	temp := s.tempPasswordState(ctx)

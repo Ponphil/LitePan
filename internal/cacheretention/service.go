@@ -212,13 +212,6 @@ func (s *Service) executingIDs() []int64 {
 	return out
 }
 
-func (s *Service) cacheGloballyEnabled(ctx context.Context) bool {
-	if s.settings == nil {
-		return true
-	}
-	return s.settings.Bool(settings.KeyCacheEnabled)
-}
-
 func (s *Service) accountCacheDisabled(ctx context.Context, accountID int64) bool {
 	if s.files == nil {
 		return false

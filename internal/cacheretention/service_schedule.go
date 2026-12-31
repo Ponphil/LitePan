@@ -7,6 +7,7 @@ import (
 	"litepan/internal/auth"
 	"litepan/internal/domain"
 	"litepan/internal/driver"
+	"litepan/internal/settings"
 	"litepan/pkg/safego"
 )
 
@@ -33,7 +34,7 @@ func (s *Service) scheduleOnce(ctx context.Context) {
 	if s.StartupRemaining() > 0 {
 		return
 	}
-	if !s.cacheGloballyEnabled(ctx) {
+	if s.settings != nil && !s.settings.Bool(settings.KeyCacheEnabled) {
 		return
 	}
 	now := time.Now()

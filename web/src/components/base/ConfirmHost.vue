@@ -2,7 +2,7 @@
 import ConfirmModal from "@/components/base/ConfirmModal.vue";
 import { confirmChecked, useConfirm } from "@/composables/useConfirm";
 
-const { state, close, confirmAction, emitAction } = useConfirm();
+const { state, close, emitAction } = useConfirm();
 </script>
 
 <template>
@@ -15,7 +15,6 @@ const { state, close, confirmAction, emitAction } = useConfirm();
     :cancel-text="state.cancelText"
     :danger="state.danger"
     :size="state.size"
-    :loading="state.loading"
     :hint="state.hint"
     :checkbox-label="state.checkboxLabel"
     :checked="confirmChecked"
@@ -24,7 +23,7 @@ const { state, close, confirmAction, emitAction } = useConfirm();
     :preset="state.preset"
     :preset-data="state.presetData"
     @close="close"
-    @confirm="confirmAction"
+    @confirm="emitAction('confirm')"
     @action="emitAction"
     @update:checked="confirmChecked = $event"
   />

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AnimatedCharacters from "@/components/AnimatedCharacters.vue";
-import { fetchAuthStatus, login, resetPassword } from "@/api/auth";
+import { login, resetPassword } from "@/api/auth";
 import { useAuthStore } from "@/stores/auth";
 import { confirm, showConfirm } from "@/composables/useConfirm";
 import { toast } from "@/composables/useToast";
@@ -68,7 +68,7 @@ async function handleLogin() {
       toast.info("账号密码已通过，请完成两步验证");
       return;
     }
-    await auth.applyLogin(result);
+    auth.applyStatus(result);
     toast.success("登录成功");
     await router.push(typeof route.query.redirect === "string" ? route.query.redirect : "/admin");
   } catch (e) {
@@ -135,18 +135,6 @@ async function handleForgotPassword() {
     loading.value = false;
   }
 }
-
-onMounted(async () => {
-  try {
-    const status = await fetchAuthStatus();
-    if (status.is_admin) {
-      await auth.applyStatus(status);
-      await router.replace("/admin");
-    }
-  } catch {
-    /* 未登录，继续显示登录页 */
-  }
-});
 </script>
 
 <template>

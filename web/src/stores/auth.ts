@@ -15,28 +15,17 @@ export const useAuthStore = defineStore("auth", () => {
   const username = ref("");
   const mustChangePassword = ref(false);
   const passwordChangeReason = ref("");
-  const publicIndexEnabled = ref(false);
   const loaded = ref(false);
 
   const isAdmin = computed(() => sessionAdmin.value && !mustChangePassword.value);
 
-  function applyStatus(data: AuthStatus) {
+  function applyStatus(data: AuthStatus | LoginResult) {
     sessionAdmin.value = Boolean(data.is_admin);
     username.value = data.username ?? "";
     mustChangePassword.value = Boolean(data.must_change_password);
     passwordChangeReason.value = data.password_change_reason ?? "";
-    publicIndexEnabled.value = data.public_index_enabled ?? false;
     syncAdminBodyClass(isAdmin.value);
     loaded.value = true;
-  }
-
-  async function applyLogin(result: LoginResult) {
-    sessionAdmin.value = Boolean(result.is_admin);
-    username.value = result.username ?? "";
-    mustChangePassword.value = Boolean(result.must_change_password);
-    passwordChangeReason.value = result.password_change_reason ?? "";
-    loaded.value = true;
-    syncAdminBodyClass(isAdmin.value);
   }
 
   function clear() {
@@ -62,12 +51,10 @@ export const useAuthStore = defineStore("auth", () => {
     username,
     mustChangePassword,
     passwordChangeReason,
-    publicIndexEnabled,
     isAdmin,
     loaded,
     load,
     applyStatus,
-    applyLogin,
     clear,
   };
 });

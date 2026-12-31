@@ -41,11 +41,6 @@ export interface ConfirmOptions {
   presetData?: Record<string, unknown>;
 }
 
-export interface ConfirmState extends ConfirmOptions {
-  open: boolean;
-  loading: boolean;
-}
-
 export const CONFIRM_ICON_SVG: Record<ConfirmIcon, string> = {
   warning: "badge-notify-warning",
   trash: "hand-confirm-trash",

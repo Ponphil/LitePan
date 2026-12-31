@@ -80,7 +80,7 @@ func (r *Resolver) Resolve(ctx context.Context, webPath string) (*Node, error) {
 			ParentID: "0",
 		}, nil
 	}
-	item, parentID, err := r.resolveUnderAccountCached(ctx, acc.ID, parsed.RelParts, true)
+	item, parentID, err := r.resolveUnderAccount(ctx, acc.ID, parsed.RelParts)
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +139,4 @@ func (r *Resolver) ListChildren(ctx context.Context, node *Node) ([]domain.FileI
 	default:
 		return nil, os.ErrInvalid
 	}
-}
-
-func (r *Resolver) resolveUnderAccount(ctx context.Context, accountID int64, parts []string) (*domain.FileItem, string, error) {
-	return r.resolveUnderAccountCached(ctx, accountID, parts, true)
 }
