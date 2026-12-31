@@ -42,7 +42,15 @@ type PathResolver func(context.Context, int64, string, string) (string, error)
 
 func HasLitePanSTRMPrefix(value string) bool {
 	pathValue := strings.ToLower(LitePanPath(value))
-	return strings.HasPrefix(pathValue, "/api/strm/play/") || strings.HasPrefix(pathValue, "/api/strm/path/")
+	if strings.HasPrefix(pathValue, "/api/strm/play/") || strings.HasPrefix(pathValue, "/api/strm/path/") {
+		return true
+	}
+	// 媒体库中带基址子路径的链接须完整匹配，直访路由仍只认根路径。
+	if !strings.Contains(pathValue, "/api/strm/") {
+		return false
+	}
+	_, ok := strm.ParsePlayReference(value)
+	return ok
 }
 
 // ResolveSTRMRequest 直接访问播放入口时，必须先验证原始转义路径，再查网盘。

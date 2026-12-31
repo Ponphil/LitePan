@@ -281,8 +281,14 @@ func TestProxyRequestRewritesLocation(t *testing.T) {
 }
 
 func TestRedirectSTRMStreamUsesLitePanPlayback(t *testing.T) {
+	for _, base := range []string{"http://127.0.0.1:5211", "https://proxy.example/litepan"} {
+		t.Run(base, func(t *testing.T) { testRedirectSTRMStream(t, base) })
+	}
+}
+
+func testRedirectSTRMStream(t *testing.T, base string) {
 	fileID := "file-non-infuse"
-	litepanURL := fmt.Sprintf("http://127.0.0.1:5211/api/strm/play/7/%s/t/token/n/demo.mkv", strm.EncodeFileKey(fileID))
+	litepanURL := strm.BuildPlayURL(base, 7, fileID, "demo.mkv", "token", false, nil)
 	service := New(Options{})
 	viewer := proxybase.PlaybackViewer(httptest.NewRequest(http.MethodGet, "/?api_key=viewer", nil))
 	service.rememberSource(viewer, "ms4", "item-4", "/movie/demo.strm", litepanURL)

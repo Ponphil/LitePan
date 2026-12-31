@@ -69,7 +69,10 @@ func TestConfigEnvironment(t *testing.T) {
 		URL:      "http://127.0.0.1:7890",
 		Username: "user",
 		Password: "secret",
-		Bypass:   "example.org",
+		Bypass:   "example.org;LOCALHOST\nlitepan.example.com",
+	}
+	if got := cfg.noProxy("http://litepan.example.com:5211"); got != strings.Join(defaultBypass, ",")+",example.org,litepan.example.com" {
+		t.Fatalf("默认、用户和主程序的绕过地址应合并去重，实际为 %q", got)
 	}
 	env := cfg.Environment("http://litepan.example.com:5211")
 	joined := "\n" + strings.Join(env, "\n") + "\n"
@@ -131,6 +134,10 @@ func TestConfigReadyRequiresURL(t *testing.T) {
 
 func TestProbeThroughHTTPProxy(t *testing.T) {
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", r.Header.Get("Proxy-Authorization"))
+		if user, password, ok := r.BasicAuth(); !ok || user != "user" || password != "p@ss" {
+			t.Error("代理测试未使用配置的认证信息")
+		}
 		if r.URL.Host != "probe.invalid" {
 			http.Error(w, "unexpected target", http.StatusBadGateway)
 			return
@@ -138,7 +145,7 @@ func TestProbeThroughHTTPProxy(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer proxy.Close()
-	result := Probe(context.Background(), Config{Enabled: true, URL: proxy.URL}, "http://probe.invalid/path")
+	result := Probe(context.Background(), Config{Enabled: true, URL: proxy.URL, Username: "user", Password: "p@ss", Bypass: "probe.invalid"}, "http://probe.invalid/path")
 	if !result.OK || result.Status != http.StatusNoContent {
 		t.Fatalf("Probe() = %+v", result)
 	}

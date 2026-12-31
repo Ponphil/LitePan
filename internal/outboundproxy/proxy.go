@@ -46,12 +46,12 @@ type Config struct {
 
 // ValidateURL 校验显式代理地址。空地址由调用方决定是否允许。
 func ValidateURL(raw string) error {
-	_, err := parseURL(raw)
+	_, err := (Config{URL: raw}).parseURL()
 	return err
 }
 
-func parseURL(raw string) (*url.URL, error) {
-	raw = strings.TrimSpace(raw)
+func (c Config) parseURL() (*url.URL, error) {
+	raw := strings.TrimSpace(c.URL)
 	if raw == "" {
 		return nil, nil
 	}
@@ -64,10 +64,15 @@ func parseURL(raw string) (*url.URL, error) {
 	}
 	switch strings.ToLower(parsed.Scheme) {
 	case "http", "https", "socks5", "socks5h":
-		return parsed, nil
 	default:
 		return nil, errors.New("代理地址只支持 http://、https://、socks5:// 或 socks5h://")
 	}
+	username := strings.TrimSpace(c.Username)
+	password := strings.TrimSpace(c.Password)
+	if username != "" && password != "" {
+		parsed.User = url.UserPassword(username, password)
+	}
+	return parsed, nil
 }
 
 // NormalizeBypass 统一绕过列表的分隔符并去重，供设置保存和运行时使用。
@@ -96,14 +101,9 @@ func (c Config) ProxyURL() string {
 	if !c.Enabled {
 		return ""
 	}
-	parsed, err := parseURL(c.URL)
+	parsed, err := c.parseURL()
 	if err != nil || parsed == nil {
 		return ""
-	}
-	username := strings.TrimSpace(c.Username)
-	password := strings.TrimSpace(c.Password)
-	if username != "" && password != "" {
-		parsed.User = url.UserPassword(username, password)
 	}
 	return parsed.String()
 }
@@ -123,7 +123,7 @@ func (c Config) ProxyFunc() func(*http.Request) (*url.URL, error) {
 	inner := (&httpproxy.Config{
 		HTTPProxy:  proxyURL,
 		HTTPSProxy: proxyURL,
-		NoProxy:    c.noProxy(),
+		NoProxy:    c.noProxy(""),
 	}).ProxyFunc()
 	return func(req *http.Request) (*url.URL, error) {
 		return inner(req.URL)
@@ -148,37 +148,14 @@ func (c Config) Environment(apiBaseURL string) []string {
 	}
 }
 
-func (c Config) noProxy(extra ...string) string {
-	entries := make([]string, 0, len(defaultBypass)+len(extra)+8)
-	entries = append(entries, defaultBypass...)
-	entries = append(entries, strings.Split(NormalizeBypass(c.Bypass), ",")...)
-	for _, raw := range extra {
-		if host := hostFromURL(raw); host != "" {
-			entries = append(entries, host)
+func (c Config) noProxy(apiBaseURL string) string {
+	entries := strings.Join(defaultBypass, ",") + "," + c.Bypass
+	if apiBaseURL != "" {
+		if u, err := url.Parse(strings.TrimSpace(apiBaseURL)); err == nil {
+			entries += "," + u.Hostname()
 		}
 	}
-	seen := make(map[string]struct{}, len(entries))
-	out := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		entry = strings.ToLower(strings.TrimSpace(entry))
-		if entry == "" {
-			continue
-		}
-		if _, ok := seen[entry]; ok {
-			continue
-		}
-		seen[entry] = struct{}{}
-		out = append(out, entry)
-	}
-	return strings.Join(out, ",")
-}
-
-func hostFromURL(raw string) string {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return ""
-	}
-	return parsed.Hostname()
+	return NormalizeBypass(entries)
 }
 
 // ProbeResult 是代理连通性测试的结果。
@@ -195,16 +172,12 @@ func Probe(ctx context.Context, cfg Config, target string) ProbeResult {
 	if !cfg.Enabled {
 		return ProbeResult{Message: "请先启用全局代理"}
 	}
-	if err := ValidateURL(cfg.URL); err != nil {
+	parsed, err := cfg.parseURL()
+	if err != nil {
 		return ProbeResult{Message: err.Error()}
 	}
-	proxyURL := cfg.ProxyURL()
-	if proxyURL == "" {
+	if parsed == nil {
 		return ProbeResult{Message: "请先填写代理地址"}
-	}
-	parsed, err := url.Parse(proxyURL)
-	if err != nil {
-		return ProbeResult{Message: "代理地址格式不正确"}
 	}
 	if strings.TrimSpace(target) == "" {
 		return ProbeResult{Message: "缺少测试目标"}

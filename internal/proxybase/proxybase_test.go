@@ -214,6 +214,20 @@ func (strmConfigRepo) All(context.Context) (map[string]string, error) {
 	return map[string]string{settings.KeyStrmToken: "test-token", settings.KeyStrmSignatureEnabled: "true"}, nil
 }
 
+func TestSTRMSubpathOnlyForMediaSources(t *testing.T) {
+	for _, path := range []string{
+		strm.BuildPlayPath(7, "video", "影片 100%.mkv", "token", true, []byte("secret")),
+		strm.BuildPathPlayPath(7, "root", "dir/demo.mkv", "demo.mkv", "token", false, nil),
+	} {
+		if !HasLitePanSTRMPrefix("https://media.example/litepan"+path+"?a=1") || !HasLitePanSTRMPrefix("/litepan"+path) {
+			t.Fatal("未识别媒体库中的子路径链接")
+		}
+		if IsLitePanSTRMPath("/litepan"+path) || HasLitePanSTRMPrefix("https://media.example/watch?src="+path) {
+			t.Fatal("子路径不能扩展直访路由或匹配查询参数")
+		}
+	}
+}
+
 func TestResolveSTRMRequest(t *testing.T) {
 	cfg, err := settings.New(t.Context(), strmConfigRepo{})
 	if err != nil {

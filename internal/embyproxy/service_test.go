@@ -112,8 +112,14 @@ func mockPlaybackAccess(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func TestRedirectSTRMStreamResolvesLitePanSTRMOnServer(t *testing.T) {
+	for _, base := range []string{"http://192.168.60.8:5211", "https://proxy.example/litepan"} {
+		t.Run(base, func(t *testing.T) { testRedirectSTRMStream(t, base) })
+	}
+}
+
+func testRedirectSTRMStream(t *testing.T, base string) {
 	fileID := "file-1"
-	litepanURL := fmt.Sprintf("http://192.168.60.8:5211/api/strm/play/12/%s/t/token/n/demo.mkv", strm.EncodeFileKey(fileID))
+	litepanURL := strm.BuildPlayURL(base, 12, fileID, "demo.mkv", "token", false, nil)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if mockPlaybackAccess(w, r) {
 			return
@@ -791,17 +797,64 @@ func TestStreamRequiresViewerAndDoesNotUseServerKey(t *testing.T) {
 	}
 }
 
+func TestPlainMediaUsesEmbyPolicy(t *testing.T) {
+	const sources = `[{"Id":"ms1","Path":"/library/main.mkv"}]`
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/PlaybackInfo"):
+			fmt.Fprintf(w, `{"MediaSources":%s}`, sources)
+		case strings.HasSuffix(r.URL.Path, "/Items"):
+			fmt.Fprintf(w, `{"Items":[{"Id":"42","MediaSources":%s}]}`, sources)
+		case strings.HasSuffix(r.URL.Path, "/stream"):
+			if r.Header.Get("Range") != "bytes=0-2" {
+				t.Error("普通媒体未保留 Range")
+			}
+			w.WriteHeader(http.StatusPartialContent)
+			fmt.Fprint(w, "abc")
+		default:
+			t.Errorf("普通媒体不应额外访问 %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer up.Close()
+	s := testEmbyProxyService(t, up.URL)
+	for _, user := range []string{"", "&UserId=viewer"} {
+		for _, path := range []string{"/Items/42/PlaybackInfo", "/Videos/42/stream"} {
+			r := httptest.NewRequest(http.MethodGet, path+"?api_key=viewer&MediaSourceId=ms1"+user, nil)
+			w := httptest.NewRecorder()
+			if strings.HasSuffix(path, "/stream") {
+				r.Header.Set("Range", "bytes=0-2")
+			}
+			s.handle(w, r)
+			if path == "/Items/42/PlaybackInfo" {
+				if w.Code != 200 || w.Body.String() != `{"MediaSources":`+sources+`}` {
+					t.Fatalf("普通影片播放信息被修改 %d %s", w.Code, w.Body.String())
+				}
+			} else if w.Code != 206 || w.Body.String() != "abc" {
+				t.Fatalf("普通影片取流失败 %d %s", w.Code, w.Body.String())
+			}
+		}
+	}
+}
+
 func TestPlaybackInfoRequiresVisibleItem(t *testing.T) {
 	const secret = "https://litepan.example/api/strm/play/1/ZmlsZQ/t/private/n/movie.mp4"
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/PlaybackInfo"):
+			if r.URL.Query().Get("api_key") == "mixed" {
+				fmt.Fprintf(w, `{"MediaSources":[{"Id":"ms1","Path":"/main.mkv"},{"Id":"ms2","Path":%q}]}`, strings.Replace(secret, "/api/", "/litepan/api/", 1))
+				return
+			}
 			fmt.Fprintf(w, "{\"MediaSources\":[{\"Id\":\"ms1\",\"Path\":%q}]}", secret)
 		case strings.HasSuffix(r.URL.Path, "/Items"):
-			if r.URL.Query().Get("api_key") == "limited" {
+			switch r.URL.Query().Get("api_key") {
+			case "mixed":
+				fmt.Fprint(w, `{"Items":[{"Id":"42","Path":"/main.mkv"}]}`)
+			case "limited":
 				fmt.Fprint(w, "{\"Items\":[{\"Id\":\"42\"}]}")
-			} else {
+			default:
 				fmt.Fprint(w, "{\"Items\":[]}")
 			}
 		case strings.HasSuffix(r.URL.Path, "/Sessions"):
@@ -814,6 +867,11 @@ func TestPlaybackInfoRequiresVisibleItem(t *testing.T) {
 	}))
 	defer up.Close()
 	s := testEmbyProxyService(t, up.URL)
+	w := httptest.NewRecorder()
+	s.handle(w, httptest.NewRequest("GET", "/Items/42/PlaybackInfo?api_key=mixed&UserId=1", nil))
+	if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "private") {
+		t.Fatalf("混合版本的子路径 STRM 未受播放权限保护 %d", w.Code)
+	}
 	for _, viewer := range []string{"hidden", "limited"} {
 		for _, path := range []string{"/Items/42/PlaybackInfo?UserId=1", "/Videos/42/stream?"} {
 			r := httptest.NewRequest(http.MethodGet, path+"&api_key="+viewer+"&MediaSourceId=ms1", nil)

@@ -3,7 +3,6 @@ package strm
 import (
 	"context"
 	"strings"
-	"time"
 
 	"litepan/internal/domain"
 	"litepan/internal/settings"
@@ -36,7 +35,7 @@ func (s *Service) ClearDirCache(ctx context.Context, accountID int64) (int64, er
 	return s.dirCache.DeleteByAccount(ctx, accountID)
 }
 
-// ReconcileDirCache 按浏览结果更新目录缓存。
+// ReconcileDirCache 按浏览结果清除路径已变的子树，完整祖先链由下次扫描补齐。
 func (s *Service) ReconcileDirCache(ctx context.Context, accountID int64, parentID, path string, children []domain.FileItem) {
 	if s.dirCache == nil || s.settings == nil {
 		return
@@ -49,7 +48,7 @@ func (s *Service) ReconcileDirCache(ctx context.Context, accountID int64, parent
 	if path == "" || parentID == "" {
 		return
 	}
-	candidates := reconcileCandidates(accountID, parentID, path, children)
+	candidates := reconcileCandidates(parentID, path, children)
 	ids := make([]string, 0, len(candidates))
 	for _, c := range candidates {
 		ids = append(ids, c.DirID)
@@ -58,36 +57,23 @@ func (s *Service) ReconcileDirCache(ctx context.Context, accountID int64, parent
 	if err != nil {
 		return
 	}
-	var updates []domain.StrmDirCacheEntry
-	now := time.Now()
+	ids = ids[:0]
 	for _, c := range candidates {
 		old, ok := hit[c.DirID]
-		if !ok {
-			continue
-		}
 		// 路径等价时保留驱动规范的斜杠写法。
-		if pathMatchesIgnoringSeparators(old.DirPath, c.DirPath) {
-			continue
+		if ok && !pathMatchesIgnoringSeparators(old.DirPath, c.DirPath) {
+			ids = append(ids, c.DirID)
 		}
-		c.LastSeenAt = now
-		updates = append(updates, c)
 	}
-	if len(updates) == 0 {
-		return
-	}
-	ids = ids[:0]
-	for _, update := range updates {
-		ids = append(ids, update.DirID)
-	}
-	if s.dirCache.DeleteSubtrees(ctx, accountID, ids) == nil {
-		_ = s.dirCache.UpsertBatch(ctx, updates)
+	if len(ids) > 0 {
+		_ = s.dirCache.DeleteSubtrees(ctx, accountID, ids)
 	}
 }
 
 // reconcileCandidates 构造浏览时待比对的候选（当前目录 + 直接子目录）。
-func reconcileCandidates(accountID int64, parentID, path string, children []domain.FileItem) []domain.StrmDirCacheEntry {
+func reconcileCandidates(parentID, path string, children []domain.FileItem) []domain.StrmDirCacheEntry {
 	out := make([]domain.StrmDirCacheEntry, 0, len(children)+1)
-	out = append(out, domain.StrmDirCacheEntry{AccountID: accountID, DirID: parentID, DirPath: path})
+	out = append(out, domain.StrmDirCacheEntry{DirID: parentID, DirPath: path})
 	for _, c := range children {
 		if !c.IsDir {
 			continue
@@ -96,9 +82,7 @@ func reconcileCandidates(accountID int64, parentID, path string, children []doma
 		if name == "" || strings.ContainsAny(name, "/\\") {
 			continue
 		}
-		out = append(out, domain.StrmDirCacheEntry{
-			AccountID: accountID, DirID: c.ID, DirPath: path + "/" + name,
-		})
+		out = append(out, domain.StrmDirCacheEntry{DirID: c.ID, DirPath: path + "/" + name})
 	}
 	return out
 }

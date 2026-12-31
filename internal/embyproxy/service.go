@@ -961,7 +961,7 @@ func (s *Service) redirectSTRMStream(w http.ResponseWriter, r *http.Request, cfg
 			return
 		}
 	}
-	item, denied := s.fetchEmbyItem(r, cfg, itemID)
+	item, denied := s.fetchEmbyItem(r, cfg, itemID, nil)
 	if denied {
 		http.Error(w, "播放未获授权", http.StatusForbidden)
 		return
@@ -1042,7 +1042,7 @@ func (s *Service) modifyPlaybackInfo(w http.ResponseWriter, r *http.Request, cfg
 	viewer := proxybase.PlaybackViewer(r)
 	var item map[string]any
 	if viewer != "" && itemID != "" && resp.StatusCode == http.StatusOK {
-		item, _ = s.fetchEmbyItem(r, cfg, itemID)
+		item, _ = s.fetchEmbyItem(r, cfg, itemID, payload)
 	}
 	// Emby 可能对不可见条目仍返回 PlaybackInfo，不能据此下发或缓存 STRM。
 	if item == nil {
@@ -1186,7 +1186,7 @@ func (s *Service) requestUpstream(r *http.Request, cfg Config, fullPath string) 
 	return proxybase.DoBuffered(s.client, req)
 }
 
-func (s *Service) fetchEmbyItem(r *http.Request, cfg Config, itemID string) (item map[string]any, denied bool) {
+func (s *Service) fetchEmbyItem(r *http.Request, cfg Config, itemID string, playbackInfo map[string]any) (item map[string]any, denied bool) {
 	itemID = stripMediaSourcePrefix(itemID)
 	if itemID == "" {
 		return nil, false
@@ -1228,15 +1228,36 @@ func (s *Service) fetchEmbyItem(r *http.Request, cfg Config, itemID string) (ite
 		if len(payload.Items) == 0 || stringValue(payload.Items[0], "Id", "ID") != itemID {
 			return nil, true
 		}
+		item = payload.Items[0]
+		if s.plainMediaItem(item, playbackInfo, r, cfg) {
+			return nil, false
+		}
 		if allowed, denied := s.playbackAccess(req, r); !allowed {
 			return nil, denied
 		}
-		return payload.Items[0], false
+		return item, false
 	}
 	return nil, false
 }
 
-// 条目可见不代表允许播放。仅在建立媒体源缓存时读取当前用户策略。
+// 多版本影片的 STRM 可能只出现在 PlaybackInfo 中。没有明确路径时仍核对播放权限。
+func (s *Service) plainMediaItem(item, info map[string]any, r *http.Request, cfg Config) bool {
+	path := stringValue(item, "Path")
+	if proxybase.HasLitePanSTRMPrefix(path) {
+		return false
+	}
+	for _, source := range append(mediaSources(item), mediaSources(info)...) {
+		if s.extractLitePanSTRM(source, r, cfg) != "" {
+			return false
+		}
+		if path == "" {
+			path = stringValue(source, "Path")
+		}
+	}
+	return path != ""
+}
+
+// 条目可见不代表允许播放，接管取流前还需核对用户策略。
 func (s *Service) playbackAccess(req, r *http.Request) (allowed, denied bool) {
 	userID := queryValue(r, "userid")
 	credentials := proxybase.ViewerQuery(r).Encode()
