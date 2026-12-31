@@ -1,0 +1,180 @@
+{
+  "source": "/测试专用/一人之下",
+  "tmdb": {
+    "tv": {
+      "一人之下": [
+        {"id": 67063, "name": "一人之下", "first_air_date": "2016"}
+      ]
+    },
+    "movie": {
+      "锈铁重现": [
+        {"id": 1245103, "title": "一人之下·锈铁重现", "release_date": "2024"}
+      ]
+    },
+    "seasons": {
+      "67063": [
+        {"season_number": 0, "air_date": "2018", "episode_count": 1},
+        {"season_number": 1, "air_date": "2016", "episode_count": 12},
+        {"season_number": 2, "air_date": "2017", "episode_count": 24},
+        {"season_number": 3, "air_date": "2020", "episode_count": 8},
+        {"season_number": 4, "air_date": "2021", "episode_count": 12},
+        {"season_number": 5, "air_date": "2022", "episode_count": 12}
+      ]
+    }
+  },
+  "removed": [
+    "/测试专用/一人之下/前五季+番外+剧场版"
+  ],
+  "groups": [
+    {
+      "from": "/测试专用/一人之下",
+      "rename": "/测试专用/一人之下 (2016) {tmdb-67063}",
+      "move": "/测试专用/一人之下",
+      "skip": "无法确定季号",
+      "files": [
+        {"name": "22 4K.mp4"},
+        {"name": "20 4K.mp4"},
+        {"name": "15 4K.mp4"},
+        {"name": "14 4K.mp4"},
+        {"name": "21 4K.mp4"},
+        {"name": "02 4K.mp4"},
+        {"name": "10 4K.mp4"},
+        {"name": "07 4K.mp4"},
+        {"name": "13 4K.mp4"},
+        {"name": "01 4K.mp4"},
+        {"name": "17 4K.mp4"},
+        {"name": "12 4K.mp4"},
+        {"name": "05 4K.mp4"},
+        {"name": "09 4K.mp4"},
+        {"name": "08 4K.mp4"},
+        {"name": "03 4K.mp4"},
+        {"name": "16 4K.mp4"},
+        {"name": "11 4K.mp4"},
+        {"name": "06 4K.mp4"},
+        {"name": "19 4K.mp4"},
+        {"name": "23 4K.mp4"},
+        {"name": "04 4K.mp4"},
+        {"name": "18 4K.mp4"}
+      ]
+    },
+    {
+      "from": "/测试专用/一人之下/前五季+番外+剧场版/番外篇 天师下山（2018）",
+      "rename": "/测试专用/一人之下 (2016) {tmdb-67063}/Season 00",
+      "move": "/目标库/电视剧/一人之下 (2016) {tmdb-67063}/Season 00",
+      "files": [
+        {"name": "一人之下.S00E01.2018.1080P.WEB-DL.AAC.mp4", "want": "一人之下 (2016) {tmdb-67063} S00E01 [1080p AAC].mp4"}
+      ]
+    },
+    {
+      "from": "/测试专用/一人之下/前五季+番外+剧场版/锈铁重现（2024）4K",
+      "rename": "/测试专用/一人之下·锈铁重现 (2024) {tmdb-1245103}",
+      "move": "/目标库/电影/一人之下·锈铁重现 (2024) {tmdb-1245103}",
+      "files": [
+        {"name": "4K.mp4", "want": "一人之下·锈铁重现 (2024) {tmdb-1245103} [2160p].mp4"}
+      ]
+    },
+    {
+      "from": "/测试专用/一人之下/前五季+番外+剧场版/第1季（2016）4K",
+      "rename": "/测试专用/一人之下 (2016) {tmdb-67063}/Season 01",
+      "move": "/目标库/电视剧/一人之下 (2016) {tmdb-67063}/Season 01",
+      "files": [
+        {"name": "10.mp4", "want": "一人之下 (2016) {tmdb-67063} S01E10.mp4"},
+        {"name": "03.mp4", "want": "一人之下 (2016) {tmdb-67063} S01E03.mp4"},
+        {"name": "09.mp4", "want": "一人之下 (2016) {tmdb-67063} S01E09.mp4"},
+        {"name": "06.mp4", "want": "一人之下 (2016) {tmdb-67063} S01E06.mp4"},
+        {"name": "07.mp4", "want": "一人之下 (2016) {tmdb-67063} S01E07.mp4"},
+        {"name": "12.mp4", "want": "一人之下 (2016) {tmdb-67063} S01E12.mp4"},
+        {"name": "11.mp4", "want": "一人之下 (2016) {tmdb-67063} S01E11.mp4"},
+        {"name": "02.mp4", "want": "一人之下 (2016) {tmdb-67063} S01E02.mp4"},
+        {"name": "08.mp4", "want": "一人之下 (2016) {tmdb-67063} S01E08.mp4"},
+        {"name": "04.mp4", "want": "一人之下 (2016) {tmdb-67063} S01E04.mp4"},
+        {"name": "05.mp4", "want": "一人之下 (2016) {tmdb-67063} S01E05.mp4"},
+        {"name": "01.mp4", "want": "一人之下 (2016) {tmdb-67063} S01E01.mp4"}
+      ]
+    },
+    {
+      "from": "/测试专用/一人之下/前五季+番外+剧场版/第2季（2017）4K",
+      "rename": "/测试专用/一人之下 (2016) {tmdb-67063}/Season 02",
+      "move": "/目标库/电视剧/一人之下 (2016) {tmdb-67063}/Season 02",
+      "files": [
+        {"name": "12.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E12.mp4"},
+        {"name": "22.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E22.mp4"},
+        {"name": "02.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E02.mp4"},
+        {"name": "24.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E24.mp4"},
+        {"name": "06.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E06.mp4"},
+        {"name": "13.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E13.mp4"},
+        {"name": "18.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E18.mp4"},
+        {"name": "08.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E08.mp4"},
+        {"name": "20.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E20.mp4"},
+        {"name": "11.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E11.mp4"},
+        {"name": "10.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E10.mp4"},
+        {"name": "05.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E05.mp4"},
+        {"name": "23.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E23.mp4"},
+        {"name": "03.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E03.mp4"},
+        {"name": "07.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E07.mp4"},
+        {"name": "04.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E04.mp4"},
+        {"name": "15.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E15.mp4"},
+        {"name": "16.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E16.mp4"},
+        {"name": "14.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E14.mp4"},
+        {"name": "17.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E17.mp4"},
+        {"name": "21.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E21.mp4"},
+        {"name": "09.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E09.mp4"},
+        {"name": "19.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E19.mp4"},
+        {"name": "01.mp4", "want": "一人之下 (2016) {tmdb-67063} S02E01.mp4"}
+      ]
+    },
+    {
+      "from": "/测试专用/一人之下/前五季+番外+剧场版/第3季（2020）",
+      "rename": "/测试专用/一人之下 (2016) {tmdb-67063}/Season 03",
+      "move": "/目标库/电视剧/一人之下 (2016) {tmdb-67063}/Season 03",
+      "files": [
+        {"name": "S03E01.2020.1080p.WEB-DL.H265.SDR.24fps.10bit.AAC.mp4", "want": "一人之下 (2016) {tmdb-67063} S03E01 [1080p 24fps H.265 AAC].mp4"},
+        {"name": "S03E02.2020.1080p.WEB-DL.H265.SDR.24fps.8bit.AAC.mp4", "want": "一人之下 (2016) {tmdb-67063} S03E02 [1080p 24fps H.265 AAC].mp4"},
+        {"name": "S03E07.2020.1080p.WEB-DL.H265.SDR.24fps.8bit.AAC.mp4", "want": "一人之下 (2016) {tmdb-67063} S03E07 [1080p 24fps H.265 AAC].mp4"},
+        {"name": "S03E08.2020.1080p.WEB-DL.H265.SDR.24fps.8bit.AAC.mp4", "want": "一人之下 (2016) {tmdb-67063} S03E08 [1080p 24fps H.265 AAC].mp4"},
+        {"name": "S03E05.2020.1080p.WEB-DL.H265.SDR.24fps.8bit.AAC.mp4", "want": "一人之下 (2016) {tmdb-67063} S03E05 [1080p 24fps H.265 AAC].mp4"},
+        {"name": "S03E04.2020.1080p.WEB-DL.H265.SDR.24fps.8bit.AAC.mp4", "want": "一人之下 (2016) {tmdb-67063} S03E04 [1080p 24fps H.265 AAC].mp4"},
+        {"name": "S03E06.2020.1080p.WEB-DL.H265.SDR.24fps.8bit.AAC.mp4", "want": "一人之下 (2016) {tmdb-67063} S03E06 [1080p 24fps H.265 AAC].mp4"},
+        {"name": "S03E03.2020.1080p.WEB-DL.H265.SDR.24fps.8bit.AAC.mp4", "want": "一人之下 (2016) {tmdb-67063} S03E03 [1080p 24fps H.265 AAC].mp4"}
+      ]
+    },
+    {
+      "from": "/测试专用/一人之下/前五季+番外+剧场版/第4季（2021）4K",
+      "rename": "/测试专用/一人之下 (2016) {tmdb-67063}/Season 04",
+      "move": "/目标库/电视剧/一人之下 (2016) {tmdb-67063}/Season 04",
+      "files": [
+        {"name": "S04E03.2021.2160p.WEB-DL.H265.SDR.24fps.10bit.DDP2.0.2Audios.mp4", "want": "一人之下 (2016) {tmdb-67063} S04E03 [2160p 24fps H.265 DDP 2.0].mp4"},
+        {"name": "S04E07.2021.2160p.WEB-DL.H265.SDR.24fps.10bit.DDP2.0.2Audios.mp4", "want": "一人之下 (2016) {tmdb-67063} S04E07 [2160p 24fps H.265 DDP 2.0].mp4"},
+        {"name": "S04E04.2021.2160p.WEB-DL.H265.SDR.24fps.10bit.DDP2.0.2Audios.mp4", "want": "一人之下 (2016) {tmdb-67063} S04E04 [2160p 24fps H.265 DDP 2.0].mp4"},
+        {"name": "S04E08.2021.2160p.WEB-DL.H265.SDR.24fps.10bit.DDP2.0.2Audios.mp4", "want": "一人之下 (2016) {tmdb-67063} S04E08 [2160p 24fps H.265 DDP 2.0].mp4"},
+        {"name": "S04E01.2021.2160p.WEB-DL.H265.SDR.24fps.10bit.DDP2.0.3Audios.mp4", "want": "一人之下 (2016) {tmdb-67063} S04E01 [2160p 24fps H.265 DDP 2.0].mp4"},
+        {"name": "S04E06.2021.2160p.WEB-DL.H265.SDR.24fps.10bit.DDP2.0.2Audios.mp4", "want": "一人之下 (2016) {tmdb-67063} S04E06 [2160p 24fps H.265 DDP 2.0].mp4"},
+        {"name": "S04E02.2021.2160p.WEB-DL.H265.SDR.24fps.10bit.DDP2.0.3Audios.mp4", "want": "一人之下 (2016) {tmdb-67063} S04E02 [2160p 24fps H.265 DDP 2.0].mp4"},
+        {"name": "S04E10.2021.2160p.WEB-DL.H265.SDR.24fps.8bit.DDP2.0.2Audios.mp4", "want": "一人之下 (2016) {tmdb-67063} S04E10 [2160p 24fps H.265 DDP 2.0].mp4"},
+        {"name": "S04E11.2021.2160p.WEB-DL.H265.SDR.24fps.8bit.DDP2.0.2Audios.mp4", "want": "一人之下 (2016) {tmdb-67063} S04E11 [2160p 24fps H.265 DDP 2.0].mp4"},
+        {"name": "S04E05.2021.2160p.WEB-DL.H265.SDR.24fps.10bit.DDP2.0.2Audios.mp4", "want": "一人之下 (2016) {tmdb-67063} S04E05 [2160p 24fps H.265 DDP 2.0].mp4"},
+        {"name": "S04E09.2021.2160p.WEB-DL.H265.SDR.24fps.8bit.DDP2.0.2Audios.mp4", "want": "一人之下 (2016) {tmdb-67063} S04E09 [2160p 24fps H.265 DDP 2.0].mp4"},
+        {"name": "S04E12.2021.2160p.WEB-DL.H265.SDR.24fps.10bit.DDP2.0.3Audios.mp4", "want": "一人之下 (2016) {tmdb-67063} S04E12 [2160p 24fps H.265 DDP 2.0].mp4"}
+      ]
+    },
+    {
+      "from": "/测试专用/一人之下/前五季+番外+剧场版/第5季（2022）4K",
+      "rename": "/测试专用/一人之下 (2016) {tmdb-67063}/Season 05",
+      "move": "/目标库/电视剧/一人之下 (2016) {tmdb-67063}/Season 05",
+      "files": [
+        {"name": "08.mp4", "want": "一人之下 (2016) {tmdb-67063} S05E08.mp4"},
+        {"name": "12.mp4", "want": "一人之下 (2016) {tmdb-67063} S05E12.mp4"},
+        {"name": "06.mp4", "want": "一人之下 (2016) {tmdb-67063} S05E06.mp4"},
+        {"name": "09.mp4", "want": "一人之下 (2016) {tmdb-67063} S05E09.mp4"},
+        {"name": "11.mp4", "want": "一人之下 (2016) {tmdb-67063} S05E11.mp4"},
+        {"name": "07.mp4", "want": "一人之下 (2016) {tmdb-67063} S05E07.mp4"},
+        {"name": "01.mp4", "want": "一人之下 (2016) {tmdb-67063} S05E01.mp4"},
+        {"name": "10.mp4", "want": "一人之下 (2016) {tmdb-67063} S05E10.mp4"},
+        {"name": "05.mp4", "want": "一人之下 (2016) {tmdb-67063} S05E05.mp4"},
+        {"name": "02.mp4", "want": "一人之下 (2016) {tmdb-67063} S05E02.mp4"},
+        {"name": "03.mp4", "want": "一人之下 (2016) {tmdb-67063} S05E03.mp4"},
+        {"name": "04.mp4", "want": "一人之下 (2016) {tmdb-67063} S05E04.mp4"}
+      ]
+    }
+  ]
+}

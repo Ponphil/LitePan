@@ -29,6 +29,7 @@ web/*.tsbuildinfo
 
 # 构建不需要的测试与文档
 **/*_test.go
+internal/mediaorganize/executor/testdata/organize
 *.md
 docs
 
